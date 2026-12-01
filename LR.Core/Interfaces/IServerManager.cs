@@ -10,7 +10,7 @@ public interface IServerManager
     /// <summary>
     /// Creates a new server instance with engine-specific configuration and returns it.
     /// </summary>
-    Task<ServerInstance> CreateInstanceAsync(string name, ServerEngine engine, BackendConfigData configData, int? port = null);
+    Task<ServerInstance> CreateInstanceAsync(string name, ServerEngine engine, BackendConfigData configData, int? port = null, int priority = 0);
 
     /// <summary>
     /// Starts the server using its active preset (or without one if none is set).

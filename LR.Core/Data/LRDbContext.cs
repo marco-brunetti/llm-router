@@ -191,7 +191,12 @@ public class LRDbContext : DbContext
         modelBuilder.Entity<Models.LocalModel>(entity =>
         {
             entity.ToTable("LocalModels");
-            entity.HasIndex(e => e.FilePath).IsUnique();
+            // A model path is unique per machine: two agents can legitimately have the same
+            // absolute path (e.g. C:\models\x.gguf on two Windows boxes). Local models have a
+            // null AgentId, so they still need their own path-unique index (SQLite treats NULLs
+            // as distinct, which would let duplicates through a composite index).
+            entity.HasIndex(e => new { e.AgentId, e.FilePath }).IsUnique();
+            entity.HasIndex(e => e.FilePath).IsUnique().HasFilter("\"AgentId\" IS NULL");
         });
 
         // vLLM models and their saved recipes. A preset only copies a recipe's settings, so

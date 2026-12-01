@@ -71,6 +71,13 @@ public class ServerInstance
     public int? IdleUnloadMinutes { get; set; }
 
     /// <summary>
+    /// Routing priority among servers that can serve the same model. Lower numbers win, so a
+    /// stronger node can be preferred and a weaker one used only as overflow/fallback. Ties are
+    /// broken by current load and then round-robin. Default 0.
+    /// </summary>
+    public int Priority { get; set; }
+
+    /// <summary>
     /// The remote agent whose machine runs this server's backend, or null for this router's own
     /// machine. Fixed at creation — install folders and model paths are paths on that machine.
     /// </summary>

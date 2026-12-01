@@ -120,7 +120,7 @@ public class ServerCreateModel : PageModel
             AgentId = agent?.Id,
         };
 
-        await _serverManager.CreateInstanceAsync(ViewModel.Name, engine, configData, ViewModel.Port);
+        await _serverManager.CreateInstanceAsync(ViewModel.Name, engine, configData, ViewModel.Port, ViewModel.Priority);
 
         TempData["SuccessMessage"] = $"Server \"{ViewModel.Name}\" created successfully.";
         return RedirectToPage("Index");
@@ -147,6 +147,10 @@ public class ServerCreateViewModel
     /// <summary>The remote agent to run the server on; null = this machine.</summary>
     public Guid? AgentId { get; set; }
     public int? Port { get; set; }
+
+    /// <summary>Lower numbers win when several servers can serve the same model. 0 = highest.</summary>
+    [System.ComponentModel.DataAnnotations.Range(0, 1000)]
+    public int Priority { get; set; }
 
     // --- Engine configuration ---
 

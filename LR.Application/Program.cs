@@ -328,6 +328,11 @@ app.Use(async (context, next) =>
         context.Response.StatusCode = StatusCodes.Status400BadRequest;
         await context.Response.WriteAsJsonAsync(new { error = new { message = ex.Message, type = "invalid_request_error", code = "model_not_supported" } });
     }
+    catch (ModelNotFoundException ex) when (!context.Response.HasStarted)
+    {
+        context.Response.StatusCode = StatusCodes.Status404NotFound;
+        await context.Response.WriteAsJsonAsync(new { error = new { message = ex.Message, type = "invalid_request_error", code = "model_not_found" } });
+    }
 });
 
 app.UseStaticFiles();

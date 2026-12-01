@@ -39,11 +39,17 @@ public class RoutingEngine : IRoutingEngine
 
     public async Task<RouteDecision?> RouteAsync(RouteRequest request, CancellationToken cancellationToken = default)
     {
-        // Resolve which preset (i.e. which model) this request actually wants, up front.
-        // Every path below uses this so we always route to — and (re)start if necessary —
-        // the one server instance that owns the requested model, instead of silently handing
-        // the request to whatever instance happens to already be running a different model.
-        var targetPreset = await ResolveTargetPresetAsync(request, cancellationToken);
+        // Resolve every preset that answers to the requested model name. Presets on different
+        // servers (nodes) with the same name form a replica pool, ordered by the server's
+        // Priority (lower wins), then current load, then round-robin.
+        var targetPresets = await ResolveTargetPresetsAsync(request, cancellationToken);
+
+        // A client asked for a model that isn't registered anywhere. Answer 404 instead of
+        // silently handing the request to an unrelated server (and possibly starting it).
+        if (targetPresets.Count == 0 && !string.IsNullOrWhiteSpace(request.ModelName))
+            throw new ModelNotFoundException(request.ModelName!);
+
+        var targetPreset = targetPresets.FirstOrDefault();
 
         // A chat request naming an image model (or the reverse) can't be served by any server —
         // say so instead of starting the model just to have it reject the request.
@@ -64,58 +70,109 @@ public class RoutingEngine : IRoutingEngine
             if (instance is null || ModalityOf(instance) != request.Modality)
                 continue;
 
-            var ready = await EnsureInstanceServesPresetAsync(instance, targetPreset, cancellationToken);
+            // A rule can target a specific replica of the model; otherwise use the preferred one.
+            var rulePreset = targetPresets.FirstOrDefault(p => p.ServerInstanceId == instance.Id) ?? targetPreset;
+            var ready = await EnsureInstanceServesPresetAsync(instance, rulePreset, cancellationToken);
             if (ready is not null)
             {
-                var decision = TryReserve(ready, targetPreset);
+                var decision = TryReserve(ready, rulePreset);
                 if (decision is not null)
                     return decision;
             }
         }
 
-        // 2. Known model — route straight to (and start/restart as needed) the server instance
-        // that owns the matching preset, whether it's idle, errored, or currently running a
-        // different model.
-        if (targetPreset is not null)
+        // 2. Known model — walk its replica pool in priority order.
+        if (targetPresets.Count > 0)
         {
-            var instance = await GetInstanceAsync(targetPreset.ServerInstanceId, cancellationToken);
-            if (instance is not null)
+            var candidates = await BuildCandidatesAsync(targetPresets, cancellationToken);
+
+            // Walk replicas in priority order and take the first one that can serve now:
+            //  - warm with a free slot -> use it;
+            //  - warm but full -> skip to the next replica (overflow);
+            //  - idle/errored/other-model-and-idle -> start it and wait (this is what makes a
+            //    higher-priority node cold-start instead of silently using a warm lower one);
+            //  - busy with another model -> leave it alone and try the next replica.
+            foreach (var candidate in candidates)
             {
-                var ready = await EnsureInstanceServesPresetAsync(instance, targetPreset, cancellationToken);
+                var instance = candidate.Instance;
+                var preset = candidate.Preset;
+
+                if (instance.Status == ServerStatus.Running
+                    && instance.IsHealthy
+                    && instance.ActivePresetId == preset.Id)
+                {
+                    var decision = TryReserve(instance, preset);
+                    if (decision is not null)
+                    {
+                        request.PresetId = preset.Id;
+                        _roundRobinIndex++;
+                        return decision;
+                    }
+                    continue; // warm but at capacity — overflow to the next replica
+                }
+
+                if (instance.Status == ServerStatus.Starting || instance.Status == ServerStatus.Stopping)
+                {
+                    request.PresetId = preset.Id;
+                    return null; // already coming up — queue until this replica is ready
+                }
+
+                if (instance.Status == ServerStatus.Running
+                    && instance.IsHealthy
+                    && instance.ActivePresetId != preset.Id
+                    && _concurrencyLimiter.InFlight(instance.Id) > 0)
+                    continue; // busy with another model — don't disrupt in-flight work
+
+                if (instance.Status == ServerStatus.Error && instance.RestartCount >= instance.MaxRestarts)
+                    continue;
+
+                var ready = await EnsureInstanceServesPresetAsync(instance, preset, cancellationToken);
+                request.PresetId = preset.Id;
+
                 if (ready is not null)
                 {
-                    var decision = TryReserve(ready, targetPreset);
+                    var decision = TryReserve(ready, preset);
+                    if (decision is not null)
+                        return decision;
+                    continue; // at capacity — try the next replica
+                }
+
+                // A start/restart was kicked off in the background (or it failed). Wait for it
+                // when it is actually starting; otherwise move on to the next replica.
+                var after = await GetInstanceAsync(instance.Id, cancellationToken);
+                if (after?.Status == ServerStatus.Starting)
+                    return null;
+                if (after is { Status: ServerStatus.Running, IsHealthy: true } && after.ActivePresetId == preset.Id)
+                {
+                    var decision = TryReserve(after, preset);
                     if (decision is not null)
                         return decision;
                 }
             }
 
-            // 2b. The preset's own server couldn't take it — try its fallback chain. Status is
-            // read after the (re)start attempt above, so a start that just failed counts.
-            bool primaryUnavailable = instance is null || instance.Status == ServerStatus.Error;
-            var (fallbackDecision, waitForFallback) = await TryFallbackChainAsync(request, targetPreset, primaryUnavailable, cancellationToken);
+            // 2c. Every replica was full, unavailable, or failed to start — use the explicit
+            // fallback chain (if one is configured) as the last resort.
+            bool primaryUnavailable = candidates.Count == 0
+                || candidates.All(c => c.Instance.Status == ServerStatus.Error);
+            var (fallbackDecision, waitForFallback) = await TryFallbackChainAsync(request, targetPreset!, primaryUnavailable, cancellationToken);
             if (fallbackDecision is not null || waitForFallback)
                 return fallbackDecision;
+
+            return null; // queue: a higher-priority replica is starting or at capacity
         }
 
-        // 3. Fallback: round-robin among healthy running servers already serving the requested
-        // model (or any healthy server if we couldn't resolve which model was requested).
-        // IsBusy is [NotMapped] so meaningless across requests; queue handles concurrency.
+        // 3. No model was named — round-robin any healthy server that matches the modality.
         var allInstances = _serverManager.GetAllInstances();
         var healthyInstances = allInstances
             .Where(s => s.Status == ServerStatus.Running && s.IsHealthy && ModalityOf(s) == request.Modality)
-            .Where(s => targetPreset is null || s.ActivePresetId == targetPreset.Id)
             .ToList();
 
         if (healthyInstances.Count > 0)
         {
-            // Walk the healthy set in round-robin order and take the first instance that still
-            // has a free parallel-request slot. If every one is at capacity, fall through and
-            // let the caller queue.
             for (int i = 0; i < healthyInstances.Count; i++)
             {
                 var instance = healthyInstances[(_roundRobinIndex + i) % healthyInstances.Count];
-                var preset = targetPreset ?? await GetActivePresetAsync(instance, cancellationToken);
+                var preset = await GetActivePresetAsync(instance, cancellationToken);
                 var decision = TryReserve(instance, preset);
                 if (decision is not null)
                 {
@@ -125,33 +182,55 @@ public class RoutingEngine : IRoutingEngine
             }
         }
 
-        // 4. Still nothing, and we don't even know which model was requested — try starting
-        // any idle server with a valid preset so *something* can serve the request. (When a
-        // model WAS resolved, step 2 above already tried its designated instance — starting an
-        // unrelated idle server here would just serve the wrong model.)
-        if (targetPreset is null)
-        {
-            var idleInstances = allInstances
-                .Where(s => (s.Status == ServerStatus.Idle || s.Status == ServerStatus.Error) && ModalityOf(s) == request.Modality)
-                .ToList();
+        // 4. Still nothing — try starting any idle server with a valid preset.
+        var idleInstances = allInstances
+            .Where(s => (s.Status == ServerStatus.Idle || s.Status == ServerStatus.Error) && ModalityOf(s) == request.Modality)
+            .ToList();
 
-            foreach (var instance in idleInstances)
+        foreach (var instance in idleInstances)
+        {
+            if (await _serverManager.TryAutoStartAsync(instance.Id, cancellationToken))
             {
-                if (await _serverManager.TryAutoStartAsync(instance.Id, cancellationToken))
+                var startedInstance = await GetInstanceAsync(instance.Id, cancellationToken);
+                if (startedInstance?.Status == ServerStatus.Running && startedInstance.IsHealthy)
                 {
-                    var startedInstance = await GetInstanceAsync(instance.Id, cancellationToken);
-                    if (startedInstance?.Status == ServerStatus.Running && startedInstance.IsHealthy)
-                    {
-                        var preset = await GetActivePresetAsync(startedInstance, cancellationToken);
-                        var decision = TryReserve(startedInstance, preset);
-                        if (decision is not null)
-                            return decision;
-                    }
+                    var preset = await GetActivePresetAsync(startedInstance, cancellationToken);
+                    var decision = TryReserve(startedInstance, preset);
+                    if (decision is not null)
+                        return decision;
                 }
             }
         }
 
         return null;
+    }
+
+    private sealed record ReplicaCandidate(ServerInstance Instance, ModelPreset Preset);
+
+    /// <summary>
+    /// Orders a model's replicas: lower <see cref="ServerInstance.Priority"/> first, then least
+    /// in-flight requests, then a rotating start point so equal replicas share cold starts.
+    /// </summary>
+    private async Task<List<ReplicaCandidate>> BuildCandidatesAsync(IReadOnlyList<ModelPreset> presets, CancellationToken ct)
+    {
+        var instances = _serverManager.GetAllInstances();
+        var candidates = new List<ReplicaCandidate>(presets.Count);
+        foreach (var preset in presets)
+        {
+            var instance = instances.FirstOrDefault(i => i.Id == preset.ServerInstanceId)
+                ?? await GetInstanceAsync(preset.ServerInstanceId, ct);
+            if (instance is not null)
+                candidates.Add(new ReplicaCandidate(instance, preset));
+        }
+
+        int count = candidates.Count;
+        return candidates
+            .Select((candidate, index) => (candidate, index))
+            .OrderBy(x => x.candidate.Instance.Priority)
+            .ThenBy(x => _concurrencyLimiter.InFlight(x.candidate.Instance.Id))
+            .ThenBy(x => (x.index + _roundRobinIndex) % Math.Max(count, 1))
+            .Select(x => x.candidate)
+            .ToList();
     }
 
     /// <summary>
@@ -207,23 +286,24 @@ public class RoutingEngine : IRoutingEngine
     }
 
     /// <summary>
-    /// Resolves the ModelPreset a request targets, preferring an explicit PresetId and
-    /// falling back to a case-sensitive model name lookup. Returns null if the request
-    /// doesn't map to any known preset.
+    /// Resolves every ModelPreset a request targets: an explicit PresetId, else all presets
+    /// matching the model name/alias (a replica pool across servers). Empty when nothing matches.
     /// </summary>
-    private async Task<ModelPreset?> ResolveTargetPresetAsync(RouteRequest request, CancellationToken cancellationToken)
+    private async Task<List<ModelPreset>> ResolveTargetPresetsAsync(RouteRequest request, CancellationToken cancellationToken)
     {
         if (request.PresetId.HasValue)
         {
             var preset = await _context.ModelPresets.FindAsync([request.PresetId.Value], cancellationToken);
-            if (preset is not null)
-                return preset;
+            return preset is null ? new List<ModelPreset>() : new List<ModelPreset> { preset };
         }
 
         if (!string.IsNullOrWhiteSpace(request.ModelName))
-            return ModelAliasMatcher.Resolve(await _context.ModelPresets.ToListAsync(cancellationToken), request.ModelName);
+        {
+            var presets = await _context.ModelPresets.ToListAsync(cancellationToken);
+            return ModelAliasMatcher.ResolveAll(presets, request.ModelName).ToList();
+        }
 
-        return null;
+        return new List<ModelPreset>();
     }
 
     /// <summary>

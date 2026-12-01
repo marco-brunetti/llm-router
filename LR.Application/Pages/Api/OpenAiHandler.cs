@@ -68,12 +68,21 @@ public class OpenAiHandler : IProtocolHandler
     public async Task<object> HandleListModelsAsync()
     {
         var presets = await _presetManager.GetAllPresetsAsync();
-        var models = _apiKeyContext.FilterAllowed(presets).Select(p => new ModelInfo
-        {
-            Id = p.Name,
-            Created = DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
-            OwnedBy = "local"
-        }).ToList();
+        var instances = await _serverManager.GetAllInstancesAsync();
+        var priority = instances.ToDictionary(i => i.Id, i => i.Priority);
+
+        // Replicas of the same model (same preset name on several nodes) are one model to a
+        // client; list the preferred replica once, not once per node.
+        var models = _apiKeyContext.FilterAllowed(presets)
+            .GroupBy(p => p.Name, StringComparer.Ordinal)
+            .Select(g => g.OrderBy(p => priority.GetValueOrDefault(p.ServerInstanceId, int.MaxValue)).First())
+            .Select(p => new ModelInfo
+            {
+                Id = p.Name,
+                Created = DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
+                OwnedBy = "local"
+            })
+            .ToList();
 
         return new { data = models };
     }
@@ -91,6 +100,8 @@ public class OpenAiHandler : IProtocolHandler
         var presets = (await _presetManager.GetAllPresetsAsync()).ForChat(instances, _engines);
         var instancesById = instances.ToDictionary(i => i.Id);
         var models = _apiKeyContext.FilterAllowed(presets)
+            .GroupBy(p => p.Name, StringComparer.Ordinal)
+            .Select(g => g.OrderBy(p => instancesById.TryGetValue(p.ServerInstanceId, out var i) ? i.Priority : int.MaxValue).First())
             .Select(p => BuildCapabilities(p, instancesById.GetValueOrDefault(p.ServerInstanceId)))
             .ToList();
 

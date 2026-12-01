@@ -294,7 +294,7 @@ public class RoutingEngineFallbackTests : IDisposable
         public Task<IReadOnlyList<ServerInstance>> GetAllInstancesAsync() => Task.FromResult(GetAllInstances());
         public IBackendProvider? GetProvider(Guid instanceId) => null;
 
-        public Task<ServerInstance> CreateInstanceAsync(string name, ServerEngine engine, BackendConfigData configData, int? port = null) => throw new NotImplementedException();
+        public Task<ServerInstance> CreateInstanceAsync(string name, ServerEngine engine, BackendConfigData configData, int? port = null, int priority = 0) => throw new NotImplementedException();
         public Task<bool> StartAsync(Guid instanceId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public Task<bool> StartWithPresetAsync(Guid instanceId, Guid presetId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public Task<BackendConfig> UpdateBackendConfigAsync(Guid instanceId, BackendConfigData configData) => throw new NotImplementedException();

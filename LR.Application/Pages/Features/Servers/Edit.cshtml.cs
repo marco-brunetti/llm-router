@@ -60,6 +60,7 @@ public partial class EditModel : PageModel
         ViewModel.EngineBuildId = Server.Config?.EngineBuildId;
         ViewModel.MemoryGroup = Server.MemoryGroup;
         ViewModel.IdleUnloadMinutes = Server.IdleUnloadMinutes;
+        ViewModel.Priority = Server.Priority;
         var group = Server.MemoryGroup is null ? null : await _context.MemoryGroups.FindAsync(Server.MemoryGroup);
         ViewModel.GroupBudgetGb = group is { BudgetMb: > 0 } ? Math.Round(group.BudgetMb / 1024.0, 1) : null;
 
@@ -116,6 +117,12 @@ public partial class EditModel : PageModel
 
         await _serverManager.UpdateBackendConfigAsync(Id, configData);
         await SaveMemorySettingsAsync();
+
+        if (Server.Priority != ViewModel.Priority)
+        {
+            Server.Priority = ViewModel.Priority;
+            await _context.SaveChangesAsync();
+        }
 
         // Reload server with updated config
         Server = await _context.ServerInstances
@@ -193,4 +200,8 @@ public class EditViewModel
 
     [System.ComponentModel.DataAnnotations.Range(0, 100000)]
     public int? IdleUnloadMinutes { get; set; }
+
+    /// <summary>Lower numbers win when several servers can serve the same model. 0 = highest.</summary>
+    [System.ComponentModel.DataAnnotations.Range(0, 1000)]
+    public int Priority { get; set; }
 }

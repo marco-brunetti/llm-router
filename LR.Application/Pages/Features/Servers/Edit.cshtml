@@ -230,6 +230,13 @@
                         <input asp-for="ViewModel.IdleUnloadMinutes" type="number" min="0" placeholder="e.g. 30" class="w-full px-4 py-2.5 rounded-lg bg-cyber-bg-dark border border-gray-600/30 text-text-primary focus:border-neon-cyan focus:ring-1 focus:ring-neon-cyan/30 outline-none transition-all placeholder-gray-500 text-sm" />
                         <span asp-validation-for="ViewModel.IdleUnloadMinutes" class="text-xs text-neon-red mt-1"></span>
                     </div>
+
+                    <div>
+                        <label asp-for="ViewModel.Priority" class="block text-sm font-medium text-text-secondary mb-1">Priority</label>
+                        <p class="text-xs text-gray-500 mb-2">Lower wins when several servers can serve the same model. 0 = preferred (e.g. the RTX 4070); a higher number makes this server overflow/fallback (e.g. the GTX 1070).</p>
+                        <input asp-for="ViewModel.Priority" type="number" min="0" max="1000" placeholder="0" class="w-full px-4 py-2.5 rounded-lg bg-cyber-bg-dark border border-gray-600/30 text-text-primary focus:border-neon-cyan focus:ring-1 focus:ring-neon-cyan/30 outline-none transition-all placeholder-gray-500 text-sm" />
+                        <span asp-validation-for="ViewModel.Priority" class="text-xs text-neon-red mt-1"></span>
+                    </div>
                 </div>
 
                 <!-- Actions -->

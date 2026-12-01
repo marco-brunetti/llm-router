@@ -577,9 +577,11 @@ namespace LR.Core.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("AgentId");
-
                     b.HasIndex("FilePath")
+                        .IsUnique()
+                        .HasFilter("\"AgentId\" IS NULL");
+
+                    b.HasIndex("AgentId", "FilePath")
                         .IsUnique();
 
                     b.ToTable("LocalModels", (string)null);
@@ -1569,6 +1571,9 @@ namespace LR.Core.Migrations
                         .HasColumnType("TEXT");
 
                     b.Property<int?>("Port")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("Priority")
                         .HasColumnType("INTEGER");
 
                     b.Property<int>("RestartCount")

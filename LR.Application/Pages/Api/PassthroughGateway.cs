@@ -157,12 +157,13 @@ public abstract class PassthroughGateway
         {
             var status = ex switch
             {
+                ModelNotFoundException => 404,
                 ModelModalityMismatchException => 400,
                 TimeoutException or OperationCanceledException => 504,
                 HttpRequestException { StatusCode: { } code } when (int)code is >= 400 and < 500 => (int)code,
                 _ => 502
             };
-            var message = ex is ModelModalityMismatchException ? ex.Message : BackendErrorClassifier.ToClientMessage(ex);
+            var message = ex is ModelModalityMismatchException or ModelNotFoundException ? ex.Message : BackendErrorClassifier.ToClientMessage(ex);
             _logger.LogWarning(ex, "{Endpoint} request failed for model {Model}", endpointPath, preset.Name);
             if (logId != Guid.Empty) { try { await _requestLogger.LogErrorAsync(logId, message, status); } catch { } }
 

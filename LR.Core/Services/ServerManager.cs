@@ -37,7 +37,7 @@ public class ServerManager : IServerManager
         _limiter = limiter;
     }
 
-    public async Task<ServerInstance> CreateInstanceAsync(string name, ServerEngine engine, BackendConfigData configData, int? port = null)
+    public async Task<ServerInstance> CreateInstanceAsync(string name, ServerEngine engine, BackendConfigData configData, int? port = null, int priority = 0)
     {
         var instance = new ServerInstance
         {
@@ -46,6 +46,7 @@ public class ServerManager : IServerManager
             Status = ServerStatus.Idle,
             Port = port ?? await GetNextAvailablePort(),
             AgentId = configData.AgentId,
+            Priority = priority,
         };
 
         // Create the backend config entity alongside the server instance

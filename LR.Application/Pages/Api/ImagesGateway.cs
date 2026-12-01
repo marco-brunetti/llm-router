@@ -161,6 +161,7 @@ public class ImagesGateway
         {
             var status = ex switch
             {
+                ModelNotFoundException => 404,
                 ModelModalityMismatchException => 400,
                 TimeoutException or OperationCanceledException => 504,
                 HttpRequestException { StatusCode: { } code } when (int)code is >= 400 and < 500 => (int)code,

@@ -19,24 +19,33 @@ public static class ModelAliasMatcher
             ? []
             : aliases.Split(Separators, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
 
-    public static ModelPreset? Resolve(IEnumerable<ModelPreset> presets, string? modelName)
+    public static ModelPreset? Resolve(IEnumerable<ModelPreset> presets, string? modelName) =>
+        ResolveAll(presets, modelName).FirstOrDefault();
+
+    /// <summary>
+    /// Every preset that answers to <paramref name="modelName"/>, in the same tiering as
+    /// <see cref="Resolve"/>: all exact-name matches, else all exact-alias matches, else all
+    /// wildcard-alias matches. Multiple presets on different servers with the same name are a
+    /// replica pool the routing engine can prioritise and balance across.
+    /// </summary>
+    public static IReadOnlyList<ModelPreset> ResolveAll(IEnumerable<ModelPreset> presets, string? modelName)
     {
         if (string.IsNullOrWhiteSpace(modelName))
-            return null;
+            return [];
 
         var list = presets as IReadOnlyList<ModelPreset> ?? presets.ToList();
 
-        var byName = list.FirstOrDefault(p => p.Name == modelName);
-        if (byName is not null)
+        var byName = list.Where(p => p.Name == modelName).ToList();
+        if (byName.Count > 0)
             return byName;
 
-        var byAlias = list.FirstOrDefault(p => ParseAliases(p.Aliases)
-            .Any(a => !a.Contains('*') && string.Equals(a, modelName, StringComparison.OrdinalIgnoreCase)));
-        if (byAlias is not null)
+        var byAlias = list.Where(p => ParseAliases(p.Aliases)
+            .Any(a => !a.Contains('*') && string.Equals(a, modelName, StringComparison.OrdinalIgnoreCase))).ToList();
+        if (byAlias.Count > 0)
             return byAlias;
 
-        return list.FirstOrDefault(p => ParseAliases(p.Aliases)
-            .Any(a => a.Contains('*') && WildcardMatches(a, modelName)));
+        return list.Where(p => ParseAliases(p.Aliases)
+            .Any(a => a.Contains('*') && WildcardMatches(a, modelName))).ToList();
     }
 
     private static bool WildcardMatches(string pattern, string value)
