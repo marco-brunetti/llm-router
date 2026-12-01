@@ -61,30 +61,27 @@ public partial class StrataProvider : ManagedServerProviderBase
     // reading tens of GB of experts from disk — give the whole start a bit more than that.
     protected override TimeSpan StartupTimeout => TimeSpan.FromMinutes(20);
 
-    /// <summary>Strata prepares models with its own Python tooling against local files, which an agent doesn't run yet.</summary>
-    private const string RemoteNotSupported = "Strata servers can't run on remote agents yet — use llama.cpp or stable-diffusion.cpp there.";
-
     protected override ServerLaunchSpec BuildLaunchSpec(ModelPreset preset)
     {
-        if (IsRemote)
-            throw new InvalidOperationException(RemoteNotSupported);
         if (string.IsNullOrEmpty(InstallFolderPath))
             throw new InvalidOperationException("Strata folder is not set — configure the server's Strata folder.");
 
-        string python = StrataLayout.PythonPath(InstallFolderPath);
-        if (!File.Exists(python))
+        // Paths are resolved for the machine that will run the server: this one, or the agent.
+        string python = TargetPythonPath(InstallFolderPath);
+        if (!IsRemote && !File.Exists(python))
             throw new FileNotFoundException($"Strata's Python environment was not found at: {python}. Run Strata's {StrataLayout.FirstTimeSetupCommand} in '{InstallFolderPath}' first.");
 
-        string script = Path.Combine(InstallFolderPath, StrataLayout.ServerScriptRelativePath);
-        if (!File.Exists(script))
+        string script = TargetJoin(InstallFolderPath, "serve", "server.py");
+        if (!IsRemote && !File.Exists(script))
             throw new FileNotFoundException($"Strata server script not found at: {script}");
 
         bool ownRunConfig = IsRunConfig(preset.ModelPath);
         string configPath = RunConfigPathFor(preset);
-        if (ownRunConfig && !File.Exists(configPath))
+        if (!IsRemote && ownRunConfig && !File.Exists(configPath))
             throw new FileNotFoundException($"Strata run config not found at: {configPath}.");
 
-        _apiKey = File.Exists(configPath) ? ReadApiKey(configPath) : null;
+        // The API key lives in the run config. Read it locally; an agent-side read isn't wired yet.
+        _apiKey = !IsRemote && File.Exists(configPath) ? ReadApiKey(configPath) : null;
         _apiKeyResolved = true;
 
         var args = new List<string>
@@ -94,9 +91,9 @@ public partial class StrataProvider : ManagedServerProviderBase
             "--engine", "strata",
             "--config", configPath,
             "--port", Port.ToString(CultureInfo.InvariantCulture),
-            // Only the router talks to this server; a run config set up for LAN access ("host": "0.0.0.0")
-            // shouldn't expose it past the router's own auth.
-            "--host", "127.0.0.1",
+            // Only the router talks to this server. Local stays loopback; an agent must bind its LAN
+            // interface so the router can reach the port through the agent's firewall.
+            "--host", ListenAddress,
         };
 
         // A prepared config already has the GPU the preset chose (strata.gpu); a run config of
@@ -116,6 +113,25 @@ public partial class StrataProvider : ManagedServerProviderBase
         // The working directory matters: Strata resolves its engine, tokenizer and data paths from the checkout.
         return new ServerLaunchSpec(python, args, InstallFolderPath);
     }
+
+    /// <summary>Python inside the checkout for the machine that runs it (the agent may be Windows while the router isn't).</summary>
+    private string TargetPythonPath(string checkout) =>
+        TargetIsWindows
+            ? TargetJoin(checkout, ".venv", "Scripts", "python.exe")
+            : TargetJoin(checkout, ".venv", "bin", "python");
+
+    /// <summary>Joins path parts with the target machine's separator.</summary>
+    private string TargetJoin(string baseDir, params string[] parts)
+    {
+        char sep = TargetIsWindows ? '\\' : '/';
+        return baseDir.TrimEnd('\\', '/') + sep + string.Join(sep, parts);
+    }
+
+    /// <summary>True for a rooted path on either OS (the router may be Linux while the agent is Windows).</summary>
+    private static bool IsTargetRooted(string path) =>
+        path.StartsWith(@"\\", StringComparison.Ordinal) ||
+        (path.Length >= 3 && char.IsAsciiLetter(path[0]) && path[1] == ':' && (path[2] == '\\' || path[2] == '/')) ||
+        Path.IsPathRooted(path);
 
     // Strata prints "ready: http://127.0.0.1:<port>/v1  (OpenAI: ...)" once the HTTP server is up,
     // which is after the engine has reported READY (i.e. the model is loaded) unless the run
@@ -159,9 +175,9 @@ public partial class StrataProvider : ManagedServerProviderBase
         if (string.IsNullOrWhiteSpace(modelPath))
             throw new InvalidOperationException("The preset has no model — pick a Qwen3.8-Flash-Next GGUF from the model library.");
 
-        return Path.IsPathRooted(modelPath) || string.IsNullOrEmpty(InstallFolderPath)
+        return IsTargetRooted(modelPath) || string.IsNullOrEmpty(InstallFolderPath)
             ? modelPath
-            : Path.GetFullPath(Path.Combine(InstallFolderPath, modelPath));
+            : TargetJoin(InstallFolderPath, modelPath);
     }
 
     /// <summary>One preparation at a time per install: Strata's setup writes into the checkout and its data folder.</summary>
@@ -211,10 +227,11 @@ public partial class StrataProvider : ManagedServerProviderBase
     /// </summary>
     protected override async Task PrepareAsync(ModelPreset preset, Func<StartupProgressEvent, Task>? onProgress, CancellationToken cancellationToken)
     {
-        if (IsRemote)
-            throw new InvalidOperationException(RemoteNotSupported);
+        // A run config already contains everything Strata needs — including on an agent.
         if (IsRunConfig(preset.ModelPath))
             return;
+        if (IsRemote)
+            throw new InvalidOperationException("Remote Strata model preparation isn't supported yet. Point the preset at an existing strata-*.json run config on the agent.");
 
         if (string.IsNullOrEmpty(InstallFolderPath))
             throw new InvalidOperationException("Strata folder is not set — bind the server to a Strata install.");

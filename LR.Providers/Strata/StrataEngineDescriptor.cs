@@ -18,8 +18,8 @@ public class StrataEngineDescriptor : IEngineDescriptor
 
     public bool SupportsManagedBuilds => true;
 
-    /// <summary>Strata's model preparation runs its own Python tooling on local files — not on agents yet.</summary>
-    public bool SupportsRemoteAgents => false;
+    /// <summary>Existing run configs can run on agents; Strata's own model preparation is still local-only.</summary>
+    public bool SupportsRemoteAgents => true;
 
     public string InstallFolderLabel => "Strata Folder Path";
 
