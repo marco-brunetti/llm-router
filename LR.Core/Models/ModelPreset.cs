@@ -52,6 +52,13 @@ public class ModelPreset
     /// </summary>
     public bool KeepLoaded { get; set; }
 
+    /// <summary>
+    /// Per-preset routing priority override among presets that share a model name. Lower wins;
+    /// null uses the server's <see cref="ServerInstance.Priority"/>. This lets one model prefer a
+    /// different node than the rest of that server's models.
+    /// </summary>
+    public int? Priority { get; set; }
+
     // ==================== CORE (Always Visible) ====================
 
     /// <summary>

@@ -396,6 +396,7 @@ public class ServerManager : IServerManager
             Url = i.Url,
             Port = i.Port,
             AgentId = i.AgentId,
+            Priority = i.Priority,
         }).ToList().AsReadOnly();
     }
 
@@ -412,6 +413,7 @@ public class ServerManager : IServerManager
             Url = i.Url,
             Port = i.Port,
             AgentId = i.AgentId,
+            Priority = i.Priority,
         }).ToList().AsReadOnly();
     }
 

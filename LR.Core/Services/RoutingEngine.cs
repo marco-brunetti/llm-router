@@ -226,7 +226,7 @@ public class RoutingEngine : IRoutingEngine
         int count = candidates.Count;
         return candidates
             .Select((candidate, index) => (candidate, index))
-            .OrderBy(x => x.candidate.Instance.Priority)
+            .OrderBy(x => x.candidate.Preset.Priority ?? x.candidate.Instance.Priority)
             .ThenBy(x => _concurrencyLimiter.InFlight(x.candidate.Instance.Id))
             .ThenBy(x => (x.index + _roundRobinIndex) % Math.Max(count, 1))
             .Select(x => x.candidate)
@@ -294,7 +294,15 @@ public class RoutingEngine : IRoutingEngine
         if (request.PresetId.HasValue)
         {
             var preset = await _context.ModelPresets.FindAsync([request.PresetId.Value], cancellationToken);
-            return preset is null ? new List<ModelPreset>() : new List<ModelPreset> { preset };
+            if (preset is null)
+                return new List<ModelPreset>();
+
+            // The handler resolves a preset from the model name and passes its Id. Treat that as a
+            // name hint: include every preset with the same name so per-preset priority can pick
+            // the right replica instead of being pinned to the first one.
+            var all = await _context.ModelPresets.ToListAsync(cancellationToken);
+            var replicas = all.Where(p => p.Name == preset.Name).ToList();
+            return replicas.Count > 0 ? replicas : new List<ModelPreset> { preset };
         }
 
         if (!string.IsNullOrWhiteSpace(request.ModelName))

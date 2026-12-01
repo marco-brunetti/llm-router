@@ -992,6 +992,9 @@ namespace LR.Core.Migrations
                     b.Property<float?>("PresencePenalty")
                         .HasColumnType("REAL");
 
+                    b.Property<int?>("Priority")
+                        .HasColumnType("INTEGER");
+
                     b.Property<bool?>("PropsEndpoint")
                         .HasColumnType("INTEGER");
 
