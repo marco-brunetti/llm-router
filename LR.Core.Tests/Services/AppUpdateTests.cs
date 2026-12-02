@@ -131,6 +131,11 @@ public sealed class AppUpdateTests : IDisposable
     [Fact]
     public void Apply_RollsBackEverythingWhenAFileCannotBeReplaced()
     {
+        // The scenario depends on Windows sharing semantics: opening without FileShare.Delete
+        // prevents replacement. Linux allows the rename through.
+        if (!OperatingSystem.IsWindows())
+            return;
+
         foreach (var name in new[] { "a.dll", "b.dll", "c.dll" })
         {
             Write(Target, name, "old " + name);

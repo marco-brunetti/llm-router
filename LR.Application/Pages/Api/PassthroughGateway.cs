@@ -113,23 +113,13 @@ public abstract class PassthroughGateway
         bool wasQueued = false;
         try
         {
-            RouteResponse? response;
-            using (var decision = await _routingEngine.RouteAsync(routeRequest, cancellationToken))
-            {
-                server = decision?.Server;
-                if (server is not null)
-                {
-                    var provider = _serverManager.GetProvider(server.Id)
-                        ?? throw new InvalidOperationException($"No backend provider registered for instance {server.Name}");
-                    response = await provider.SendRawRequestAsync(backendEndpoint, backendPayload, backendCts.Token);
-                }
-                else
-                {
-                    // Server busy or still (re)starting with this preset — wait in the queue.
-                    wasQueued = true;
-                    response = await _queue.EnqueueAsync(routeRequest, backendCts.Token);
-                }
-            }
+            using var decision = await RouteDecisionResolver.ResolveAsync(
+                _routingEngine, _queue, routeRequest, cancellationToken);
+            server = decision.Server;
+            wasQueued = decision.Queued;
+            var provider = _serverManager.GetProvider(server.Id)
+                ?? throw new InvalidOperationException($"No backend provider registered for instance {server.Name}");
+            var response = await provider.SendRawRequestAsync(backendEndpoint, backendPayload, backendCts.Token);
 
             if (response is null)
                 throw new InvalidOperationException("Backend returned no response.");

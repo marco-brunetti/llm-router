@@ -42,6 +42,10 @@
                                 {
                                     <a href="/Features/Agents/Detail?id=@agentId" class="text-xs px-2 py-0.5 rounded-full border border-neon-magenta/30 text-neon-magenta bg-neon-magenta/10 hover:bg-neon-magenta/20" title="Runs on this agent">@(Model.AgentNames.GetValueOrDefault(agentId) ?? "agent")</a>
                                 }
+                                @if (!server.IsEnabled)
+                                {
+                                    <span class="text-xs px-2 py-0.5 rounded-full border border-yellow-500/40 text-yellow-400 bg-yellow-500/10" title="@server.DisabledReason">Disabled</span>
+                                }
                                 @if (server.LastErrorMessage != null)
                                 {
                                     <span class="cursor-help text-neon-red" tabindex="0" role="img" aria-label="Last error: @(server.LastErrorMessage) at @(server.LastErrorTime?.ToString("yyyy-MM-dd HH:mm:ss")) UTC" title="Last error: @(server.LastErrorMessage)&#10;@(server.LastErrorTime?.ToString("yyyy-MM-dd HH:mm:ss")) UTC">
@@ -74,14 +78,32 @@
                         </td>
                         <td class="px-6 py-4 text-text-primary">@server.Port</td>
                         <td class="px-6 py-4 text-right">
-                            @if (server.Status == ServerStatus.Running)
+                            @if (!server.IsEnabled)
+                            {
+                                <button type="button" onclick="setServerEnabled('@server.Id', true, false)"
+                                        class="text-neon-green hover:text-neon-green/80 transition-colors mr-3 inline-flex items-center gap-1" title="Enable server">
+                                    Enable
+                                </button>
+                            }
+                            else
+                            {
+                                <button type="button" onclick="setServerEnabled('@server.Id', false, false)"
+                                        class="text-yellow-400 hover:text-yellow-300 transition-colors mr-3 inline-flex items-center gap-1" title="Block new inference; keep the process running">
+                                    Disable
+                                </button>
+                                <button type="button" onclick="setServerEnabled('@server.Id', false, true)"
+                                        class="text-yellow-400 hover:text-yellow-300 transition-colors mr-3 inline-flex items-center gap-1" title="Block new inference and stop after in-flight work drains">
+                                    Disable &amp; stop
+                                </button>
+                            }
+                            @if (server.IsEnabled && server.Status == ServerStatus.Running)
                             {
                                 <button type="button" onclick="stopServer('@server.Id')" class="text-neon-red hover:text-neon-red/80 transition-colors mr-3 inline-flex items-center gap-1" title="Stop server">
                                     <svg class="w-4 h-4" aria-hidden="true" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 10a1 1 0 011-1h4a1 1 0 011 1v4a1 1 0 01-1 1h-4a1 1 0 01-1-1v-4z"/></svg>
                                     Stop
                                 </button>
                             }
-                            else if (server.Status != ServerStatus.Starting && server.Status != ServerStatus.Reconnecting)
+                            else if (server.IsEnabled && server.Status != ServerStatus.Starting && server.Status != ServerStatus.Reconnecting)
                             {
                                 <button type="button" onclick="startServer('@server.Id')" id="btn-start-@server.Id"
                                         class="text-neon-green hover:text-neon-green/80 transition-colors mr-3 inline-flex items-center gap-1" title="Start server">
@@ -234,6 +256,30 @@
         } catch (err) {
             alert('Error starting server: ' + err.message);
             location.reload();
+        }
+    };
+
+    window.setServerEnabled = async function(instanceId, enabled, stop) {
+        let reason = '';
+        if (!enabled) {
+            reason = prompt('Reason (optional):', stop ? 'Keeping the GPU free' : '') || '';
+            if (stop && !confirm('Block new inference and stop this server after in-flight work drains?')) return;
+        }
+        try {
+            const response = await fetch('/Features/Servers/Actions', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+                body: new URLSearchParams({
+                    InstanceId: instanceId,
+                    Command: enabled ? 'Enable' : (stop ? 'DisableStop' : 'Disable'),
+                    Reason: reason
+                })
+            });
+            const result = await response.json();
+            if (result.success) location.reload();
+            else alert(result.message);
+        } catch (err) {
+            alert('Error updating server: ' + err.message);
         }
     };
 

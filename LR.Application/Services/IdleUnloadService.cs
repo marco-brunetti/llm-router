@@ -56,10 +56,17 @@ public class IdleUnloadService : BackgroundService
 
         foreach (var server in await serverManager.GetAllInstancesAsync())
         {
-            if (server.IdleUnloadMinutes is not > 0 || server.Status != ServerStatus.Running || _limiter.InFlight(server.Id) > 0)
+            if (server.Status != ServerStatus.Running || _limiter.InFlight(server.Id) > 0)
                 continue;
 
-            if (server.ActivePresetId is Guid presetId && presetManager.GetById(presetId) is { KeepLoaded: true })
+            var preset = server.ActivePresetId is Guid presetId ? presetManager.GetById(presetId) : null;
+
+            // Preset TTL overrides the server TTL; 0/null means no automatic unload.
+            var ttl = preset?.IdleUnloadMinutes ?? server.IdleUnloadMinutes;
+            if (ttl is not > 0)
+                continue;
+
+            if (preset is { KeepLoaded: true })
                 continue;
 
             if (_limiter.LastActivity(server.Id) is not { } lastActivity)
@@ -69,13 +76,13 @@ public class IdleUnloadService : BackgroundService
             }
 
             var idle = DateTimeOffset.UtcNow - lastActivity;
-            if (idle < TimeSpan.FromMinutes(server.IdleUnloadMinutes.Value))
+            if (idle < TimeSpan.FromMinutes(ttl.Value))
                 continue;
 
             _logger.LogInformation("Unloading server {Server} after {Minutes:F0} idle minutes", server.Name, idle.TotalMinutes);
             await serverManager.StopAsync(server.Id, cancellationToken);
             await logService.LogAsync(server, ServerLogLevel.Info,
-                $"Unloaded after {idle.TotalMinutes:F0} minutes without requests (idle unload: {server.IdleUnloadMinutes} min).");
+                $"Unloaded after {idle.TotalMinutes:F0} minutes without requests (idle unload: {ttl} min).");
         }
     }
 }

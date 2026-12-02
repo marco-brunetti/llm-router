@@ -55,7 +55,7 @@ public class RequestDispatcherService : BackgroundService
                 // Get all running healthy servers
                 var instances = await serverManager.GetAllInstancesAsync();
                 var availableServers = instances
-                    .Where(s => s.Status == ServerStatus.Running && s.IsHealthy)
+                    .Where(s => s.IsEnabled && s.Status == ServerStatus.Running && s.IsHealthy)
                     .ToList();
 
                 foreach (var server in availableServers)
@@ -73,8 +73,7 @@ public class RequestDispatcherService : BackgroundService
                         // pass through unbounded (one dequeue per tick, as before).
                         if (_queue.TryDequeueMatching(server.ActivePresetId, out var item, modality))
                         {
-                            _ = ProcessRequestOnServer(server, item.Request, serverManager,
-                                item.Tcs, ServerConcurrencyLimiter.NoopLease, stoppingToken);
+                            Admit(server, item.Tcs, ServerConcurrencyLimiter.NoopLease);
                         }
                         continue;
                     }
@@ -91,8 +90,7 @@ public class RequestDispatcherService : BackgroundService
                     {
                         if (_queue.TryDequeueMatching(server.ActivePresetId, out var item, modality))
                         {
-                            _ = ProcessRequestOnServer(server, item.Request, serverManager,
-                                item.Tcs, lease, stoppingToken);
+                            Admit(server, item.Tcs, lease);
                         }
                         else
                         {
@@ -124,85 +122,19 @@ public class RequestDispatcherService : BackgroundService
     }
 
     /// <summary>
-    /// Process a single request on the given server, then release its parallel-request slot.
-    /// Sends the request via the provider and records stats.
+    /// Hand the admitted server + reserved slot to the waiting handler. The handler performs the
+    /// provider call and owns the lease; the dispatcher does not send the request itself.
     /// </summary>
-    private async Task ProcessRequestOnServer(
-        ServerInstance server,
-        RouteRequest request,
-        IServerManager serverManager,
-        TaskCompletionSource<RouteResponse> tcs,
-        IDisposable slotLease,
-        CancellationToken cancellationToken)
+    private static void Admit(ServerInstance server, TaskCompletionSource<QueueLease> tcs, IDisposable slotLease)
     {
-        try
+        var lease = new QueueLease
         {
-            var response = await SendToProvider(server, request, serverManager, cancellationToken);
+            Server = server,
+            PresetId = server.ActivePresetId,
+            SlotLease = slotLease,
+        };
 
-            if (response != null)
-            {
-                // Record statistics - resolve scoped services per-request (must be a fresh
-                // scope here, not one shared with the dispatch loop: that scope's DbContext
-                // gets disposed as soon as the loop moves on, since this method is invoked
-                // fire-and-forget and typically outlives the loop iteration that started it).
-                // Generation statistics only — raw passthrough calls (embeddings) produce no
-                // output tokens and would just drag the throughput averages down.
-                if (request.BackendEndpoint is null)
-                {
-                    try
-                    {
-                        using var scope = _scopeFactory.CreateScope();
-                        var presetManager = scope.ServiceProvider.GetRequiredService<IPresetManager>();
-                        var statisticsService = scope.ServiceProvider.GetRequiredService<IStatisticsService>();
-                        var presetId = request.PresetId ?? server.ActivePresetId;
-                        var preset = presetId.HasValue ? presetManager.GetById(presetId.Value) : null;
-                        await statisticsService.RecordRequestAsync(server, preset, response, request.ApiKeyId);
-                    }
-                    catch
-                    {
-                        // Stats recording failure shouldn't block the response
-                    }
-                }
-
-                tcs.TrySetResult(response);
-            }
-            else
-            {
-                tcs.TrySetException(new InvalidOperationException(
-                    $"Backend returned no response from server {server.Name}"));
-            }
-        }
-        catch (OperationCanceledException)
-        {
-            tcs.TrySetCanceled();
-        }
-        catch (Exception ex)
-        {
-            tcs.TrySetException(ex);
-        }
-        finally
-        {
-            // Free the slot so the dispatcher (or a direct route) can reuse it.
-            slotLease.Dispose();
-        }
-    }
-
-    /// <summary>
-    /// Send the request to the backend provider for this server.
-    /// </summary>
-    private static async Task<RouteResponse?> SendToProvider(
-        ServerInstance server,
-        RouteRequest request,
-        IServerManager serverManager,
-        CancellationToken cancellationToken)
-    {
-        var provider = serverManager.GetProvider(server.Id);
-        if (provider is null)
-            throw new InvalidOperationException($"No backend provider registered for instance {server.Name}.");
-
-        if (request.BackendEndpoint is not null)
-            return await provider.SendRawRequestAsync(request.BackendEndpoint, request.Payload, cancellationToken);
-
-        return await provider.SendRequestAsync(request.Payload, request.Protocol, cancellationToken);
+        if (!tcs.TrySetResult(lease))
+            lease.Dispose(); // caller timed out/cancelled
     }
 }

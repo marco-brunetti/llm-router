@@ -120,6 +120,26 @@
                 </p>
             </div>
 
+            <!-- Admission class -->
+            <div>
+                <label asp-for="ViewModel.AdmissionClass" class="block text-sm font-medium text-text-secondary mb-1">Placement</label>
+                <select asp-for="ViewModel.AdmissionClass" class="@selCls">
+                    <option value="@LR.Core.Models.ModelAdmissionClass.Resident">Resident — fits in VRAM, prewarm eligible</option>
+                    <option value="@LR.Core.Models.ModelAdmissionClass.Offload">Offload — host RAM, no prewarm</option>
+                    <option value="@LR.Core.Models.ModelAdmissionClass.Batch">Batch — start explicitly only</option>
+                </select>
+                <p class="text-xs text-text-secondary mt-1">
+                    Controls admission and automatic start. Batch presets are never cold-started by normal traffic.
+                </p>
+            </div>
+
+            <!-- Per-preset idle TTL -->
+            <div>
+                <label asp-for="ViewModel.IdleUnloadMinutes" class="block text-sm font-medium text-text-secondary mb-1">Idle unload override (minutes)</label>
+                <input asp-for="ViewModel.IdleUnloadMinutes" type="number" min="0" placeholder="Use server default" class="@inpCls" />
+                <p class="text-xs text-text-secondary mt-1">0 = never unload; empty = server TTL.</p>
+            </div>
+
             <!-- Memory estimate override -->
             <div>
                 <label asp-for="ViewModel.MemoryEstimateMb" class="block text-sm font-medium text-text-secondary mb-1">Memory estimate (MB)</label>

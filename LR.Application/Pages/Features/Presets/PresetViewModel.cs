@@ -19,6 +19,13 @@ public class PresetViewModel
 
     public bool KeepLoaded { get; set; }
 
+    /// <summary>Resident / Offload / Batch admission policy.</summary>
+    public LR.Core.Models.ModelAdmissionClass AdmissionClass { get; set; } = LR.Core.Models.ModelAdmissionClass.Resident;
+
+    /// <summary>Per-preset idle-unload TTL; null uses the server TTL, 0 means never.</summary>
+    [Range(0, 100000)]
+    public int? IdleUnloadMinutes { get; set; }
+
     /// <summary>
     /// Selected model from the registry. When set, this takes precedence over
     /// <see cref="ModelPath"/> — see <c>PresetManager.ApplyLinkedModelAsync</c>.

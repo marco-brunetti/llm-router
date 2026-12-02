@@ -20,6 +20,7 @@ public class ServerManager : IServerManager
     private readonly IServiceScopeFactory _scopeFactory;
     private readonly ISignalRProgressPublisher _progressPublisher;
     private readonly IServerConcurrencyLimiter _limiter;
+    private readonly ServerLifecycleGate _lifecycleGate;
 
     public ServerManager(
         LRDbContext context,
@@ -27,7 +28,8 @@ public class ServerManager : IServerManager
         ProviderRegistry registry,
         IServiceScopeFactory scopeFactory,
         ISignalRProgressPublisher progressPublisher,
-        IServerConcurrencyLimiter limiter)
+        IServerConcurrencyLimiter limiter,
+        ServerLifecycleGate lifecycleGate)
     {
         _context = context;
         _providerFactory = providerFactory;
@@ -35,6 +37,7 @@ public class ServerManager : IServerManager
         _scopeFactory = scopeFactory;
         _progressPublisher = progressPublisher;
         _limiter = limiter;
+        _lifecycleGate = lifecycleGate;
     }
 
     public async Task<ServerInstance> CreateInstanceAsync(string name, ServerEngine engine, BackendConfigData configData, int? port = null, int priority = 0)
@@ -100,6 +103,27 @@ public class ServerManager : IServerManager
     /// </summary>
     private async Task<bool> StartOrRestartAsync(ServerInstance instance, bool isRestart, CancellationToken cancellationToken)
     {
+        // Serialize start/restart per server and re-read state under the gate. Concurrent cold
+        // requests must not launch two processes for the same port.
+        using var lifecycle = await _lifecycleGate.AcquireAsync(instance.Id, cancellationToken);
+
+        var fresh = await _context.ServerInstances
+            .Include(s => s.Config)
+            .FirstOrDefaultAsync(s => s.Id == instance.Id, cancellationToken);
+        if (fresh is null)
+            throw new KeyNotFoundException($"Server instance {instance.Id} not found.");
+
+        if (!fresh.IsEnabled)
+            throw new InvalidOperationException($"Server '{fresh.Name}' is disabled for inference — enable it first.");
+
+        if (!isRestart && fresh.Status == ServerStatus.Running)
+            return true;
+        if (fresh.Status is ServerStatus.Starting or ServerStatus.Reconnecting)
+            return true;
+        if (fresh.Status == ServerStatus.Stopping)
+            return false;
+
+        instance = fresh;
         var provider = GetOrCreateProvider(instance);
 
         // A server on a remote agent can only start while that agent is connected and enabled.
@@ -181,6 +205,9 @@ public class ServerManager : IServerManager
         Func<ModelPreset, int?, Func<StartupProgressEvent, Task>?, CancellationToken, Task<bool>> invokeProvider =
             isRestart ? provider.RestartProcessAsync : provider.StartProcessAsync;
 
+        // A cold start must outlive the triggering HTTP request: clients time out while a model is
+        // loading, but the server should still become ready for the queue. The provider's own
+        // startup timeout bounds this work.
         _ = Task.Run(async () =>
         {
             try
@@ -201,6 +228,9 @@ public class ServerManager : IServerManager
                                 inst.Status = ServerStatus.Running;
                                 inst.Url = $"http://{urlHost}:{instance.Port}";
                                 inst.IsHealthy = true;
+                                // A healthy start clears the crash/restart budget so a later crash
+                                // gets the full number of attempts.
+                                inst.RestartCount = 0;
                                 // Idle-unload clock starts once the model is actually loaded.
                                 limiter.Touch(instance.Id);
                                 await LogLifecycleEvent(inst, ServerLogLevel.Info,
@@ -221,7 +251,7 @@ public class ServerManager : IServerManager
                         await context.SaveChangesAsync();
                         await BroadcastStartupProgress(e);
                     },
-                    cancellationToken);
+                    CancellationToken.None);
 
                 if (!started)
                 {
@@ -229,7 +259,7 @@ public class ServerManager : IServerManager
                     // connected (it launched fine, but the server it was told to run never
                     // came up healthy) — leaving it running would orphan it, since nothing else
                     // is watching an instance stuck in Error.
-                    try { await provider.StopProcessAsync(cancellationToken); } catch { /* best effort */ }
+                    try { await provider.StopProcessAsync(CancellationToken.None); } catch { /* best effort */ }
 
                     var inst = await context.ServerInstances.FindAsync(instance.Id);
                     if (inst != null)
@@ -253,7 +283,7 @@ public class ServerManager : IServerManager
             {
                 // Same rationale as above — an exception during startup can still leave a
                 // wrapper process connected and running; tear it down rather than orphan it.
-                try { await provider.StopProcessAsync(cancellationToken); } catch { /* best effort */ }
+                try { await provider.StopProcessAsync(CancellationToken.None); } catch { /* best effort */ }
 
                 using var scope2 = scopeFactory.CreateScope();
                 var context2 = scope2.ServiceProvider.GetRequiredService<LRDbContext>();
@@ -384,38 +414,44 @@ public class ServerManager : IServerManager
 
     public async Task<IReadOnlyList<ServerInstance>> GetAllInstancesAsync()
     {
-        var instances = await _context.ServerInstances.ToListAsync();
-        return instances.Select(i => new ServerInstance
-        {
-            Id = i.Id,
-            Name = i.Name,
-            Engine = i.Engine,
-            Status = i.Status,
-            IsHealthy = i.IsHealthy,
-            ActivePresetId = i.ActivePresetId,
-            Url = i.Url,
-            Port = i.Port,
-            AgentId = i.AgentId,
-            Priority = i.Priority,
-        }).ToList().AsReadOnly();
+        var instances = await _context.ServerInstances.AsNoTracking().ToListAsync();
+        return instances.Select(ToSnapshot).ToList().AsReadOnly();
     }
 
     public IReadOnlyList<ServerInstance> GetAllInstances()
     {
-        return _context.ServerInstances.ToList().Select(i => new ServerInstance
-        {
-            Id = i.Id,
-            Name = i.Name,
-            Engine = i.Engine,
-            Status = i.Status,
-            IsHealthy = i.IsHealthy,
-            ActivePresetId = i.ActivePresetId,
-            Url = i.Url,
-            Port = i.Port,
-            AgentId = i.AgentId,
-            Priority = i.Priority,
-        }).ToList().AsReadOnly();
+        return _context.ServerInstances.AsNoTracking().ToList().Select(ToSnapshot).ToList().AsReadOnly();
     }
+
+    /// <summary>
+    /// Copy every persisted scalar into a detached snapshot. Callers (routing, idle unload, the
+    /// dashboard) rely on the full row; do not add a property to ServerInstance without adding it
+    /// here, or features silently read defaults (this was the idle-unload bug).
+    /// </summary>
+    private static ServerInstance ToSnapshot(ServerInstance source) => new()
+    {
+        Id = source.Id,
+        Name = source.Name,
+        Engine = source.Engine,
+        Status = source.Status,
+        IsHealthy = source.IsHealthy,
+        ActivePresetId = source.ActivePresetId,
+        Url = source.Url,
+        Port = source.Port,
+        LastErrorMessage = source.LastErrorMessage,
+        LastErrorTime = source.LastErrorTime,
+        RestartCount = source.RestartCount,
+        MaxRestarts = source.MaxRestarts,
+        MemoryGroup = source.MemoryGroup,
+        IdleUnloadMinutes = source.IdleUnloadMinutes,
+        IsEnabled = source.IsEnabled,
+        DisabledReason = source.DisabledReason,
+        DisabledAtUtc = source.DisabledAtUtc,
+        PendingStop = source.PendingStop,
+        DrainDeadlineUtc = source.DrainDeadlineUtc,
+        Priority = source.Priority,
+        AgentId = source.AgentId,
+    };
 
     public async Task<BackendConfig> UpdateBackendConfigAsync(Guid instanceId, BackendConfigData configData)
     {

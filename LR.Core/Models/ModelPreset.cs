@@ -53,6 +53,17 @@ public class ModelPreset
     public bool KeepLoaded { get; set; }
 
     /// <summary>
+    /// Overrides the server's idle-unload TTL for this preset. Null uses
+    /// <see cref="ServerInstance.IdleUnloadMinutes"/>; 0 means never unload.
+    /// </summary>
+    public int? IdleUnloadMinutes { get; set; }
+
+    /// <summary>
+    /// VRAM/host-memory admission policy. See <see cref="ModelAdmissionClass"/>.
+    /// </summary>
+    public ModelAdmissionClass AdmissionClass { get; set; } = ModelAdmissionClass.Resident;
+
+    /// <summary>
     /// Per-preset routing priority override among presets that share a model name. Lower wins;
     /// null uses the server's <see cref="ServerInstance.Priority"/>. This lets one model prefer a
     /// different node than the rest of that server's models.

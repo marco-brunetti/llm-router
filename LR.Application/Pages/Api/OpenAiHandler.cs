@@ -68,14 +68,18 @@ public class OpenAiHandler : IProtocolHandler
     public async Task<object> HandleListModelsAsync()
     {
         var presets = await _presetManager.GetAllPresetsAsync();
-        var instances = await _serverManager.GetAllInstancesAsync();
-        var priority = instances.ToDictionary(i => i.Id, i => i.Priority);
+        var instances = (await _serverManager.GetAllInstancesAsync()).Where(i => i.IsEnabled).ToList();
+        var byId = instances.ToDictionary(i => i.Id);
+        var enabledPresets = _apiKeyContext.FilterAllowed(presets)
+            .Where(p => byId.ContainsKey(p.ServerInstanceId))
+            .ToList();
 
         // Replicas of the same model (same preset name on several nodes) are one model to a
-        // client; list the preferred replica once, not once per node.
-        var models = _apiKeyContext.FilterAllowed(presets)
+        // client; list the preferred replica once, not once per node. Per-preset priority wins
+        // over the server default.
+        var models = enabledPresets
             .GroupBy(p => p.Name, StringComparer.Ordinal)
-            .Select(g => g.OrderBy(p => priority.GetValueOrDefault(p.ServerInstanceId, int.MaxValue)).First())
+            .Select(g => g.OrderBy(p => p.Priority ?? byId[p.ServerInstanceId].Priority).First())
             .Select(p => new ModelInfo
             {
                 Id = p.Name,
@@ -96,12 +100,12 @@ public class OpenAiHandler : IProtocolHandler
     public async Task<object> HandleListModelCapabilitiesAsync()
     {
         // Chat models only — the capabilities shape (context, tools, vision) is meaningless for image models.
-        var instances = await _serverManager.GetAllInstancesAsync();
+        var instances = (await _serverManager.GetAllInstancesAsync()).Where(i => i.IsEnabled).ToList();
         var presets = (await _presetManager.GetAllPresetsAsync()).ForChat(instances, _engines);
         var instancesById = instances.ToDictionary(i => i.Id);
         var models = _apiKeyContext.FilterAllowed(presets)
             .GroupBy(p => p.Name, StringComparer.Ordinal)
-            .Select(g => g.OrderBy(p => instancesById.TryGetValue(p.ServerInstanceId, out var i) ? i.Priority : int.MaxValue).First())
+            .Select(g => g.OrderBy(p => p.Priority ?? (instancesById.TryGetValue(p.ServerInstanceId, out var i) ? i.Priority : int.MaxValue)).First())
             .Select(p => BuildCapabilities(p, instancesById.GetValueOrDefault(p.ServerInstanceId)))
             .ToList();
 
@@ -149,7 +153,8 @@ public class OpenAiHandler : IProtocolHandler
             ReasoningEffort = preset.ReasoningEffort,
             ReasoningEffortOptions = ReasoningCapabilityDetector.GetReasoningEffortOptions(preset.GgufChatTemplate, _templateVariableExtractor),
             Loaded = loadState == PresetLoadState.Loaded,
-            LoadState = loadState
+            LoadState = loadState,
+            AdmissionClass = preset.AdmissionClass.ToString()
         };
     }
 
@@ -199,12 +204,11 @@ public class OpenAiHandler : IProtocolHandler
         // when needed; if it returns null here, that (re)start is running in the background and
         // we queue the request below — same as the Ollama and Claude handlers — instead of
         // failing the request outright.
-        // The decision holds a reserved parallel-request slot on the chosen server; `using`
-        // releases it when this method returns — after the non-streaming response is built or
-        // the streaming loop below completes. A null decision means every candidate server is
-        // busy (or still starting), so we queue further down.
-        using var decision = await _routingEngine.RouteAsync(routeRequest, cancellationToken);
-        var server = decision?.Server;
+        // Resolves immediately, or waits for the queue to reserve a slot. The decision owns the
+        // slot lease until this method returns (including the full streaming loop).
+        using var decision = await RouteDecisionResolver.ResolveAsync(
+            _routingEngine, _queue, routeRequest, cancellationToken);
+        var server = decision.Server;
 
         // Backend token — cancels on client disconnect or the backend timeout, whichever is first
         var backendToken = backendCts?.Token ?? CancellationToken.None;
@@ -472,23 +476,8 @@ public class OpenAiHandler : IProtocolHandler
             }
         }
 
-        // Queue the request — use backend token so a client disconnect doesn't abort the queue wait
-        var response = await _queue.EnqueueAsync(routeRequest, backendToken);
-
-        // Log queued request completion
-        if (logId != Guid.Empty)
-        {
-            try
-            {
-                var preset = routeRequest.PresetId.HasValue ? _presetManager.GetById(routeRequest.PresetId.Value) : null;
-                await _requestLogger.LogCompletionAsync(logId, null, preset, response, 200,
-                    $"Queued: {response.GeneratedTokenCount} tokens", false, true);
-            }
-            catch { /* Logging failure shouldn't block the response */ }
-        }
-
-        // Convert RouteResponse back to OpenAI format
-        return Microsoft.AspNetCore.Http.Results.Json(BuildCompletionResponse(request.Model, response));
+        return Microsoft.AspNetCore.Http.Results.Problem(
+            "No enabled server was available for this request.", statusCode: 503);
     }
 
     /// <summary>

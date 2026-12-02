@@ -627,6 +627,9 @@ namespace LR.Core.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("TEXT");
 
+                    b.Property<int>("AdmissionClass")
+                        .HasColumnType("INTEGER");
+
                     b.Property<string>("Aliases")
                         .HasMaxLength(2048)
                         .HasColumnType("TEXT");
@@ -818,6 +821,9 @@ namespace LR.Core.Migrations
                     b.Property<string>("Host")
                         .HasMaxLength(64)
                         .HasColumnType("TEXT");
+
+                    b.Property<int?>("IdleUnloadMinutes")
+                        .HasColumnType("INTEGER");
 
                     b.Property<bool?>("IgnoreEos")
                         .HasColumnType("INTEGER");
@@ -1545,10 +1551,23 @@ namespace LR.Core.Migrations
                     b.Property<Guid?>("AgentId")
                         .HasColumnType("TEXT");
 
+                    b.Property<DateTime?>("DisabledAtUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("DisabledReason")
+                        .HasMaxLength(256)
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime?>("DrainDeadlineUtc")
+                        .HasColumnType("TEXT");
+
                     b.Property<int>("Engine")
                         .HasColumnType("INTEGER");
 
                     b.Property<int?>("IdleUnloadMinutes")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool>("IsEnabled")
                         .HasColumnType("INTEGER");
 
                     b.Property<bool>("IsHealthy")
@@ -1572,6 +1591,9 @@ namespace LR.Core.Migrations
                         .IsRequired()
                         .HasMaxLength(256)
                         .HasColumnType("TEXT");
+
+                    b.Property<bool>("PendingStop")
+                        .HasColumnType("INTEGER");
 
                     b.Property<int?>("Port")
                         .HasColumnType("INTEGER");

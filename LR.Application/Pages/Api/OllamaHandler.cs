@@ -69,8 +69,8 @@ public class OllamaHandler : IProtocolHandler
     public async Task<object> HandleListModelsAsync()
     {
         // Ollama has no image models — only chat presets are listed.
-        var presets = (await _presetManager.GetAllPresetsAsync())
-            .ForChat(await _serverManager.GetAllInstancesAsync(), _engines);
+        var instances = (await _serverManager.GetAllInstancesAsync()).Where(i => i.IsEnabled).ToList();
+        var presets = (await _presetManager.GetAllPresetsAsync()).ForChat(instances, _engines);
         var models = _apiKeyContext.FilterAllowed(presets).Select(p =>
         {
             var architecture = p.GgufArchitecture ?? "llama";
@@ -286,12 +286,11 @@ public class OllamaHandler : IProtocolHandler
             backendCts.CancelAfter(TimeSpan.FromSeconds(_gatewaySettings.BackendTimeoutSeconds));
         }
 
-        // Use the HTTP context token for routing (fast DB query — safe to cancel on client disconnect).
-        // The decision holds a reserved parallel-request slot on the chosen server; `using`
-        // releases it when this method returns. A null decision means every candidate is
-        // busy/starting — we queue below.
-        using var decision = await _routingEngine.RouteAsync(routeRequest, cancellationToken);
-        var server = decision?.Server;
+        // Resolves immediately, or waits for the queue to reserve a slot. The decision owns the
+        // slot lease for the whole response/stream.
+        using var decision = await RouteDecisionResolver.ResolveAsync(
+            _routingEngine, _queue, routeRequest, cancellationToken);
+        var server = decision.Server;
 
         // Backend token — cancels on client disconnect or the backend timeout, whichever is first
         var backendToken = backendCts.Token;
@@ -407,23 +406,8 @@ public class OllamaHandler : IProtocolHandler
             }
         }
 
-        // Queue the request — use backend token so a client disconnect doesn't abort the queue wait
-        var response = await _queue.EnqueueAsync(routeRequest, backendToken);
-
-        // Log queued request completion
-        if (logId != Guid.Empty)
-        {
-            try
-            {
-                var preset = routeRequest.PresetId.HasValue ? _presetManager.GetById(routeRequest.PresetId.Value) : null;
-                await _requestLogger.LogCompletionAsync(logId, null, preset, response, 200,
-                    $"Queued: {response.GeneratedTokenCount} tokens", false, true);
-            }
-            catch { /* Logging failure shouldn't block the response */ }
-        }
-
-        // Convert RouteResponse back to Ollama format
-        return Microsoft.AspNetCore.Http.Results.Json(BuildChatResponse(request.Model, response));
+        return Microsoft.AspNetCore.Http.Results.Problem(
+            "No enabled server was available for this request.", statusCode: 503);
     }
 
     private async Task<object> ProcessOnServer(
@@ -489,10 +473,10 @@ public class OllamaHandler : IProtocolHandler
         // Convert generate request to chat-style internal request
         var routeRequest = BuildRouteRequestFromGenerate(request);
 
-        // Try to find a server immediately. The decision holds a reserved parallel-request slot;
-        // `using` releases it when this method returns.
-        using var decision = await _routingEngine.RouteAsync(routeRequest, cancellationToken);
-        var server = decision?.Server;
+        // Resolves immediately, or waits for the queue to reserve a slot; `using` owns the lease.
+        using var decision = await RouteDecisionResolver.ResolveAsync(
+            _routingEngine, _queue, routeRequest, cancellationToken);
+        var server = decision.Server;
         if (server != null)
         {
             var provider = _serverManager.GetProvider(server.Id);
@@ -612,20 +596,8 @@ public class OllamaHandler : IProtocolHandler
             });
         }
 
-        // Queue the request
-        var response = await _queue.EnqueueAsync(routeRequest, cancellationToken);
-
-        return Microsoft.AspNetCore.Http.Results.Json(new GenerateResponse
-        {
-            Model = request.Model,
-            CreatedAt = DateTimeOffset.UtcNow.ToString("yyyy-MM-ddTHH:mm:ss.fffZ"),
-            Response = response.Payload,
-            Done = true,
-            DoneReason = "stop",
-            PromptEvalCount = response.PromptTokensProcessed,
-            EvalCount = response.GeneratedTokenCount,
-            TotalDuration = (long)response.TotalLatencyMs * 1_000_000L
-        });
+        return Microsoft.AspNetCore.Http.Results.Problem(
+            "No enabled server was available for this request.", statusCode: 503);
     }
 
     /// <summary>

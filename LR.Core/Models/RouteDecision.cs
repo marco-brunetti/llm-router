@@ -17,5 +17,8 @@ public sealed class RouteDecision : IDisposable
     /// </summary>
     public required IDisposable Lease { get; init; }
 
+    /// <summary>True when this decision came from the queue rather than an immediate routing pick.</summary>
+    public bool Queued { get; init; }
+
     public void Dispose() => Lease.Dispose();
 }

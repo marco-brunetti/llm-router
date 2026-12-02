@@ -137,9 +137,10 @@ public class RoutingEngineFallbackTests : IDisposable
     }
 
     [Fact]
-    public async Task FallbackChain_SkipsUnloadedHop_InOverflowCase()
+    public async Task PrimaryStarting_DoesNotUseLoadedFallback()
     {
-        // a is (re)starting; b's server is idle (not used for overflow); c is loaded → serves.
+        // A primary that is already starting is not "unavailable" — the request queues for it
+        // instead of being sent to a fallback chain.
         var s1 = Server("s1", ServerStatus.Starting, healthy: false);
         var s2 = Server("s2", ServerStatus.Idle, healthy: false);
         var s3 = Server("s3", ServerStatus.Running);
@@ -152,8 +153,8 @@ public class RoutingEngineFallbackTests : IDisposable
         var request = new RouteRequest { ModelName = "a", PresetId = a.Id };
         using var decision = await Engine().RouteAsync(request);
 
-        Assert.Equal(s3.Id, decision?.Server.Id);
-        Assert.Equal(c.Id, request.PresetId);
+        Assert.Null(decision);
+        Assert.Equal(a.Id, request.PresetId);
     }
 
     [Fact]
@@ -241,7 +242,7 @@ public class RoutingEngineFallbackTests : IDisposable
     }
 
     [Fact]
-    public async Task UnknownChatModel_NeverRoundRobinsOntoImageServer()
+    public async Task UnknownChatModel_ReturnsNotFound_AndDoesNotAutoStartAnything()
     {
         var runningSd = Server("sd1", ServerStatus.Running, engine: ServerEngine.StableDiffusionCpp);
         Load(runningSd, Preset("img1", runningSd));
@@ -250,11 +251,41 @@ public class RoutingEngineFallbackTests : IDisposable
         var idleLlm = Server("llm", ServerStatus.Idle, healthy: false);
         Preset("chat", idleLlm);
 
-        var decision = await Engine(Catalog()).RouteAsync(new RouteRequest { ModelName = "no-such-model" });
+        await Assert.ThrowsAsync<ModelNotFoundException>(() =>
+            Engine(Catalog()).RouteAsync(new RouteRequest { ModelName = "no-such-model" }));
 
-        Assert.Null(decision);
-        Assert.DoesNotContain(idleSd.Id, _serverManager.AutoStarted);
-        Assert.Contains(idleLlm.Id, _serverManager.AutoStarted);
+        Assert.Empty(_serverManager.AutoStarted);
+    }
+
+    [Fact]
+    public async Task DisabledReplica_IsUnavailable_AndNotStarted()
+    {
+        var s1 = Server("s1", ServerStatus.Idle, healthy: false);
+        s1.IsEnabled = false;
+        _context.SaveChanges();
+        var a = Preset("a", s1);
+        s1.ActivePresetId = a.Id;
+        _context.SaveChanges();
+
+        await Assert.ThrowsAsync<ModelUnavailableException>(() =>
+            Engine().RouteAsync(new RouteRequest { ModelName = "a", PresetId = a.Id }));
+
+        Assert.DoesNotContain(s1.Id, _serverManager.AutoStarted);
+    }
+
+    [Fact]
+    public async Task BatchPreset_IsNeverColdStartedByNormalTraffic()
+    {
+        var s1 = Server("s1", ServerStatus.Idle, healthy: false);
+        var a = Preset("a", s1);
+        a.AdmissionClass = ModelAdmissionClass.Batch;
+        s1.ActivePresetId = a.Id;
+        _context.SaveChanges();
+
+        await Assert.ThrowsAsync<ModelUnavailableException>(() =>
+            Engine().RouteAsync(new RouteRequest { ModelName = "a", PresetId = a.Id }));
+
+        Assert.DoesNotContain(s1.Id, _serverManager.AutoStarted);
     }
 
     [Fact]

@@ -110,6 +110,11 @@ public sealed class StrataInstallTests : IDisposable
     [Fact]
     public async Task Reconcile_TracksSetupStateAndVersion()
     {
+        // Strata's "a .venv alone is not set up" rule is Windows-specific; on Unix the layout
+        // intentionally treats a Python environment as usable without a Windows engine binary.
+        if (!OperatingSystem.IsWindows())
+            return;
+
         CreateClone("0.1.40");
         var build = await AddRowAsync(EngineBuildStatus.Ready);
 

@@ -3,31 +3,30 @@ using LR.Core.Models;
 namespace LR.Core.Interfaces;
 
 /// <summary>
-/// Queues incoming inference requests when all servers are busy.
-/// Dispatches to available servers as they become free.
+/// Queues incoming inference requests when all servers are busy. The service only reserves a
+/// server slot; the protocol handler sends the request and owns the response/stream.
 /// </summary>
 public interface IRequestQueueService
 {
     /// <summary>
-    /// Enqueue a request and wait for the response. Blocks until a server processes it or timeout occurs.
+    /// Wait until a matching server has a free slot, then return its lease. The caller must
+    /// dispose the lease when the request finishes. Throws <see cref="QueueFullException"/> or
+    /// <see cref="QueueTimeoutException"/>.
     /// </summary>
-    Task<RouteResponse> EnqueueAsync(RouteRequest request, CancellationToken cancellationToken);
+    Task<QueueLease> EnqueueAsync(RouteRequest request, CancellationToken cancellationToken);
 
-    /// <summary>
-    /// Signal that a server has become available so queued requests can be dispatched.
-    /// </summary>
+    /// <summary>Signal that a server has become available so queued requests can be dispatched.</summary>
     void ServerAvailable(Guid serverId);
 
     /// <summary>
     /// Try to dequeue the oldest pending request that can be served by a server whose active
-    /// preset is <paramref name="activePresetId"/>. A request with no resolved preset (unknown
-    /// model) matches any server of <paramref name="modality"/>. Requests that don't match are left in the queue in their
-    /// original relative order. Returns true if a request was dequeued.
+    /// preset is <paramref name="activePresetId"/>. A request with no resolved preset matches any
+    /// server of <paramref name="modality"/>. Requests that don't match stay in their original order.
     /// </summary>
-    bool TryDequeueMatching(Guid? activePresetId, out (RouteRequest Request, TaskCompletionSource<RouteResponse> Tcs) item, EngineModality modality = EngineModality.Text);
+    bool TryDequeueMatching(
+        Guid? activePresetId,
+        out (RouteRequest Request, TaskCompletionSource<QueueLease> Tcs) item,
+        EngineModality modality = EngineModality.Text);
 
-    /// <summary>
-    /// Check if there are any pending requests in the queue.
-    /// </summary>
     bool HasPendingRequests { get; }
 }

@@ -116,12 +116,11 @@ public class ClaudeHandler : IProtocolHandler
             backendCts.CancelAfter(TimeSpan.FromSeconds(_gatewaySettings.BackendTimeoutSeconds));
         }
 
-        // Use the HTTP context token for routing (fast DB query — safe to cancel on client disconnect).
-        // The decision holds a reserved parallel-request slot on the chosen server; `using`
-        // releases it when this method returns (after the response is built or the streaming
-        // loop completes). A null decision means every candidate is busy/starting — we queue below.
-        using var decision = await _routingEngine.RouteAsync(routeRequest, cancellationToken);
-        var server = decision?.Server;
+        // Resolves immediately, or waits for the queue to reserve a slot. The decision owns the
+        // slot lease for the whole response/stream.
+        using var decision = await RouteDecisionResolver.ResolveAsync(
+            _routingEngine, _queue, routeRequest, cancellationToken);
+        var server = decision.Server;
 
         // Backend token — cancels on client disconnect or the backend timeout, whichever is first
         var backendToken = backendCts.Token;
@@ -387,23 +386,8 @@ public class ClaudeHandler : IProtocolHandler
             }
         }
 
-        // Queue the request — use backend token so a client disconnect doesn't abort the queue wait
-        var response = await _queue.EnqueueAsync(routeRequest, backendToken);
-
-        // Log queued request completion
-        if (logId != Guid.Empty)
-        {
-            try
-            {
-                var preset = routeRequest.PresetId.HasValue ? _presetManager.GetById(routeRequest.PresetId.Value) : null;
-                await _requestLogger.LogCompletionAsync(logId, null, preset, response, 200,
-                    $"Queued: {response.GeneratedTokenCount} tokens", false, true);
-            }
-            catch { /* Logging failure shouldn't block the response */ }
-        }
-
-        // Convert RouteResponse back to Claude format
-        return Microsoft.AspNetCore.Http.Results.Json(BuildMessageResponse(request.Model, response));
+        return Microsoft.AspNetCore.Http.Results.Problem(
+            "No enabled server was available for this request.", statusCode: 503);
     }
 
     private async Task<object> ProcessOnServer(

@@ -162,8 +162,9 @@ public class ResponsesHandler
         // The decision holds a reserved parallel-request slot on the chosen server; `using`
         // releases it when this method returns (after the response is built or the streaming
         // handler completes). A null decision means every candidate is busy/starting — queue below.
-        using var decision = await _routingEngine.RouteAsync(routeRequest, cancellationToken);
-        var server = decision?.Server;
+        using var decision = await RouteDecisionResolver.ResolveAsync(
+            _routingEngine, _queue, routeRequest, cancellationToken);
+        var server = decision.Server;
 
         if (server is not null && request.Stream)
         {
@@ -219,21 +220,7 @@ public class ResponsesHandler
             return Results.Json(BuildResponseObject(responseId, createdAt, request, "completed", outputItems, BuildUsage(routeResponse)));
         }
 
-        // No server immediately available — queue, mirroring OpenAiHandler/ClaudeHandler. This
-        // blocks until a response is ready even if `stream`/`background` was requested, same as
-        // the existing protocol handlers do today.
-        var queuedRouteResponse = await _queue.EnqueueAsync(routeRequest, backendToken);
-        var queuedOutputItems = BuildOutputItems(queuedRouteResponse);
-        if (store)
-        {
-            _db.StoredResponses.Add(BuildStoredResponseRow(responseId, createdAt, request, "completed", queuedOutputItems, queuedRouteResponse));
-            await _db.SaveChangesAsync(cancellationToken);
-        }
-        if (logId != Guid.Empty)
-        {
-            try { await _requestLogger.LogCompletionAsync(logId, null, preset, queuedRouteResponse, 200, "Queued (Responses API)", false, true); } catch { }
-        }
-        return Results.Json(BuildResponseObject(responseId, createdAt, request, "completed", queuedOutputItems, BuildUsage(queuedRouteResponse)));
+        return Results.Problem("No enabled server was available for this request.", statusCode: 503);
     }
 
     public async Task<IResult> HandleRetrieveAsync(string id, CancellationToken cancellationToken)
@@ -283,33 +270,26 @@ public class ResponsesHandler
             await UpdateStatusIfNotTerminalAsync(db, responseId, "in_progress", null, CancellationToken.None);
 
             var routingEngine = scope.ServiceProvider.GetRequiredService<IRoutingEngine>();
+            var queueService = scope.ServiceProvider.GetRequiredService<IRequestQueueService>();
             var serverManager = scope.ServiceProvider.GetRequiredService<IServerManager>();
             var statisticsService = scope.ServiceProvider.GetRequiredService<IStatisticsService>();
             var presetManager = scope.ServiceProvider.GetRequiredService<IPresetManager>();
 
-            using var decision = await routingEngine.RouteAsync(routeRequest, cts.Token);
-            var server = decision?.Server;
-            RouteResponse? routeResponse;
-            if (server is not null)
-            {
-                var provider = serverManager.GetProvider(server.Id);
-                if (provider is null) throw new InvalidOperationException($"No backend provider registered for instance {server.Name}");
+            using var decision = await RouteDecisionResolver.ResolveAsync(
+                routingEngine, queueService, routeRequest, cts.Token);
+            var server = decision.Server;
+            var provider = serverManager.GetProvider(server.Id)
+                ?? throw new InvalidOperationException($"No backend provider registered for instance {server.Name}");
 
-                routeResponse = await provider.SendRequestAsync(routeRequest.Payload, routeRequest.Protocol, cts.Token);
-                if (routeResponse is null) throw new InvalidOperationException("Backend returned no response.");
+            var routeResponse = await provider.SendRequestAsync(routeRequest.Payload, routeRequest.Protocol, cts.Token)
+                ?? throw new InvalidOperationException("Backend returned no response.");
 
-                try
-                {
-                    var preset = routeRequest.PresetId.HasValue ? presetManager.GetById(routeRequest.PresetId.Value) : null;
-                    await statisticsService.RecordRequestAsync(server, preset, routeResponse, routeRequest.ApiKeyId);
-                }
-                catch { /* stats recording failure shouldn't fail the background job */ }
-            }
-            else
+            try
             {
-                var queueService = scope.ServiceProvider.GetRequiredService<IRequestQueueService>();
-                routeResponse = await queueService.EnqueueAsync(routeRequest, cts.Token);
+                var preset = routeRequest.PresetId.HasValue ? presetManager.GetById(routeRequest.PresetId.Value) : null;
+                await statisticsService.RecordRequestAsync(server, preset, routeResponse, routeRequest.ApiKeyId);
             }
+            catch { /* stats recording failure shouldn't fail the background job */ }
 
             var outputItems = BuildOutputItems(routeResponse);
             await PersistCompletedAsync(db, responseId, routeResponse, outputItems, CancellationToken.None);

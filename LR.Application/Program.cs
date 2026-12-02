@@ -212,6 +212,12 @@ builder.Services.AddSingleton<IRequestQueueService, RequestQueueService>();
 // Per-server parallel-request limiter (singleton — in-flight counts are shared across scopes)
 builder.Services.AddSingleton<IServerConcurrencyLimiter, ServerConcurrencyLimiter>();
 
+// Serializes start/restart transitions per server (singleton — process-wide).
+builder.Services.AddSingleton<ServerLifecycleGate>();
+
+// Enable/disable + drain lifecycle (scoped — needs DbContext and the server manager).
+builder.Services.AddScoped<ServerLifecycleService>();
+
 // Protocol handlers (scoped — need DbContext access via preset manager)
 builder.Services.AddScoped<LR.Application.Pages.Api.EmbeddingsGateway>();
 builder.Services.AddScoped<LR.Application.Pages.Api.ImagesGateway>();
@@ -226,6 +232,7 @@ builder.Services.AddHostedService<ServerHealthMonitorService>();
 builder.Services.AddHostedService<LR.Application.Services.RequestDispatcherService>();
 builder.Services.AddHostedService<LR.Application.Services.ServerLoadBroadcastService>();
 builder.Services.AddHostedService<LR.Application.Services.IdleUnloadService>();
+builder.Services.AddHostedService<LR.Application.Services.ServerDrainService>();
 
 // Router-wide SYCL keep-alive for headless Intel GPUs on Windows (opt-in, from the Devices page).
 // Singleton + hosted so the Devices page can read its status and trigger a re-check.
@@ -332,6 +339,22 @@ app.Use(async (context, next) =>
     {
         context.Response.StatusCode = StatusCodes.Status404NotFound;
         await context.Response.WriteAsJsonAsync(new { error = new { message = ex.Message, type = "invalid_request_error", code = "model_not_found" } });
+    }
+    catch (ModelUnavailableException ex) when (!context.Response.HasStarted)
+    {
+        context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
+        await context.Response.WriteAsJsonAsync(new { error = new { message = ex.Message, type = "service_unavailable", code = "model_unavailable" } });
+    }
+    catch (QueueFullException ex) when (!context.Response.HasStarted)
+    {
+        context.Response.StatusCode = StatusCodes.Status429TooManyRequests;
+        context.Response.Headers.RetryAfter = "30";
+        await context.Response.WriteAsJsonAsync(new { error = new { message = ex.Message, type = "rate_limit_error", code = "queue_full" } });
+    }
+    catch (QueueTimeoutException ex) when (!context.Response.HasStarted)
+    {
+        context.Response.StatusCode = StatusCodes.Status504GatewayTimeout;
+        await context.Response.WriteAsJsonAsync(new { error = new { message = ex.Message, type = "timeout_error", code = "queue_timeout" } });
     }
 });
 

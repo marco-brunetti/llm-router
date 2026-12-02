@@ -11,21 +11,26 @@ namespace LR.Application.Pages.Features.Servers;
 public class ServerActionsModel : PageModel
 {
     private readonly IServerManager _serverManager;
+    private readonly LR.Core.Services.ServerLifecycleService _lifecycle;
 
-    public ServerActionsModel(IServerManager serverManager)
+    public ServerActionsModel(IServerManager serverManager, LR.Core.Services.ServerLifecycleService lifecycle)
     {
         _serverManager = serverManager;
+        _lifecycle = lifecycle;
     }
 
     [BindProperty(SupportsGet = false)]
     public Guid InstanceId { get; set; }
 
     /// <summary>
-    /// The server command to execute (Start/Stop). Named "Command" to avoid
+    /// The server command to execute (Start/Stop/Disable/Enable). Named "Command" to avoid
     /// conflicting with the built-in PageModel.Action property.
     /// </summary>
     [BindProperty(SupportsGet = false)]
     public string Command { get; set; } = string.Empty;
+
+    [BindProperty(SupportsGet = false)]
+    public string? Reason { get; set; }
 
     public async Task<IActionResult> OnPostAsync()
     {
@@ -37,6 +42,12 @@ public class ServerActionsModel : PageModel
                     return await HandleStart();
                 case "STOP":
                     return await HandleStop();
+                case "DISABLE":
+                    return await HandleDisable(stop: false);
+                case "DISABLESTOP":
+                    return await HandleDisable(stop: true);
+                case "ENABLE":
+                    return await HandleEnable();
                 default:
                     return JsonResult(new { success = false, message = $"Unknown action: {Command}" });
             }
@@ -61,6 +72,24 @@ public class ServerActionsModel : PageModel
     {
         await _serverManager.StopAsync(InstanceId);
         return JsonResult(new { success = true, message = "Server stopped successfully" });
+    }
+
+    private async Task<IActionResult> HandleDisable(bool stop)
+    {
+        await _lifecycle.SetEnabledAsync(InstanceId, enabled: false, stop: stop, Reason, HttpContext.RequestAborted);
+        return JsonResult(new
+        {
+            success = true,
+            message = stop
+                ? "Server disabled; it will stop after in-flight work drains (or the drain timeout)."
+                : "Server disabled for new inference."
+        });
+    }
+
+    private async Task<IActionResult> HandleEnable()
+    {
+        await _lifecycle.SetEnabledAsync(InstanceId, enabled: true, stop: false, reason: null, HttpContext.RequestAborted);
+        return JsonResult(new { success = true, message = "Server enabled for inference." });
     }
 
     private IActionResult JsonResult(object data)

@@ -71,6 +71,29 @@ public class ServerInstance
     public int? IdleUnloadMinutes { get; set; }
 
     /// <summary>
+    /// Whether this server may serve new requests. Disabled servers stay configured but are excluded
+    /// from routing, replica pools, fallback chains and model listings. They may still be running
+    /// until stopped/drained. Default true.
+    /// </summary>
+    public bool IsEnabled { get; set; } = true;
+
+    /// <summary>Why the server was disabled (dashboard/CLI note).</summary>
+    [MaxLength(256)]
+    public string? DisabledReason { get; set; }
+
+    /// <summary>When the server was disabled, if it is disabled.</summary>
+    public DateTime? DisabledAtUtc { get; set; }
+
+    /// <summary>
+    /// A disable request asked to stop the process. A drain service stops it once in-flight work
+    /// reaches zero (or when <see cref="DrainDeadlineUtc"/> passes).
+    /// </summary>
+    public bool PendingStop { get; set; }
+
+    /// <summary>Latest time by which a pending drain must force-stop the server.</summary>
+    public DateTime? DrainDeadlineUtc { get; set; }
+
+    /// <summary>
     /// Routing priority among servers that can serve the same model. Lower numbers win, so a
     /// stronger node can be preferred and a weaker one used only as overflow/fallback. Ties are
     /// broken by current load and then round-robin. Default 0.

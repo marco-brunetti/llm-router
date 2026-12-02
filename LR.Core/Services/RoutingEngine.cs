@@ -126,6 +126,11 @@ public class RoutingEngine : IRoutingEngine
                 if (instance.Status == ServerStatus.Error && instance.RestartCount >= instance.MaxRestarts)
                     continue;
 
+                // Batch presets are never cold-started by normal traffic. The user starts them
+                // explicitly from the dashboard; once running (handled above), they serve.
+                if (preset.AdmissionClass == ModelAdmissionClass.Batch && instance.Status != ServerStatus.Running)
+                    continue;
+
                 var ready = await EnsureInstanceServesPresetAsync(instance, preset, cancellationToken);
                 request.PresetId = preset.Id;
 
@@ -150,6 +155,16 @@ public class RoutingEngine : IRoutingEngine
                 }
             }
 
+            // A model whose only replicas are Batch presets is intentionally not auto-started.
+            if (candidates.Count > 0
+                && candidates.All(c => c.Preset.AdmissionClass == ModelAdmissionClass.Batch
+                    && c.Instance.Status != ServerStatus.Running))
+            {
+                throw new ModelUnavailableException(
+                    request.ModelName ?? targetPreset!.Name,
+                    $"Model '{request.ModelName ?? targetPreset!.Name}' is batch-only; start it from the dashboard first.");
+            }
+
             // 2c. Every replica was full, unavailable, or failed to start — use the explicit
             // fallback chain (if one is configured) as the last resort.
             bool primaryUnavailable = candidates.Count == 0
@@ -158,13 +173,16 @@ public class RoutingEngine : IRoutingEngine
             if (fallbackDecision is not null || waitForFallback)
                 return fallbackDecision;
 
+            if (candidates.Count == 0)
+                throw new ModelUnavailableException(request.ModelName ?? targetPreset!.Name);
+
             return null; // queue: a higher-priority replica is starting or at capacity
         }
 
         // 3. No model was named — round-robin any healthy server that matches the modality.
         var allInstances = _serverManager.GetAllInstances();
         var healthyInstances = allInstances
-            .Where(s => s.Status == ServerStatus.Running && s.IsHealthy && ModalityOf(s) == request.Modality)
+            .Where(s => s.IsEnabled && s.Status == ServerStatus.Running && s.IsHealthy && ModalityOf(s) == request.Modality)
             .ToList();
 
         if (healthyInstances.Count > 0)
@@ -184,7 +202,7 @@ public class RoutingEngine : IRoutingEngine
 
         // 4. Still nothing — try starting any idle server with a valid preset.
         var idleInstances = allInstances
-            .Where(s => (s.Status == ServerStatus.Idle || s.Status == ServerStatus.Error) && ModalityOf(s) == request.Modality)
+            .Where(s => s.IsEnabled && (s.Status == ServerStatus.Idle || s.Status == ServerStatus.Error) && ModalityOf(s) == request.Modality)
             .ToList();
 
         foreach (var instance in idleInstances)
@@ -219,7 +237,7 @@ public class RoutingEngine : IRoutingEngine
         {
             var instance = instances.FirstOrDefault(i => i.Id == preset.ServerInstanceId)
                 ?? await GetInstanceAsync(preset.ServerInstanceId, ct);
-            if (instance is not null)
+            if (instance is { IsEnabled: true })
                 candidates.Add(new ReplicaCandidate(instance, preset));
         }
 
@@ -260,7 +278,7 @@ public class RoutingEngine : IRoutingEngine
                 continue;
 
             var instance = await GetInstanceAsync(fallback.ServerInstanceId, cancellationToken);
-            if (instance is null || ModalityOf(instance) != request.Modality)
+            if (instance is null || !instance.IsEnabled || ModalityOf(instance) != request.Modality)
                 continue;
 
             if (instance.Status == ServerStatus.Running && instance.IsHealthy && instance.ActivePresetId == fallback.Id)

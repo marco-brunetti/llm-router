@@ -87,4 +87,8 @@ public class ModelCapabilitiesInfo
     /// </summary>
     [JsonPropertyName("load_state")]
     public string LoadState { get; set; } = "unloaded";
+
+    /// <summary>Resident / Offload / Batch placement policy.</summary>
+    [JsonPropertyName("admission_class")]
+    public string AdmissionClass { get; set; } = "Resident";
 }

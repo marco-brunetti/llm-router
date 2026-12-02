@@ -207,9 +207,11 @@ public class ApiKeyUsageBackfillMigrationTests
         var serverId = Guid.NewGuid();
         await context.Database.ExecuteSqlRawAsync("PRAGMA foreign_keys = OFF;");
         await context.Database.ExecuteSqlAsync($"INSERT INTO ApiKeys (Id, Name, KeyHash, KeyPrefix, IsEnabled, AllowAllModels, CreatedAt) VALUES ({keyId}, 'alpha', 'h', 'lr-alph', 1, 1, '2026-11-01T00:00:00.0000000+00:00')");
-        var preset = new ModelPreset { Id = presetId, Name = "llama" };
-        context.ModelPresets.Add(preset);
-        await context.SaveChangesAsync();
+        // Insert with only the columns that existed at this migration. Using the current EF
+        // model here would try to write columns added by later migrations (e.g. Priority).
+        await context.Database.ExecuteSqlAsync($@"
+            INSERT INTO ModelPresets (Id, ServerInstanceId, Name, ModelPath, Flags)
+            VALUES ({presetId}, {serverId}, 'llama', 'model.gguf', '{{}}')");
         foreach (var (ts, key, p, gen) in new (string, Guid?, int, int)[]
         {
             ("2026-11-14T10:05:00.0000000Z", keyId, 100, 10),
