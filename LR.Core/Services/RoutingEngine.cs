@@ -128,7 +128,8 @@ public class RoutingEngine : IRoutingEngine
 
                 // Batch presets are never cold-started by normal traffic. The user starts them
                 // explicitly from the dashboard; once running (handled above), they serve.
-                if (preset.AdmissionClass == ModelAdmissionClass.Batch && instance.Status != ServerStatus.Running)
+                if (preset.AdmissionClass == ModelAdmissionClass.Batch
+                    && (instance.Status != ServerStatus.Running || instance.ActivePresetId != preset.Id))
                     continue;
 
                 var ready = await EnsureInstanceServesPresetAsync(instance, preset, cancellationToken);
@@ -158,7 +159,7 @@ public class RoutingEngine : IRoutingEngine
             // A model whose only replicas are Batch presets is intentionally not auto-started.
             if (candidates.Count > 0
                 && candidates.All(c => c.Preset.AdmissionClass == ModelAdmissionClass.Batch
-                    && c.Instance.Status != ServerStatus.Running))
+                    && (c.Instance.Status != ServerStatus.Running || c.Instance.ActivePresetId != c.Preset.Id)))
             {
                 throw new ModelUnavailableException(
                     request.ModelName ?? targetPreset!.Name,
