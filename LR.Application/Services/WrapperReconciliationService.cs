@@ -39,30 +39,62 @@ public class WrapperReconciliationService
 
     public async Task ReconcileAsync(CancellationToken ct = default)
     {
+        var scanned = new HashSet<Guid>();
         string stateDir = WrapperConventions.GetDefaultStateDirectory(AppDomain.CurrentDomain.BaseDirectory);
-        if (!Directory.Exists(stateDir))
-            return;
-
-        var stateFiles = Directory.EnumerateFiles(stateDir, "*.json").ToList();
-        if (stateFiles.Count == 0)
-            return;
-
-        _logger.LogInformation("Reconciling {Count} wrapper state file(s) from a previous router run.", stateFiles.Count);
-
-        foreach (var path in stateFiles)
+        if (Directory.Exists(stateDir))
         {
-            try
+            var stateFiles = Directory.EnumerateFiles(stateDir, "*.json").ToList();
+            if (stateFiles.Count > 0)
+                _logger.LogInformation("Reconciling {Count} wrapper state file(s) from a previous router run.", stateFiles.Count);
+
+            foreach (var path in stateFiles)
             {
-                await ReconcileOneAsync(path, ct);
-            }
-            catch (Exception ex)
-            {
-                _logger.LogError(ex, "Unexpected error reconciling wrapper state file {Path}.", path);
+                try
+                {
+                    await ReconcileOneAsync(path, scanned, ct);
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogError(ex, "Unexpected error reconciling wrapper state file {Path}.", path);
+                }
             }
         }
+
+        await ResetUnreconciledLocalServersAsync(scanned, ct);
     }
 
-    private async Task ReconcileOneAsync(string stateFilePath, CancellationToken ct)
+    /// <summary>
+    /// A local server's process is a child of the router/wrapper, so a clean service stop leaves no
+    /// wrapper state file. Without this reset the DB keeps saying Running and routing waits for a
+    /// server that no longer exists instead of cold-starting it.
+    /// </summary>
+    private async Task ResetUnreconciledLocalServersAsync(HashSet<Guid> scanned, CancellationToken ct)
+    {
+        ServerStatus[] active = [ServerStatus.Running, ServerStatus.Starting, ServerStatus.Stopping, ServerStatus.Reconnecting];
+        var candidates = await _context.ServerInstances
+            .Where(s => s.AgentId == null && active.Contains(s.Status))
+            .ToListAsync(ct);
+
+        var stale = candidates.Where(s => !scanned.Contains(s.Id)).ToList();
+        if (stale.Count == 0)
+            return;
+
+        foreach (var server in stale)
+        {
+            server.Status = ServerStatus.Idle;
+            server.IsHealthy = false;
+            server.LastErrorMessage = "No live wrapper was found after the router restart; the server will cold-start on demand.";
+            server.LastErrorTime = DateTime.UtcNow;
+        }
+
+        await _context.SaveChangesAsync(ct);
+        _logger.LogInformation(
+            "Reset {Count} local server(s) with no surviving wrapper to Idle: {Names}.",
+            stale.Count,
+            string.Join(", ", stale.Select(s => s.Name)));
+    }
+
+    private async Task ReconcileOneAsync(string stateFilePath, HashSet<Guid> scanned, CancellationToken ct)
     {
         Guid instanceId;
         try
@@ -74,6 +106,8 @@ public class WrapperReconciliationService
             _logger.LogWarning("Skipping malformed wrapper state file name: {Path}", stateFilePath);
             return;
         }
+
+        scanned.Add(instanceId);
 
         var instance = await _context.ServerInstances
             .Include(s => s.Config)
