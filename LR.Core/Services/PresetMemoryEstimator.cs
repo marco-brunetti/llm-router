@@ -41,6 +41,11 @@ public static class PresetMemoryEstimator
                 ? (long)(vram * 1024 * Mb)
                 : ComputeBufferBytes;
 
+        // A Transformers model is a folder loaded by PyTorch, not a GGUF. Without GGUF metadata this
+        // uses a conservative fixed estimate; a preset can override MemoryEstimateMb.
+        if (engine == ServerEngine.Transformers)
+            return 2048 * Mb;
+
         // A TensorFold model is a repo id or a checkpoint folder, not a GGUF: the preset's own figure, else the
         // linked library checkpoint's size (its weights load as stored) plus overhead, else just the buffers.
         if (engine == ServerEngine.TensorFold)

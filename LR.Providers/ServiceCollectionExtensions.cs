@@ -6,6 +6,7 @@ using LR.Providers.LlamaCpp;
 using LR.Providers.StableDiffusionCpp;
 using LR.Providers.Strata;
 using LR.Providers.TensorFold;
+using LR.Providers.Transformers;
 using LR.Providers.Vllm;
 
 namespace LR.Providers;
@@ -25,6 +26,7 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<IEngineDescriptor, StableDiffusionCppEngineDescriptor>();
         services.AddSingleton<IEngineDescriptor, VllmEngineDescriptor>();
         services.AddSingleton<IEngineDescriptor, TensorFoldEngineDescriptor>();
+        services.AddSingleton<IEngineDescriptor, TransformersEngineDescriptor>();
 
         services.AddSingleton<IEngineCatalog, EngineCatalog>();
         services.AddSingleton<IBackendProviderFactory, BackendProviderFactory>();

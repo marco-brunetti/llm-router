@@ -14,6 +14,7 @@
     string Vllm(string key) => Model.ViewModel.EngineSettings.GetValueOrDefault(key) ?? "";
     bool VllmFlag(string key) => bool.TryParse(Vllm(key), out var on) && on;
     string Tf(string key) => Model.ViewModel.EngineSettings.GetValueOrDefault(key) ?? "";
+    string Tr(string key) => Model.ViewModel.EngineSettings.GetValueOrDefault(key) ?? "";
     // What the model path means differs per engine (a GGUF for llama.cpp, a run config for Strata);
     // the help under the manual path follows the selected server.
     var modelPathHelpJson = System.Text.Json.JsonSerializer.Serialize(
@@ -226,22 +227,32 @@
                         filterModelsForServer();
                         const own = sectionByServer[serverSelect.value] || '';
                         const visible = id => id === 'section-identity' || (own ? id === own : !engineSections.has(id));
-                        document.querySelectorAll('[id^="section-"]').forEach(el => el.classList.toggle('hidden', !visible(el.id)));
+                        document.querySelectorAll('[id^="section-"]').forEach(el => {
+                            const hidden = !visible(el.id);
+                            el.classList.toggle('hidden', hidden);
+                            // Only the active engine's fields should post; this also lets the Transformers
+                            // section reuse the typed context/sampling fields without duplicate names.
+                            el.querySelectorAll('input,select,textarea').forEach(input => input.disabled = hidden);
+                        });
                         document.querySelectorAll('.preset-nav-link').forEach(a => a.classList.toggle('hidden', !visible(a.dataset.section)));
 
                         // A vLLM model is a Hugging Face id (filled in by a recipe), so its library picker gives way
                         // to the plain model field. TensorFold takes either: a checkpoint from the library, or a repo id.
+                        // Transformers uses a local model folder, never the GGUF library.
                         const isVllm = own === 'section-vllm';
                         const isTensorFold = own === 'section-tensorfold';
-                        const byModelId = isVllm || isTensorFold;
+                        const isTransformers = own === 'section-transformers';
+                        const byModelId = isVllm || isTensorFold || isTransformers;
+                        const hideLibrary = isVllm || isTransformers;
                         const modelSelect = document.getElementById('model-select');
                         const pathInput = document.getElementById('ViewModel_ModelPath');
-                        document.getElementById('model-library-field').classList.toggle('hidden', isVllm);
-                        document.getElementById('model-path-summary').classList.toggle('hidden', isVllm);
-                        pathInput.placeholder = isVllm ? 'Qwen/Qwen3-8B, or a model folder (filled in by applying a recipe)'
+                        document.getElementById('model-library-field').classList.toggle('hidden', hideLibrary);
+                        document.getElementById('model-path-summary').classList.toggle('hidden', hideLibrary);
+                        pathInput.placeholder = isTransformers ? '/path/to/model-folder (config.json + custom code)'
+                            : isVllm ? 'Qwen/Qwen3-8B, or a model folder (filled in by applying a recipe)'
                             : isTensorFold ? 'TensorFold/Qwen3.8-27B-MLX-4bit, owner/name@revision, or a checkpoint folder'
                             : '/path/to/model.gguf (overrides the model selected above)';
-                        if (isVllm && modelSelect.value) { modelSelect.value = ''; modelSelect.dispatchEvent(new Event('change', { bubbles: true })); }
+                        if (hideLibrary && modelSelect.value) { modelSelect.value = ''; modelSelect.dispatchEvent(new Event('change', { bubbles: true })); }
                         if (byModelId && !modelSelect.value) document.getElementById('model-path-details').open = true;
                         if (isVllm) window.__vllmRecipesActivate?.();
                     };
@@ -692,6 +703,95 @@
                     });
                 })();
             </script>
+        </div>
+
+        <!-- ==================== TRANSFORMERS (Transformers servers only) ==================== -->
+        <div id="section-transformers" class="hidden bg-cyber-card rounded-xl p-6 border border-neon-cyan/10 space-y-6 scroll-mt-24">
+            <div class="space-y-1">
+                <h2 class="text-lg font-semibold text-text-primary">Transformers</h2>
+                <p class="text-xs text-text-secondary">
+                    A local Hugging Face checkpoint served by the Python wrapper in
+                    <span class="font-mono">deploy/transformers-server/serve.py</span>. Use this for custom
+                    architectures with no GGUF or vLLM implementation. The model runs on the main machine only.
+                </p>
+                <p class="text-xs text-text-secondary">
+                    Enter the model folder in <strong>Identity → Advanced: override path manually</strong>.
+                    The library picker is for registry models and is hidden for this engine.
+                </p>
+            </div>
+
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div>
+                    <label asp-for="ViewModel.ContextSize" class="block text-sm font-medium text-text-secondary mb-1">Context window</label>
+                    <input asp-for="ViewModel.ContextSize" type="number" min="1" placeholder="32768" class="@inpCls" />
+                    <p class="text-xs text-text-secondary mt-1">Tokens. The wrapper rejects a prompt that does not fit.</p>
+                </div>
+                <div>
+                    <label asp-for="ViewModel.PredictN" class="block text-sm font-medium text-text-secondary mb-1">Max new tokens</label>
+                    <input asp-for="ViewModel.PredictN" type="number" min="1" placeholder="4096" class="@inpCls" />
+                    <p class="text-xs text-text-secondary mt-1">Default output cap; a request's <span class="font-mono">max_tokens</span> overrides it.</p>
+                </div>
+                <div>
+                    <label asp-for="ViewModel.Temperature" class="block text-sm font-medium text-text-secondary mb-1">Temperature</label>
+                    <input asp-for="ViewModel.Temperature" type="number" step="0.01" min="0" max="2" placeholder="0.7" class="@inpCls" />
+                    <p class="text-xs text-text-secondary mt-1">The model card uses 0.7 for chat; use 0 for greedy.</p>
+                </div>
+                <div>
+                    <label asp-for="ViewModel.TopP" class="block text-sm font-medium text-text-secondary mb-1">Top-p</label>
+                    <input asp-for="ViewModel.TopP" type="number" step="0.01" min="0" max="1" placeholder="0.9" class="@inpCls" />
+                    <p class="text-xs text-text-secondary mt-1">The model card uses 0.9.</p>
+                </div>
+                <div>
+                    <label for="tr-device" class="block text-sm font-medium text-text-secondary mb-1">Device</label>
+                    <select id="tr-device" name="ViewModel.EngineSettings[@TransformersPresetSettings.Device]" class="@selCls">
+                        <option value="" selected="@(string.IsNullOrEmpty(Tr(TransformersPresetSettings.Device)))">Auto (CUDA when available, else CPU)</option>
+                        <option value="cpu" selected="@(Tr(TransformersPresetSettings.Device) == "cpu")">CPU</option>
+                        <option value="cuda" selected="@(Tr(TransformersPresetSettings.Device) == "cuda")">CUDA</option>
+                    </select>
+                </div>
+                <div>
+                    <label for="tr-dtype" class="block text-sm font-medium text-text-secondary mb-1">DType</label>
+                    <select id="tr-dtype" name="ViewModel.EngineSettings[@TransformersPresetSettings.Dtype]" class="@selCls">
+                        <option value="" selected="@(string.IsNullOrEmpty(Tr(TransformersPresetSettings.Dtype)))">float32 (model default)</option>
+                        <option value="float32" selected="@(Tr(TransformersPresetSettings.Dtype) == "float32")">float32</option>
+                        <option value="bfloat16" selected="@(Tr(TransformersPresetSettings.Dtype) == "bfloat16")">bfloat16</option>
+                        <option value="float16" selected="@(Tr(TransformersPresetSettings.Dtype) == "float16")">float16</option>
+                    </select>
+                    <p class="text-xs text-text-secondary mt-1">float32 is the checkpoint's native dtype; bf16/fp16 reduce memory on CUDA.</p>
+                </div>
+                <div>
+                    <label for="tr-thinking" class="block text-sm font-medium text-text-secondary mb-1">Reasoning</label>
+                    <select id="tr-thinking" name="ViewModel.EngineSettings[@TransformersPresetSettings.EnableThinking]" class="@selCls">
+                        <option value="true" selected="@(Tr(TransformersPresetSettings.EnableThinking) != "false")">On — <span class="font-mono">&lt;think&gt;</span> before the answer</option>
+                        <option value="false" selected="@(Tr(TransformersPresetSettings.EnableThinking) == "false")">Off — answer directly</option>
+                    </select>
+                </div>
+                <div>
+                    <label for="tr-trust" class="block text-sm font-medium text-text-secondary mb-1">Trust remote code</label>
+                    <select id="tr-trust" name="ViewModel.EngineSettings[@TransformersPresetSettings.TrustRemoteCode]" class="@selCls">
+                        <option value="true" selected="@(Tr(TransformersPresetSettings.TrustRemoteCode) != "false")">On — required by KLM and other custom architectures</option>
+                        <option value="false" selected="@(Tr(TransformersPresetSettings.TrustRemoteCode) == "false")">Off</option>
+                    </select>
+                    <p class="text-xs text-text-secondary mt-1">Only enable for a model folder you trust; this executes Python from the checkpoint.</p>
+                </div>
+                <div>
+                    <label for="tr-concurrent" class="block text-sm font-medium text-text-secondary mb-1">Max concurrent requests</label>
+                    <input id="tr-concurrent" name="ViewModel.EngineSettings[@TransformersPresetSettings.MaxConcurrent]" value="@Tr(TransformersPresetSettings.MaxConcurrent)"
+                           type="number" min="1" placeholder="1" class="@inpCls" />
+                    <p class="text-xs text-text-secondary mt-1">The wrapper serializes generation; keep this at 1 on CPU.</p>
+                </div>
+            </div>
+
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div>
+                    <label for="tr-extra" class="block text-sm font-medium text-text-secondary mb-1">Extra wrapper arguments</label>
+                    <textarea id="tr-extra" name="ViewModel.EngineSettings[@TransformersPresetSettings.ExtraArgs]" rows="4" placeholder="--seed&#10;42" class="@inpCls font-mono text-sm">@Tr(TransformersPresetSettings.ExtraArgs)</textarea>
+                </div>
+                <div>
+                    <label for="tr-env" class="block text-sm font-medium text-text-secondary mb-1">Environment</label>
+                    <textarea id="tr-env" name="ViewModel.EngineSettings[@TransformersPresetSettings.Environment]" rows="4" placeholder="HF_HOME=/mnt/nasdata/.cache/huggingface" class="@inpCls font-mono text-sm">@Tr(TransformersPresetSettings.Environment)</textarea>
+                </div>
+            </div>
         </div>
 
         <!-- ==================== TENSORFOLD (TensorFold servers only) ==================== -->

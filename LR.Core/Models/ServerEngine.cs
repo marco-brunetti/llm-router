@@ -25,4 +25,11 @@ public enum ServerEngine
 
     /// <summary>TensorFold (github.com/ashhart/TensorFold) — native <c>tensorfold-native serve</c>, CUDA on Linux and Metal on macOS.</summary>
     TensorFold = 5,
+
+    /// <summary>
+    /// Hugging Face Transformers through a small OpenAI-compatible Python server. For custom
+    /// architectures that have no GGUF/vLLM implementation and must run with
+    /// <c>trust_remote_code=True</c> (e.g. KLM 1.6). CPU by default; CUDA if the environment has it.
+    /// </summary>
+    Transformers = 6,
 }

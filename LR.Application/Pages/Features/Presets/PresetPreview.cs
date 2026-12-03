@@ -81,6 +81,9 @@ public static class PresetPreview
         if (engine == ServerEngine.TensorFold)
             return BuildTensorFold(preset);
 
+        if (engine == ServerEngine.Transformers)
+            return BuildTransformers(preset);
+
         var args = new LlamaCppArgBuilder { Port = 8080 }.Build(preset);
         var commandLine = "llama-server " + string.Join(' ', args.Select(QuoteIfNeeded));
 
@@ -167,6 +170,22 @@ public static class PresetPreview
             : "";
         var exports = string.Concat(environment.Select(e => $"{e.Key}={QuoteIfNeeded(e.Value)} "));
         return new Result(pull + exports + "tensorfold-native " + string.Join(' ', args.Select(QuoteIfNeeded)), args);
+    }
+
+    /// <summary>A Transformers preset: the Python wrapper launch (the port is assigned at start).</summary>
+    private static Result BuildTransformers(ModelPreset preset)
+    {
+        List<string> args;
+        try
+        {
+            args = TransformersPresetSettings.ServeArgs(preset, "127.0.0.1", 8080);
+        }
+        catch (InvalidOperationException ex)
+        {
+            return new Result(ex.Message, Array.Empty<string>());
+        }
+
+        return new Result("python serve.py " + string.Join(' ', args.Select(QuoteIfNeeded)), args);
     }
 
     /// <summary>A stable-diffusion.cpp preset: the <c>sd-server</c> launch (the port is assigned at start).</summary>
