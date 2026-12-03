@@ -146,6 +146,25 @@ public sealed class TransformersProviderTests : IDisposable
     }
 
     [Fact]
+    public void SystemPromptAddendum_IsPassedAsOneArgument_AndIsEmptyByDefault()
+    {
+        CreateEnvironment();
+        using var provider = Create(new BackendConfigData { InstallFolderPath = _root });
+
+        var plain = provider.Launch(Klm()).Arguments;
+        Assert.DoesNotContain("--system-prompt-addendum", plain);
+
+        var preset = Klm();
+        const string addendum = "Paths in tool arguments are relative to the workspace root.\nSecond line with \"quotes\".";
+        preset.EngineSettings[TransformersPresetSettings.SystemPromptAddendum] = addendum;
+
+        var arguments = provider.Launch(preset).Arguments;
+        var index = arguments.IndexOf("--system-prompt-addendum");
+        Assert.True(index > 0);
+        Assert.Equal(addendum, arguments[index + 1]);
+    }
+
+    [Fact]
     public void Environment_StaysOutOfTheArguments()
     {
         CreateEnvironment();

@@ -20,12 +20,18 @@ public static partial class TransformersPresetSettings
     public const string ExtraArgs = "transformers.extraArgs";
     public const string Environment = "transformers.environment";
 
+    /// <summary>
+    /// Optional guidance appended to the request's system message (or added as one when the request
+    /// has none). Small models often need a rule stated up front, e.g. how tool paths are resolved.
+    /// </summary>
+    public const string SystemPromptAddendum = "transformers.systemPromptAddendum";
+
     public static readonly IReadOnlyList<string> DeviceValues = ["auto", "cpu", "cuda"];
     public static readonly IReadOnlyList<string> DtypeValues = ["float32", "bfloat16", "float16"];
 
     private static readonly HashSet<string> RouterOwnedFlags = new(StringComparer.Ordinal)
     {
-        "--model", "--host", "--port", "--served-name", "--ctx",
+        "--model", "--host", "--port", "--served-name", "--ctx", "--system-prompt-addendum",
     };
 
     /// <summary>
@@ -73,6 +79,9 @@ public static partial class TransformersPresetSettings
         if (maxConcurrent < 1)
             throw new InvalidOperationException("Transformers max concurrent requests must be at least 1.");
         args.AddRange(["--max-concurrent", maxConcurrent.ToString(CultureInfo.InvariantCulture)]);
+
+        if (Text(s, SystemPromptAddendum) is { } addendum)
+            args.AddRange(["--system-prompt-addendum", addendum]);
 
         foreach (var extra in Lines(Text(s, ExtraArgs)))
         {

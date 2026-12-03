@@ -792,6 +792,15 @@
                     <textarea id="tr-env" name="ViewModel.EngineSettings[@TransformersPresetSettings.Environment]" rows="4" placeholder="HF_HOME=/mnt/nasdata/.cache/huggingface" class="@inpCls font-mono text-sm">@Tr(TransformersPresetSettings.Environment)</textarea>
                 </div>
             </div>
+        <div class="space-y-2">
+            <label for="tr-prompt-addendum" class="block text-sm font-medium text-text-secondary">System prompt addendum</label>
+            <textarea id="tr-prompt-addendum" name="ViewModel.EngineSettings[@TransformersPresetSettings.SystemPromptAddendum]" rows="4"
+                      placeholder="Paths in tool arguments are relative to the workspace root; the root is &quot;.&quot;."
+                      class="@inpCls font-mono text-sm">@Tr(TransformersPresetSettings.SystemPromptAddendum)</textarea>
+            <p class="text-xs text-text-secondary">
+                Optional. Appended to the system message of every request (added as a system message when the request has none).
+                Use it for rules a small model needs stated up front. Leave empty to pass the prompt through unchanged.
+            </p>
         </div>
 
         <!-- ==================== TENSORFOLD (TensorFold servers only) ==================== -->
