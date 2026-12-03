@@ -1,6 +1,7 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
+using LR.Core.Agents;
 using LR.Core.Interfaces;
 using LR.Core.Models;
 using LR.Core.Services.EngineBuilds;
@@ -60,10 +61,9 @@ public class TransformersProvider : ManagedServerProviderBase
         if (string.IsNullOrWhiteSpace(preset.ModelPath))
             throw new InvalidOperationException("The preset has no model folder.");
 
-        var python = TargetIsWindows
-            ? Path.Combine(InstallFolderPath, "Scripts", "python.exe")
-            : Path.Combine(InstallFolderPath, "bin", "python");
-        var serve = Path.Combine(InstallFolderPath, "serve.py");
+        // Built with the target's separator so a Linux router can describe a Windows agent's paths.
+        var python = AgentPaths.Combine(TargetIsWindows, InstallFolderPath, AgentPaths.Executable(TargetIsWindows, TargetIsWindows ? "Scripts/python" : "bin/python"));
+        var serve = AgentPaths.Combine(TargetIsWindows, InstallFolderPath, "serve.py");
 
         if (!IsRemote)
         {

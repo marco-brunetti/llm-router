@@ -214,9 +214,27 @@ public sealed class TransformersProviderTests : IDisposable
         Assert.IsType<TransformersProvider>(factory.Create(ServerEngine.Transformers));
         var descriptor = catalog.Get(ServerEngine.Transformers)!;
         Assert.Equal("section-transformers", descriptor.PresetFormSection);
-        Assert.False(descriptor.SupportsRemoteAgents);
+        Assert.True(descriptor.SupportsRemoteAgents);
         Assert.False(descriptor.SupportsManagedBuilds);
         Assert.Equal(EngineModality.Text, descriptor.Modality);
+    }
+
+    [Fact]
+    public void Remote_LaunchUsesTheWindowsEnvironmentLayout()
+    {
+        var provider = Create(new BackendConfigData
+        {
+            InstallFolderPath = @"C:\ai-transformers",
+            AgentId = Guid.NewGuid(),
+            RemoteIsWindows = true,
+        });
+
+        var launch = provider.Launch(Klm());
+
+        Assert.Equal(@"C:\ai-transformers\Scripts\python.exe", launch.ExecutablePath);
+        Assert.Equal(@"C:\ai-transformers\serve.py", launch.Arguments[0]);
+        Assert.Contains("--host", launch.Arguments);
+        Assert.Contains("0.0.0.0", launch.Arguments);
     }
 
     [Fact]

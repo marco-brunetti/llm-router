@@ -22,16 +22,16 @@ public class TransformersEngineDescriptor : IEngineDescriptor
 
     public bool SupportsManagedBuilds => false;
 
-    public bool SupportsRemoteAgents => false;
+    public bool SupportsRemoteAgents => true;
 
     public string InstallFolderLabel => "Transformers environment";
 
     public string InstallFolderHelp =>
-        "A folder holding a Python virtual environment and serve.py. Create it with " +
-        "deploy/transformers-server/install.sh (CPU torch), then select it here. The model runs on the " +
-        "main machine only.";
+        "A folder holding a Python virtual environment and serve.py (bin/python on Linux, Scripts\\python.exe on " +
+        "Windows). Create it with deploy/transformers-server/install.sh (Linux, CPU torch) or " +
+        "install-windows.ps1 (Windows, CUDA torch), then select it here.";
 
-    public string InstallFolderPlaceholder => "/home/marco/ai-transformers";
+    public string InstallFolderPlaceholder => OperatingSystem.IsWindows() ? @"C:\ai-transformers" : "/home/marco/ai-transformers";
 
     public string ModelPathHelp =>
         "A local Hugging Face model folder on the main machine (config.json, model.safetensors and any " +
