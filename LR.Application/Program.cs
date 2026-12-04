@@ -231,6 +231,7 @@ builder.Services.AddScoped<LR.Application.Pages.Api.ResponsesHandler>();
 builder.Services.AddHostedService<ServerHealthMonitorService>();
 builder.Services.AddHostedService<LR.Application.Services.RequestDispatcherService>();
 builder.Services.AddHostedService<LR.Application.Services.ServerLoadBroadcastService>();
+builder.Services.AddHostedService<LR.Application.Services.ModelTransferLogService>();
 builder.Services.AddHostedService<LR.Application.Services.IdleUnloadService>();
 builder.Services.AddHostedService<LR.Application.Services.ServerDrainService>();
 
