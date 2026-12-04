@@ -81,7 +81,7 @@ public sealed class RequestQueueService : IRequestQueueService, IDisposable
             {
                 var candidate = _queue[i];
                 if (candidate.Request.Modality == modality
-                    && (candidate.Request.PresetId is null || candidate.Request.PresetId == activePresetId))
+                    && MatchesPreset(candidate.Request, activePresetId))
                 {
                     _queue.RemoveAt(i);
                     item = (candidate.Request, candidate.Tcs);
@@ -92,6 +92,18 @@ public sealed class RequestQueueService : IRequestQueueService, IDisposable
 
         item = default!;
         return false;
+    }
+
+    /// <summary>
+    /// A request with a resolved replica pool may be admitted by any preset in that pool. A
+    /// request without one keeps the old exact-id/null behaviour (null = any server).
+    /// </summary>
+    private static bool MatchesPreset(RouteRequest request, Guid? activePresetId)
+    {
+        if (request.CandidatePresetIds.Count > 0)
+            return activePresetId.HasValue && request.CandidatePresetIds.Contains(activePresetId.Value);
+
+        return request.PresetId is null || request.PresetId == activePresetId;
     }
 
     public bool HasPendingRequests

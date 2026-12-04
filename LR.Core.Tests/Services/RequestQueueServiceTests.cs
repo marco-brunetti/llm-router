@@ -50,6 +50,24 @@ public class RequestQueueServiceTests
     }
 
     [Fact]
+    public async Task Dequeue_MatchesAnyCandidatePreset()
+    {
+        using var queue = new RequestQueueService(Settings());
+        var first = Guid.NewGuid();
+        var second = Guid.NewGuid();
+        var unrelated = Guid.NewGuid();
+        var request = new RouteRequest { ModelName = "a", PresetId = first };
+        request.CandidatePresetIds.Add(first);
+        request.CandidatePresetIds.Add(second);
+
+        _ = queue.EnqueueAsync(request, CancellationToken.None);
+        Assert.False(queue.TryDequeueMatching(unrelated, out _));
+        Assert.True(queue.TryDequeueMatching(second, out var item));
+        Assert.Same(request, item.Request);
+        Assert.False(queue.HasPendingRequests);
+    }
+
+    [Fact]
     public async Task FullQueue_ThrowsQueueFull()
     {
         using var queue = new RequestQueueService(Settings(maxQueue: 1));

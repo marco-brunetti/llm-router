@@ -87,6 +87,25 @@ public class RoutingEngineFallbackTests : IDisposable
     }
 
     [Fact]
+    public async Task SameNameReplicas_PopulateCandidatePresetIds()
+    {
+        var s1 = Server("s1", ServerStatus.Running);
+        var s2 = Server("s2", ServerStatus.Running);
+        var a1 = Preset("a", s1);
+        var a2 = Preset("a", s2);
+        Load(s1, a1);
+        Load(s2, a2);
+
+        var request = new RouteRequest { ModelName = "a", PresetId = a1.Id };
+        using var decision = await Engine().RouteAsync(request);
+
+        Assert.NotNull(decision);
+        Assert.Equal(2, request.CandidatePresetIds.Count);
+        Assert.Contains(a1.Id, request.CandidatePresetIds);
+        Assert.Contains(a2.Id, request.CandidatePresetIds);
+    }
+
+    [Fact]
     public async Task PrimaryErrored_LoadedFallbackServes_AndRequestIsRetargeted()
     {
         var s1 = Server("s1", ServerStatus.Error, healthy: false);
@@ -117,6 +136,7 @@ public class RoutingEngineFallbackTests : IDisposable
         Assert.Contains(s2.Id, _serverManager.AutoStarted);
         Assert.Equal(b.Id, s2.ActivePresetId);
         Assert.Equal(b.Id, request.PresetId);
+        Assert.Contains(b.Id, request.CandidatePresetIds);
     }
 
     [Fact]

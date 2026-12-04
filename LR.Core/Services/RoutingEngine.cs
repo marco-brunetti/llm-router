@@ -298,6 +298,7 @@ public class RoutingEngine : IRoutingEngine
 
             var ready = await EnsureInstanceServesPresetAsync(instance, fallback, cancellationToken);
             request.PresetId = fallback.Id;
+            request.CandidatePresetIds.Add(fallback.Id);
             return (ready is null ? null : TryReserve(ready, fallback), true);
         }
 
@@ -314,22 +315,32 @@ public class RoutingEngine : IRoutingEngine
         {
             var preset = await _context.ModelPresets.FindAsync([request.PresetId.Value], cancellationToken);
             if (preset is null)
+            {
+                request.CandidatePresetIds.Clear();
                 return new List<ModelPreset>();
+            }
 
             // The handler resolves a preset from the model name and passes its Id. Treat that as a
             // name hint: include every preset with the same name so per-preset priority can pick
             // the right replica instead of being pinned to the first one.
             var all = await _context.ModelPresets.ToListAsync(cancellationToken);
             var replicas = all.Where(p => p.Name == preset.Name).ToList();
-            return replicas.Count > 0 ? replicas : new List<ModelPreset> { preset };
+            var result = replicas.Count > 0 ? replicas : new List<ModelPreset> { preset };
+            request.CandidatePresetIds.Clear();
+            request.CandidatePresetIds.UnionWith(result.Select(p => p.Id));
+            return result;
         }
 
         if (!string.IsNullOrWhiteSpace(request.ModelName))
         {
             var presets = await _context.ModelPresets.ToListAsync(cancellationToken);
-            return ModelAliasMatcher.ResolveAll(presets, request.ModelName).ToList();
+            var result = ModelAliasMatcher.ResolveAll(presets, request.ModelName).ToList();
+            request.CandidatePresetIds.Clear();
+            request.CandidatePresetIds.UnionWith(result.Select(p => p.Id));
+            return result;
         }
 
+        request.CandidatePresetIds.Clear();
         return new List<ModelPreset>();
     }
 

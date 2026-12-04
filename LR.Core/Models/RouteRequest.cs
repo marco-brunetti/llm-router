@@ -18,6 +18,13 @@ public class RouteRequest
     public Guid? PresetId { get; set; }
 
     /// <summary>
+    /// Every preset that may serve this request (the requested model's replica pool). The routing
+    /// engine fills this after resolving <see cref="ModelName"/>/<see cref="PresetId"/>. The queue
+    /// uses it to dispatch to any valid replica instead of being pinned to one preset ID.
+    /// </summary>
+    public HashSet<Guid> CandidatePresetIds { get; } = [];
+
+    /// <summary>
     /// Optional backend type hint for routing.
     /// </summary>
     public BackendType? PreferredBackend { get; set; }

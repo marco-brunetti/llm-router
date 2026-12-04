@@ -17,10 +17,15 @@ public static class RouteDecisionResolver
     {
         var decision = await routing.RouteAsync(request, cancellationToken);
         if (decision is not null)
+        {
+            // The routing engine may have picked a different replica of the same model than the
+            // handler's name hint. Attribute the request to the preset that actually serves it.
+            request.PresetId = decision.Server.ActivePresetId ?? request.PresetId;
             return decision;
+        }
 
         var lease = await queue.EnqueueAsync(request, cancellationToken);
-        request.PresetId ??= lease.PresetId;
+        request.PresetId = lease.PresetId ?? request.PresetId;
         return new RouteDecision
         {
             Server = lease.Server,
