@@ -29,4 +29,7 @@ public interface IRequestQueueService
         EngineModality modality = EngineModality.Text);
 
     bool HasPendingRequests { get; }
+
+    /// <summary>Current number of requests waiting for a slot.</summary>
+    int PendingCount { get; }
 }

@@ -66,12 +66,13 @@ public abstract class PassthroughGateway
         preset = null!;
         if (string.IsNullOrWhiteSpace(model))
             return new PassthroughResult(null, 400, "Missing 'model' in request body.");
-        var found = PresetManager.FindByModelName(model);
-        if (found is null)
+        var found = PresetManager.FindAllByModelName(model);
+        if (found.Count == 0)
             return new PassthroughResult(null, 404, $"Model '{model}' not found.");
-        if (!ApiKeyContext.IsModelAllowed(found.Id))
+        var allowed = found.FirstOrDefault(p => ApiKeyContext.IsModelAllowed(p.Id));
+        if (allowed is null)
             return new PassthroughResult(null, 403, $"Model '{model}' is not accessible with this API key.");
-        preset = found;
+        preset = allowed;
         return null;
     }
 

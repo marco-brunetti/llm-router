@@ -83,11 +83,22 @@ public class ImagesGateway
 
         // Like embeddings, an unknown model is rejected outright: the round-robin fallback would
         // hand it to whatever image model happens to be loaded, which isn't what the client named.
-        var preset = _presetManager.FindByModelName(model);
-        if (preset is null)
+        var candidates = _presetManager.FindAllByModelName(model);
+        if (candidates.Count == 0)
             return Error(404, $"Model '{model}' not found.");
-        if (!_apiKeyContext.IsModelAllowed(preset.Id))
+        var allowed = candidates.Where(p => _apiKeyContext.IsModelAllowed(p.Id)).ToList();
+        if (allowed.Count == 0)
             return Error(403, $"Model '{model}' is not accessible with this API key.");
+
+        var preset = allowed.FirstOrDefault(p =>
+        {
+            var candidateOwner = _serverManager.GetAllInstances()
+                .FirstOrDefault(s => s.Id == p.ServerInstanceId);
+            return candidateOwner is not null
+                && _engines.ModalityOf(candidateOwner.Engine) == EngineModality.Image;
+        });
+        if (preset is null)
+            return Error(400, $"Model '{model}' is not an image model.");
 
         var owner = _serverManager.GetAllInstances().FirstOrDefault(s => s.Id == preset.ServerInstanceId);
         if (owner is null || _engines.ModalityOf(owner.Engine) != EngineModality.Image)

@@ -31,6 +31,9 @@ public class PresetManager : IPresetManager
     public ModelPreset? FindByModelName(string? modelName) =>
         ModelAliasMatcher.Resolve(GetAllPresets(), modelName);
 
+    public IReadOnlyList<ModelPreset> FindAllByModelName(string? modelName) =>
+        ModelAliasMatcher.ResolveAll(GetAllPresets(), modelName).ToList().AsReadOnly();
+
     /// <summary>
     /// Gets all presets across all server instances (async).
     /// </summary>

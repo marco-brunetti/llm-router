@@ -42,7 +42,7 @@ public class ApiRequestLogger : IApiRequestLogger
         {
             Protocol = protocol,
             EndpointPath = endpointPath,
-            IncomingPayload = TruncateForStorage(incomingPayload) ?? string.Empty,
+            IncomingPayload = StorePayload(incomingPayload) ?? "<payload logging disabled>",
             ModelName = modelName,
             // Auth runs (as an endpoint filter) before the handler calls this, so the key — if
             // any — is already resolved on the shared request scope.
@@ -62,7 +62,7 @@ public class ApiRequestLogger : IApiRequestLogger
         var log = await _context.ApiRequestLogs.FindAsync(logId);
         if (log is null) return;
 
-        log.TranslatedPayload = TruncateForStorage(translatedPayload);
+        log.TranslatedPayload = StorePayload(translatedPayload);
         await _context.SaveChangesAsync();
     }
 
@@ -74,8 +74,8 @@ public class ApiRequestLogger : IApiRequestLogger
         var log = await _context.ApiRequestLogs.FindAsync(logId);
         if (log is null) return;
 
-        // When LogFullPayloads is disabled, we store a summary for backend responses too
-        log.BackendResponsePayload = backendPayload is not null ? TruncateForStorage(backendPayload) : null;
+        // When LogFullPayloads is disabled, do not persist backend response bodies.
+        log.BackendResponsePayload = StorePayload(backendPayload);
         await _context.SaveChangesAsync();
     }
 
@@ -233,6 +233,17 @@ public class ApiRequestLogger : IApiRequestLogger
         double avgLatencyMs = await today.AverageAsync(l => (double?)l.TotalLatencyMs) ?? 0;
 
         return (totalToday, CountFor(ApiProtocol.OpenAI), CountFor(ApiProtocol.Claude), CountFor(ApiProtocol.Ollama), avgLatencyMs);
+    }
+
+    /// <summary>
+    /// Prompt/response bodies are stored only when full payload logging is explicitly enabled.
+    /// Summaries and errors still use <see cref="TruncateForStorage"/>.
+    /// </summary>
+    private string? StorePayload(string? value)
+    {
+        if (value is null || !_settings.LogFullPayloads)
+            return null;
+        return TruncateForStorage(value);
     }
 
     /// <summary>

@@ -121,6 +121,7 @@ public class ApiRequestLoggerQueryTests : IDisposable
     {
         public ApiKey? CurrentKey { get; set; }
         public bool IsModelAllowed(Guid presetId) => true;
+        public bool IsAnyModelAllowed(IEnumerable<Guid> presetIds) => true;
         public IEnumerable<ModelPreset> FilterAllowed(IEnumerable<ModelPreset> presets) => presets;
     }
 }

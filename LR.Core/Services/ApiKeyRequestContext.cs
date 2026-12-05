@@ -16,6 +16,15 @@ public class ApiKeyRequestContext : IApiKeyRequestContext
         return CurrentKey.AllowedPresets.Any(a => a.ModelPresetId == presetId);
     }
 
+    public bool IsAnyModelAllowed(IEnumerable<Guid> presetIds)
+    {
+        if (CurrentKey is null || CurrentKey.AllowAllModels)
+            return true;
+
+        var allowedIds = CurrentKey.AllowedPresets.Select(a => a.ModelPresetId).ToHashSet();
+        return presetIds.Any(allowedIds.Contains);
+    }
+
     public IEnumerable<ModelPreset> FilterAllowed(IEnumerable<ModelPreset> presets)
     {
         if (CurrentKey is null || CurrentKey.AllowAllModels)

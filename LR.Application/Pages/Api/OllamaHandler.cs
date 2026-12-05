@@ -127,8 +127,9 @@ public class OllamaHandler : IProtocolHandler
     public async Task<object> HandleShowModelAsync(string modelName)
     {
         var presets = await _presetManager.GetAllPresetsAsync();
-        var preset = ModelAliasMatcher.Resolve(presets, modelName);
-        if (preset is null || !_apiKeyContext.IsModelAllowed(preset.Id))
+        var preset = ModelAliasMatcher.ResolveAll(presets, modelName)
+            .FirstOrDefault(p => _apiKeyContext.IsModelAllowed(p.Id));
+        if (preset is null)
             return Microsoft.AspNetCore.Http.Results.NotFound($"Model '{modelName}' not found");
 
         // Read GGUF metadata from the model file for accurate, real-time data
@@ -260,8 +261,9 @@ public class OllamaHandler : IProtocolHandler
         // Reject models this API key isn't scoped to before touching the routing engine —
         // RoutingEngine's round-robin fallback would otherwise happily route an unresolved
         // model name to any healthy server, silently bypassing the scoping.
-        var requestedPreset = _presetManager.FindByModelName(request.Model);
-        if (requestedPreset is not null && !_apiKeyContext.IsModelAllowed(requestedPreset.Id))
+        var requestedPresets = _presetManager.FindAllByModelName(request.Model);
+        if (requestedPresets.Count > 0
+            && !_apiKeyContext.IsAnyModelAllowed(requestedPresets.Select(p => p.Id)))
         {
             return Microsoft.AspNetCore.Http.Results.Json(new { error = $"Model '{request.Model}' is not accessible with this API key." }, statusCode: 403);
         }
@@ -464,8 +466,9 @@ public class OllamaHandler : IProtocolHandler
         // Reject models this API key isn't scoped to before touching the routing engine —
         // RoutingEngine's round-robin fallback would otherwise happily route an unresolved
         // model name to any healthy server, silently bypassing the scoping.
-        var requestedPreset = _presetManager.FindByModelName(request.Model);
-        if (requestedPreset is not null && !_apiKeyContext.IsModelAllowed(requestedPreset.Id))
+        var requestedPresets = _presetManager.FindAllByModelName(request.Model);
+        if (requestedPresets.Count > 0
+            && !_apiKeyContext.IsAnyModelAllowed(requestedPresets.Select(p => p.Id)))
         {
             return Microsoft.AspNetCore.Http.Results.Json(new { error = $"Model '{request.Model}' is not accessible with this API key." }, statusCode: 403);
         }

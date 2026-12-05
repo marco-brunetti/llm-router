@@ -22,6 +22,11 @@ public interface IApiKeyRequestContext
     bool IsModelAllowed(Guid presetId);
 
     /// <summary>
+    /// Whether at least one preset in a replica pool is usable by the current caller.
+    /// </summary>
+    bool IsAnyModelAllowed(IEnumerable<Guid> presetIds);
+
+    /// <summary>
     /// Filters a preset collection down to the ones the current caller may see/use.
     /// </summary>
     IEnumerable<ModelPreset> FilterAllowed(IEnumerable<ModelPreset> presets);

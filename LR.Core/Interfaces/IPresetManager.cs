@@ -57,4 +57,10 @@ public interface IPresetManager
     /// (see <see cref="LR.Core.Services.ModelAliasMatcher"/>). Null if nothing matches.
     /// </summary>
     ModelPreset? FindByModelName(string? modelName);
+
+    /// <summary>
+    /// Resolves every preset that answers to the requested name/alias. Multiple presets on
+    /// different servers are one replica pool; API-key scoping must consider the whole pool.
+    /// </summary>
+    IReadOnlyList<ModelPreset> FindAllByModelName(string? modelName);
 }

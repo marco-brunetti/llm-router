@@ -86,8 +86,9 @@ public class ClaudeHandler : IProtocolHandler
         // Reject models this API key isn't scoped to before touching the routing engine —
         // RoutingEngine's round-robin fallback would otherwise happily route an unresolved
         // model name to any healthy server, silently bypassing the scoping.
-        var requestedPreset = _presetManager.FindByModelName(request.Model);
-        if (requestedPreset is not null && !_apiKeyContext.IsModelAllowed(requestedPreset.Id))
+        var requestedPresets = _presetManager.FindAllByModelName(request.Model);
+        if (requestedPresets.Count > 0
+            && !_apiKeyContext.IsAnyModelAllowed(requestedPresets.Select(p => p.Id)))
         {
             return Microsoft.AspNetCore.Http.Results.Json(new
             {

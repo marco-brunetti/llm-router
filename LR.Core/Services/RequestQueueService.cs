@@ -106,9 +106,11 @@ public sealed class RequestQueueService : IRequestQueueService, IDisposable
         return request.PresetId is null || request.PresetId == activePresetId;
     }
 
-    public bool HasPendingRequests
+    public bool HasPendingRequests => PendingCount > 0;
+
+    public int PendingCount
     {
-        get { lock (_gate) return _queue.Count > 0; }
+        get { lock (_gate) return _queue.Count; }
     }
 
     public void Dispose()

@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Net;
 using System.Net.Http;
+using System.Text;
 
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Hosting.WindowsServices;
@@ -403,6 +404,39 @@ app.MapGet("/health", async (IServerManager serverManager) =>
             healthy = s.IsHealthy
         })
     });
+});
+
+// Minimal Prometheus text endpoint for the home-lab healthcheck. Keep it on the dashboard
+// listener; the hardening reverse proxy is expected to protect it with the UI.
+app.MapGet("/metrics", async (IServerManager serverManager, IRequestQueueService queue, LRDbContext db) =>
+{
+    var instances = await serverManager.GetAllInstancesAsync();
+    var presetCount = await db.ModelPresets.CountAsync();
+    var text = new StringBuilder();
+    text.AppendLine("# HELP lr_up Router process is up.");
+    text.AppendLine("# TYPE lr_up gauge");
+    text.AppendLine("lr_up 1");
+    text.AppendLine("# HELP lr_queue_depth Requests waiting for a server slot.");
+    text.AppendLine("# TYPE lr_queue_depth gauge");
+    text.AppendLine($"lr_queue_depth {queue.PendingCount}");
+    text.AppendLine("# HELP lr_presets_total Configured presets.");
+    text.AppendLine("# TYPE lr_presets_total gauge");
+    text.AppendLine($"lr_presets_total {presetCount}");
+    text.AppendLine("# HELP lr_server_status Server status (0 idle, 1 starting, 2 running, 3 stopping, 4 error).");
+    text.AppendLine("# TYPE lr_server_status gauge");
+    foreach (var server in instances)
+    {
+        var name = server.Name.Replace("\\", "\\\\").Replace("\"", "\\\"");
+        text.AppendLine($"lr_server_status{{name=\"{name}\"}} {(int)server.Status}");
+        text.AppendLine($"lr_server_healthy{{name=\"{name}\"}} {(server.IsHealthy ? 1 : 0)}");
+    }
+    text.AppendLine("# HELP lr_process_working_set_bytes Router process working set.");
+    text.AppendLine("# TYPE lr_process_working_set_bytes gauge");
+    text.AppendLine($"lr_process_working_set_bytes {Environment.WorkingSet}");
+    text.AppendLine("# HELP lr_uptime_seconds Router process uptime.");
+    text.AppendLine("# TYPE lr_uptime_seconds gauge");
+    text.AppendLine($"lr_uptime_seconds {Environment.TickCount64 / 1000}");
+    return Results.Text(text.ToString(), "text/plain; version=0.0.4");
 });
 
 // Playground (dashboard chat + benchmark history) — admin-only, independent of EnabledProtocols
