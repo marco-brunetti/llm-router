@@ -3,6 +3,7 @@ using System.Text.RegularExpressions;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
+using LR.Core.Interfaces;
 using LR.Core.Models;
 
 namespace LR.Providers.LlamaCpp;
@@ -13,6 +14,10 @@ namespace LR.Providers.LlamaCpp;
 /// <see cref="LlamaCppStdoutParser"/> and correlated to requests by
 /// <see cref="LlamaCppTimingCoordinator"/>. Everything else is shared in
 /// <see cref="ManagedServerProviderBase"/>.
+///
+/// When the active preset enables <c>--metrics</c> (<see cref="ModelPreset.MetricsEndpoint"/>),
+/// the Prometheus counters are also read once a second so the dashboard can show the current
+/// request's prompt-processing rate, like PolyStrata does from its own <c>/metrics</c>.
 /// </summary>
 public partial class LlamaCppProvider : ManagedServerProviderBase
 {
@@ -25,7 +30,12 @@ public partial class LlamaCppProvider : ManagedServerProviderBase
     private readonly LlamaCppArgBuilder _argBuilder = new();
     private readonly LlamaCppStdoutParser _stdoutParser = new();
     private readonly LlamaCppTimingCoordinator _timingCoordinator;
+    private readonly LlamaCppPrefillRateTracker _prefillTracker = new();
     private readonly ILogger<LlamaCppProvider> _logger;
+
+    /// <summary>Whether the current launch passed <c>--metrics</c>; resolved lazily after a reattach.</summary>
+    private volatile bool _metricsEnabled;
+    private volatile bool _metricsEnabledResolved;
 
     public LlamaCppProvider(
         ILogger<LlamaCppProvider> logger,
@@ -39,6 +49,10 @@ public partial class LlamaCppProvider : ManagedServerProviderBase
 
     protected override ServerLaunchSpec BuildLaunchSpec(ModelPreset preset)
     {
+        // Remember the opt-in for the runtime-usage refresh, which runs after the launch.
+        _metricsEnabled = preset.MetricsEndpoint == true;
+        _metricsEnabledResolved = true;
+
         string executablePath = ResolveServerExecutable("llama-server");
 
         _argBuilder.Port = Port;
@@ -90,6 +104,94 @@ public partial class LlamaCppProvider : ManagedServerProviderBase
         _timingCoordinator.MergeTimingData(response);
         _logger.LogInformation("[Stats] After merge - PromptMs={PromptMs:F0}, GenMs={GenMs:F0}, TotalMs={TotalMs:F0}, TokensProcessed={Tokens}",
             response.PromptProcessingMs, response.GenerationMs, response.TotalLatencyMs, response.PromptTokensProcessed);
+    }
+
+    /// <summary>A restart or stop invalidates the cumulative-counter baseline.</summary>
+    protected override void OnRuntimeStateReset() => _prefillTracker.Reset();
+
+    /// <summary>
+    /// Keeps the inherited <c>/slots</c> refresh and, when the preset enables <c>--metrics</c>,
+    /// reads the Prometheus prompt-token counter to compute the current request's prefill rate.
+    /// The counter is cumulative, so the delta between successive scrapes gives the rate. During
+    /// generation the counter stops advancing and the request's last measured PP is retained;
+    /// an idle scrape, a counter reset or a failed read leaves no bogus value. Best-effort: a 404
+    /// (metrics disabled) or any transport failure is swallowed and the next tick retries.
+    /// </summary>
+    public override async Task RefreshRuntimeUsageAsync(CancellationToken cancellationToken = default)
+    {
+        await base.RefreshRuntimeUsageAsync(cancellationToken);
+
+        if (string.IsNullOrEmpty(ServerUrl) || !IsMetricsEnabled())
+            return;
+
+        try
+        {
+            using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            cts.CancelAfter(TimeSpan.FromSeconds(2));
+
+            var (status, body) = await SendServerRequestAsync(HttpMethod.Get, "/metrics", null, cts.Token);
+            if ((int)status is < 200 or >= 300)
+                return;
+
+            var metrics = LlamaCppMetricsParser.Parse(body);
+            if (!metrics.Parsed)
+                return;
+
+            // requests_processing is 0 only between requests. Forget the previous request's
+            // baseline so a long idle gap is never folded into the next prefill's delta.
+            if (metrics.RequestsProcessing is int processing && processing <= 0)
+            {
+                _prefillTracker.Reset();
+                UpdateRuntimeUsagePrefillSpeed(null);
+                return;
+            }
+
+            if (metrics.PromptTokensTotal is not double promptTokens)
+                return;
+
+            double? rate = _prefillTracker.Observe(promptTokens, DateTimeOffset.UtcNow);
+            if (rate is double measured)
+                UpdateRuntimeUsagePrefillSpeed(measured);
+            else if (_prefillTracker.LastRate is double retained)
+                UpdateRuntimeUsagePrefillSpeed(retained);
+            else
+                UpdateRuntimeUsagePrefillSpeed(null);
+        }
+        catch
+        {
+            // Ignore — the metrics endpoint is optional and the next tick retries. Keep the last
+            // measured rate visible if this was a transient read failure during a request.
+            if (_prefillTracker.LastRate is double retained)
+                UpdateRuntimeUsagePrefillSpeed(retained);
+        }
+    }
+
+    /// <summary>
+    /// The preset's <c>MetricsEndpoint</c> opt-in. Normally remembered from
+    /// <see cref="BuildLaunchSpec"/>; after reattaching to a server started by a previous router
+    /// process, it is read from the server's active preset once.
+    /// </summary>
+    private bool IsMetricsEnabled()
+    {
+        if (_metricsEnabledResolved)
+            return _metricsEnabled;
+
+        _metricsEnabledResolved = true;
+        try
+        {
+            if (ServerInstance?.ActivePresetId is not Guid presetId)
+                return false;
+
+            using var scope = ScopeFactory.CreateScope();
+            var preset = scope.ServiceProvider.GetRequiredService<IPresetManager>().GetById(presetId);
+            _metricsEnabled = preset?.MetricsEndpoint == true;
+        }
+        catch
+        {
+            // Best-effort: a missing preset/DB just means no live PP.
+        }
+
+        return _metricsEnabled;
     }
 
     // llama.cpp's OpenAI-compatible endpoint has historically been driven by ?stream=true;

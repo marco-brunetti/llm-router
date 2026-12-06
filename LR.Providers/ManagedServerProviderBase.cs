@@ -342,6 +342,14 @@ public abstract class ManagedServerProviderBase : IBackendProvider, IWrapperDiag
         _processManager.EnvironmentSetupCommand = configData.EnvironmentSetupCommand;
     }
 
+    /// <summary>
+    /// Called when the provider forgets the previous run's state (start, restart or stop). Engines
+    /// that keep their own runtime baselines (e.g. counter deltas) override this to reset them.
+    /// </summary>
+    protected virtual void OnRuntimeStateReset()
+    {
+    }
+
     public async Task<bool> StartProcessAsync(ModelPreset preset, int? port = null, Func<StartupProgressEvent, Task>? onProgress = null, CancellationToken cancellationToken = default)
     {
         // Update port if provided — before building the launch, which bakes the port in.
@@ -366,6 +374,7 @@ public abstract class ManagedServerProviderBase : IBackendProvider, IWrapperDiag
         // Forget the previous run's /props and /metrics — this start may use a different config.
         _serverProps = null;
         _runtimeUsage = null;
+        OnRuntimeStateReset();
 
         string argPreview = string.Join(" ", launch.Arguments);
 
@@ -419,6 +428,7 @@ public abstract class ManagedServerProviderBase : IBackendProvider, IWrapperDiag
         _runtimeUsage = null;
         _activePresetIdBox = null;
         LiveReset();
+        OnRuntimeStateReset();
 
         await _processManager.StopAllProcessesAsync(cancellationToken);
     }
