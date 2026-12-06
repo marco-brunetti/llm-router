@@ -119,8 +119,9 @@ public class ImagesGateway
         catch { /* Logging failure shouldn't block the request */ }
 
         using var backendCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        if (_gatewaySettings.BackendTimeoutSeconds > 0)
-            backendCts.CancelAfter(TimeSpan.FromSeconds(_gatewaySettings.BackendTimeoutSeconds));
+        var backendTimeoutSeconds = BackendTimeoutPolicy.Resolve(_gatewaySettings.BackendTimeoutSeconds, candidates);
+        if (backendTimeoutSeconds > 0)
+            backendCts.CancelAfter(TimeSpan.FromSeconds(backendTimeoutSeconds));
 
         ServerInstance? server = null;
         bool wasQueued = false;

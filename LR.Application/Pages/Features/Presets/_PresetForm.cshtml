@@ -141,6 +141,13 @@
                 <p class="text-xs text-text-secondary mt-1">0 = never unload; empty = server TTL.</p>
             </div>
 
+            <!-- Per-preset backend timeout -->
+            <div>
+                <label asp-for="ViewModel.BackendTimeoutSeconds" class="block text-sm font-medium text-text-secondary mb-1">Backend timeout override (seconds)</label>
+                <input asp-for="ViewModel.BackendTimeoutSeconds" type="number" min="0" placeholder="Use gateway default" class="@inpCls" />
+                <p class="text-xs text-text-secondary mt-1">0 or empty = gateway default. A replica pool uses the largest override.</p>
+            </div>
+
             <!-- Memory estimate override -->
             <div>
                 <label asp-for="ViewModel.MemoryEstimateMb" class="block text-sm font-medium text-text-secondary mb-1">Memory estimate (MB)</label>

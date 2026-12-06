@@ -26,6 +26,10 @@ public class PresetViewModel
     [Range(0, 100000)]
     public int? IdleUnloadMinutes { get; set; }
 
+    /// <summary>Per-preset backend-call timeout in seconds; null/0 uses the gateway setting.</summary>
+    [Range(0, 86400)]
+    public int? BackendTimeoutSeconds { get; set; }
+
     /// <summary>
     /// Selected model from the registry. When set, this takes precedence over
     /// <see cref="ModelPath"/> — see <c>PresetManager.ApplyLinkedModelAsync</c>.

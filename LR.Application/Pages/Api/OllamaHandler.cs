@@ -283,9 +283,10 @@ public class OllamaHandler : IProtocolHandler
         // aborts the in-flight call to llama.cpp immediately, plus an independent backend
         // timeout so a hung backend still gets cut off even while the client stays connected.
         using var backendCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        if (_gatewaySettings.BackendTimeoutSeconds > 0)
+        var backendTimeoutSeconds = BackendTimeoutPolicy.Resolve(_gatewaySettings.BackendTimeoutSeconds, requestedPresets);
+        if (backendTimeoutSeconds > 0)
         {
-            backendCts.CancelAfter(TimeSpan.FromSeconds(_gatewaySettings.BackendTimeoutSeconds));
+            backendCts.CancelAfter(TimeSpan.FromSeconds(backendTimeoutSeconds));
         }
 
         // Resolves immediately, or waits for the queue to reserve a slot. The decision owns the
@@ -318,7 +319,7 @@ public class OllamaHandler : IProtocolHandler
                 // and yields exactly one more chunk: a synthetic final chunk carrying whatever
                 // partial content/stats it captured. Breaking before that chunk is processed
                 // would discard it and skip the stats recording below.
-                await foreach (var chunk in provider.SendStreamRequestAsync(routeRequest.Payload, routeRequest.Protocol, cancellationToken))
+                await foreach (var chunk in provider.SendStreamRequestAsync(routeRequest.Payload, routeRequest.Protocol, backendToken))
                 {
                     if (chunk.IsFinal && chunk.Response is not null)
                     {
@@ -474,6 +475,11 @@ public class OllamaHandler : IProtocolHandler
         }
 
         // Convert generate request to chat-style internal request
+        using var backendCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        var backendTimeoutSeconds = BackendTimeoutPolicy.Resolve(_gatewaySettings.BackendTimeoutSeconds, requestedPresets);
+        if (backendTimeoutSeconds > 0)
+            backendCts.CancelAfter(TimeSpan.FromSeconds(backendTimeoutSeconds));
+        var backendToken = backendCts.Token;
         var routeRequest = BuildRouteRequestFromGenerate(request);
 
         // Resolves immediately, or waits for the queue to reserve a slot; `using` owns the lease.
@@ -496,7 +502,7 @@ public class OllamaHandler : IProtocolHandler
 
                 try
                 {
-                await foreach (var chunk in provider.SendStreamRequestAsync(routeRequest.Payload, routeRequest.Protocol, cancellationToken))
+                await foreach (var chunk in provider.SendStreamRequestAsync(routeRequest.Payload, routeRequest.Protocol, backendToken))
                 {
                     if (cancellationToken.IsCancellationRequested) break;
 
@@ -565,7 +571,7 @@ public class OllamaHandler : IProtocolHandler
             RouteResponse? result;
             try
             {
-                result = await provider.SendRequestAsync(routeRequest.Payload, routeRequest.Protocol, cancellationToken);
+                result = await provider.SendRequestAsync(routeRequest.Payload, routeRequest.Protocol, backendToken);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {

@@ -112,9 +112,10 @@ public class ClaudeHandler : IProtocolHandler
         // aborts the in-flight call to llama.cpp immediately, plus an independent backend
         // timeout so a hung backend still gets cut off even while the client stays connected.
         using var backendCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        if (_gatewaySettings.BackendTimeoutSeconds > 0)
+        var backendTimeoutSeconds = BackendTimeoutPolicy.Resolve(_gatewaySettings.BackendTimeoutSeconds, requestedPresets);
+        if (backendTimeoutSeconds > 0)
         {
-            backendCts.CancelAfter(TimeSpan.FromSeconds(_gatewaySettings.BackendTimeoutSeconds));
+            backendCts.CancelAfter(TimeSpan.FromSeconds(backendTimeoutSeconds));
         }
 
         // Resolves immediately, or waits for the queue to reserve a slot. The decision owns the

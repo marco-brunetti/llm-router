@@ -59,6 +59,14 @@ public class ModelPreset
     public int? IdleUnloadMinutes { get; set; }
 
     /// <summary>
+    /// Per-preset backend-call timeout in seconds. Null or 0 inherits
+    /// <c>Gateway:BackendTimeoutSeconds</c>; a positive value overrides it. When a model name is
+    /// served by several replicas the largest configured override is used, so a slow replica is
+    /// never cut off by a faster one's setting.
+    /// </summary>
+    public int? BackendTimeoutSeconds { get; set; }
+
+    /// <summary>
     /// VRAM/host-memory admission policy. See <see cref="ModelAdmissionClass"/>.
     /// </summary>
     public ModelAdmissionClass AdmissionClass { get; set; } = ModelAdmissionClass.Resident;

@@ -646,6 +646,9 @@ namespace LR.Core.Migrations
                         .HasMaxLength(128)
                         .HasColumnType("TEXT");
 
+                    b.Property<int?>("BackendTimeoutSeconds")
+                        .HasColumnType("INTEGER");
+
                     b.Property<int?>("BatchSize")
                         .HasColumnType("INTEGER");
 

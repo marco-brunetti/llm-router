@@ -107,8 +107,10 @@ public abstract class PassthroughGateway
         if (logId != Guid.Empty) { try { await _requestLogger.LogTranslatedPayloadAsync(logId, backendPayload); } catch { } }
 
         using var backendCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        if (_gatewaySettings.BackendTimeoutSeconds > 0)
-            backendCts.CancelAfter(TimeSpan.FromSeconds(_gatewaySettings.BackendTimeoutSeconds));
+        var timeoutPresets = PresetManager.FindAllByModelName(preset.Name);
+        var backendTimeoutSeconds = BackendTimeoutPolicy.Resolve(_gatewaySettings.BackendTimeoutSeconds, timeoutPresets);
+        if (backendTimeoutSeconds > 0)
+            backendCts.CancelAfter(TimeSpan.FromSeconds(backendTimeoutSeconds));
 
         ServerInstance? server = null;
         bool wasQueued = false;

@@ -117,6 +117,7 @@ public class ResponsesHandler
 
         var requestedPresets = _presetManager.FindAllByModelName(request.Model);
         var preset = requestedPresets.FirstOrDefault();
+        var backendTimeoutSeconds = BackendTimeoutPolicy.Resolve(_gatewaySettings.BackendTimeoutSeconds, requestedPresets);
 
         // Reject models this API key isn't scoped to before touching the routing engine —
         // RoutingEngine's round-robin fallback would otherwise happily route an unresolved
@@ -137,8 +138,8 @@ public class ResponsesHandler
             var bgRouteRequest = BuildRouteRequest(request.Model, preset?.Id, bgChatRequest);
 
             var cts = new CancellationTokenSource();
-            if (_gatewaySettings.BackendTimeoutSeconds > 0)
-                cts.CancelAfter(TimeSpan.FromSeconds(_gatewaySettings.BackendTimeoutSeconds));
+            if (backendTimeoutSeconds > 0)
+                cts.CancelAfter(TimeSpan.FromSeconds(backendTimeoutSeconds));
             _registry.Register(responseId, cts);
 
             _ = Task.Run(() => ProcessBackgroundAsync(responseId, bgRouteRequest, cts), CancellationToken.None);
@@ -157,8 +158,8 @@ public class ResponsesHandler
         // == true — that path is intentionally decoupled from this request's lifetime; see the
         // separate CancellationTokenSource registered with _registry above.)
         using var backendCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        if (_gatewaySettings.BackendTimeoutSeconds > 0)
-            backendCts.CancelAfter(TimeSpan.FromSeconds(_gatewaySettings.BackendTimeoutSeconds));
+        if (backendTimeoutSeconds > 0)
+            backendCts.CancelAfter(TimeSpan.FromSeconds(backendTimeoutSeconds));
         var backendToken = backendCts.Token;
 
         // The decision holds a reserved parallel-request slot on the chosen server; `using`

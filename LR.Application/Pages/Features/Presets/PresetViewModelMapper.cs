@@ -19,6 +19,7 @@ public static class PresetViewModelMapper
         viewModel.KeepLoaded = preset.KeepLoaded;
         viewModel.AdmissionClass = preset.AdmissionClass;
         viewModel.IdleUnloadMinutes = preset.IdleUnloadMinutes;
+        viewModel.BackendTimeoutSeconds = preset.BackendTimeoutSeconds;
         viewModel.ModelId = preset.ModelId;
         viewModel.EngineSettings = new Dictionary<string, string>(preset.EngineSettings);
         // Only show the raw path in the manual-override field when there's no registry link —
@@ -195,6 +196,7 @@ public static class PresetViewModelMapper
         entity.KeepLoaded = viewModel.KeepLoaded;
         entity.AdmissionClass = viewModel.AdmissionClass;
         entity.IdleUnloadMinutes = viewModel.IdleUnloadMinutes;
+        entity.BackendTimeoutSeconds = viewModel.BackendTimeoutSeconds is > 0 ? viewModel.BackendTimeoutSeconds : null;
         // Blank means "the engine's default": only settings actually set are stored.
         entity.EngineSettings = viewModel.EngineSettings
             .Where(kv => !string.IsNullOrWhiteSpace(kv.Value))

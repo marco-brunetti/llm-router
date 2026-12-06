@@ -195,9 +195,10 @@ public class OpenAiHandler : IProtocolHandler
         // GPU time on a response nobody will receive), plus an independent backend timeout so
         // a hung backend still gets cut off even while the client stays connected.
         using var backendCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        if (_gatewaySettings.BackendTimeoutSeconds > 0)
+        var backendTimeoutSeconds = BackendTimeoutPolicy.Resolve(_gatewaySettings.BackendTimeoutSeconds, requestedPresets);
+        if (backendTimeoutSeconds > 0)
         {
-            backendCts.CancelAfter(TimeSpan.FromSeconds(_gatewaySettings.BackendTimeoutSeconds));
+            backendCts.CancelAfter(TimeSpan.FromSeconds(backendTimeoutSeconds));
         }
 
         // Use the HTTP context token for routing (fast DB query — safe to cancel on client disconnect).
