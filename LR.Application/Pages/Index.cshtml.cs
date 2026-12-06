@@ -18,6 +18,7 @@ public class DashboardModel : PageModel
     private readonly IApiRequestLogger _requestLogger;
     private readonly LRDbContext _context;
     private readonly IServerConcurrencyLimiter _concurrencyLimiter;
+    private readonly ILiveSpeedTracker _liveSpeeds;
     private readonly GatewaySettings _settings;
 
     public IReadOnlyList<ServerInstance> Servers { get; set; } = new List<ServerInstance>();
@@ -51,6 +52,14 @@ public class DashboardModel : PageModel
     /// </summary>
     public Dictionary<Guid, (double Pp, double Tg, DateTimeOffset At)> ServerSpeeds { get; set; } = new();
 
+    /// <summary>
+    /// Live (and last completed) throughput from the in-memory tracker, keyed by server id. Only
+    /// running servers get an entry and only when the tracker has usable state for the server's
+    /// active preset. The UI prefers these values and falls back to <see cref="ServerSpeeds"/>
+    /// (the Phase 1 database lookup) when the tracker is empty — e.g. right after a router restart.
+    /// </summary>
+    public Dictionary<Guid, LiveSpeedView> ServerLiveSpeeds { get; set; } = new();
+
     // 24h activity summary for the stat tiles
     public long TotalRequests24h { get; set; }
     public long TotalTokens24h { get; set; }
@@ -64,6 +73,7 @@ public class DashboardModel : PageModel
         IApiRequestLogger requestLogger,
         LRDbContext context,
         IServerConcurrencyLimiter concurrencyLimiter,
+        ILiveSpeedTracker liveSpeeds,
         GatewaySettings settings)
     {
         _serverManager = serverManager;
@@ -71,6 +81,7 @@ public class DashboardModel : PageModel
         _requestLogger = requestLogger;
         _context = context;
         _concurrencyLimiter = concurrencyLimiter;
+        _liveSpeeds = liveSpeeds;
         _settings = settings;
     }
 
@@ -113,6 +124,19 @@ public class DashboardModel : PageModel
 
                 ServerSpeeds[server.Id] = (pp, tg, stat.Timestamp);
             }
+        }
+
+        // Seed live values from the in-memory tracker (one snapshot for the whole page). The
+        // tracker only holds last-completed values for the preset that produced them, so a
+        // switched preset starts empty; the Razor markup then falls back to ServerSpeeds above.
+        var speedSnapshot = _liveSpeeds.Snapshot();
+        var speedNow = DateTimeOffset.UtcNow;
+        foreach (var server in Servers.Where(s => s.Status == ServerStatus.Running))
+        {
+            speedSnapshot.TryGetValue(server.Id, out var snapshot);
+            var view = LiveSpeedView.From(snapshot, server.ActivePresetId, speedNow);
+            if (view != LiveSpeedView.Empty)
+                ServerLiveSpeeds[server.Id] = view;
         }
 
         foreach (var s in Servers.Where(s => s.Status == ServerStatus.Running))
@@ -167,5 +191,30 @@ public class DashboardModel : PageModel
         if (elapsed < TimeSpan.FromHours(1)) return $"{(int)elapsed.TotalMinutes} m ago";
         if (elapsed < TimeSpan.FromDays(1)) return $"{(int)elapsed.TotalHours} h ago";
         return $"{(int)elapsed.TotalDays} d ago";
+    }
+
+    /// <summary>
+    /// Age of the last completed request prefixed with "last:" so it cannot be mistaken for the
+    /// current request's elapsed time while the card is in a live phase. Returns an em dash when
+    /// no completed request is known.
+    /// </summary>
+    public static string FormatLastAge(DateTimeOffset? at) =>
+        at is { } value ? $"last: {FormatSpeedAge(value)}" : "—";
+
+    /// <summary>
+    /// Elapsed time of the current prefill phase ("12 s", "&lt;1 s", "2 m 5 s"). The tracker does
+    /// not expose a live prompt-processing rate while prefilling, so this is the value to show.
+    /// </summary>
+    public static string FormatPrefillElapsed(int? elapsedMs)
+    {
+        if (elapsedMs is not int ms || ms < 1000)
+            return "<1 s";
+
+        var seconds = (int)Math.Round(ms / 1000.0);
+        if (seconds < 60)
+            return $"{seconds} s";
+        if (seconds < 3600)
+            return $"{seconds / 60} m {seconds % 60} s";
+        return $"{seconds / 3600} h {seconds % 3600 / 60} m";
     }
 }

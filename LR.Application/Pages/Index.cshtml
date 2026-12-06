@@ -123,7 +123,37 @@
     @foreach (var server in Model.Servers)
     {
         var borderColor = server.Status == ServerStatus.Error ? "neon-red" : "neon-cyan";
-        <div class="bg-cyber-card rounded-xl p-5 border border-@borderColor/10 hover:border-@borderColor/30 transition-all" data-server-id="@server.Id" data-active-preset-id="@(server.ActivePresetId?.ToString() ?? "")">
+        var isRunning = server.Status == ServerStatus.Running;
+        var hasSpeed = Model.ServerSpeeds.TryGetValue(server.Id, out var speed);
+        var live = Model.ServerLiveSpeeds.TryGetValue(server.Id, out var liveView) ? liveView : null;
+        var phase = isRunning ? live?.Phase ?? LiveSpeedPhase.Idle : LiveSpeedPhase.Idle;
+        var lastPp = live?.LastPpTps ?? (hasSpeed ? speed.Pp : (double?)null);
+        var lastTg = live?.LastGenTps ?? (hasSpeed ? speed.Tg : (double?)null);
+        var lastAt = live?.LastCompletedAt ?? (hasSpeed ? speed.At : (DateTimeOffset?)null);
+        var stateText = phase switch
+        {
+            LiveSpeedPhase.Prefilling => "Prefilling… " + DashboardModel.FormatPrefillElapsed(live?.PrefillElapsedMs),
+            LiveSpeedPhase.Generating => "Generating",
+            _ => "Idle",
+        };
+        string tgLabel;
+        double? tgValue;
+        if (phase == LiveSpeedPhase.Generating)
+        {
+            tgLabel = "TG (live)";
+            tgValue = live?.GenTps;
+        }
+        else if (phase == LiveSpeedPhase.Prefilling)
+        {
+            tgLabel = "TG";
+            tgValue = null;
+        }
+        else
+        {
+            tgLabel = "TG (last)";
+            tgValue = lastTg;
+        }
+        <div class="bg-cyber-card rounded-xl p-5 border border-@borderColor/10 hover:border-@borderColor/30 transition-all" data-server-id="@server.Id" data-active-preset-id="@(server.ActivePresetId?.ToString() ?? "")" data-live-phase="@phase.ToString()" data-last-pp="@(lastPp.HasValue ? lastPp.Value.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture) : "")" data-last-tg="@(lastTg.HasValue ? lastTg.Value.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture) : "")" data-last-at="@(lastAt?.ToString("O", System.Globalization.CultureInfo.InvariantCulture) ?? "")">
             <!-- Header -->
             <div class="flex items-center justify-between mb-3">
                 <div class="flex items-center gap-3 min-w-0">
@@ -160,25 +190,26 @@
                 }
             </div>
 
-            <!-- Throughput of the last completed request for the active preset (SignalR-updated).
-                 Labelled "last request" on purpose: Phase 1 has no live in-flight rate. -->
-            @{
-                var hasSpeed = Model.ServerSpeeds.TryGetValue(server.Id, out var speed);
-            }
+            <!-- Live throughput for the active preset (SignalR-updated). PP is always the last
+                 completed value and is labelled as such: the tracker never fabricates a live
+                 prompt-processing rate. TG is labelled live only while generating. -->
             <div class="mb-4 rounded-lg border border-gray-700/30 bg-black/10 px-3 py-2">
                 <div class="flex items-center justify-between gap-2">
-                    <p class="text-text-secondary text-xs uppercase tracking-wider">Throughput <span class="normal-case tracking-normal">/ last request</span></p>
-                    <p id="tput-age-@server.Id" class="text-text-secondary text-xs whitespace-nowrap">@(hasSpeed ? DashboardModel.FormatSpeedAge(speed.At) : "—")</p>
+                    <p class="text-text-secondary text-xs uppercase tracking-wider">
+                        Throughput
+                        <span id="tput-state-@server.Id" class="normal-case tracking-normal">@stateText</span>
+                    </p>
+                    <p id="tput-age-@server.Id" class="text-text-secondary text-xs whitespace-nowrap" title="Last completed request for the active preset">@DashboardModel.FormatLastAge(lastAt)</p>
                 </div>
                 <div class="flex flex-wrap items-baseline gap-x-4 gap-y-1 mt-1">
                     <span class="inline-flex items-baseline gap-1">
-                        <span class="text-text-secondary text-xs">PP</span>
-                        <span id="tput-pp-@server.Id" class="text-text-primary font-medium tabular-nums">@(hasSpeed ? DashboardModel.FormatPromptSpeed(speed.Pp) : "—")</span>
+                        <span id="tput-pp-label-@server.Id" class="text-text-secondary text-xs">PP (last)</span>
+                        <span id="tput-pp-@server.Id" class="text-text-primary font-medium tabular-nums">@(lastPp.HasValue ? DashboardModel.FormatPromptSpeed(lastPp.Value) : "—")</span>
                         <span class="text-text-secondary text-xs">tok/s</span>
                     </span>
                     <span class="inline-flex items-baseline gap-1">
-                        <span class="text-text-secondary text-xs">TG</span>
-                        <span id="tput-tg-@server.Id" class="text-text-primary font-medium tabular-nums">@(hasSpeed ? DashboardModel.FormatGenSpeed(speed.Tg) : "—")</span>
+                        <span id="tput-tg-label-@server.Id" class="text-text-secondary text-xs">@tgLabel</span>
+                        <span id="tput-tg-@server.Id" class="text-text-primary font-medium tabular-nums">@(tgValue.HasValue ? DashboardModel.FormatGenSpeed(tgValue.Value) : "—")</span>
                         <span class="text-text-secondary text-xs">tok/s</span>
                     </span>
                 </div>
@@ -442,27 +473,125 @@
         el.className = 'w-3 h-3 rounded-full ' + classes;
     }
 
-    // Live per-server slot usage from ServerLoadBroadcastService (every ~1s, only on change).
+    function normalizePresetId(value) {
+        return value ? String(value).toLowerCase() : '';
+    }
+
+    function positiveNumber(value) {
+        const n = Number(value);
+        return isFinite(n) && n > 0 ? n : null;
+    }
+
+    function formatPrefillElapsed(ms) {
+        const n = Number(ms);
+        if (!isFinite(n) || n < 1000) return '<1 s';
+        const seconds = Math.round(n / 1000);
+        if (seconds < 60) return seconds + ' s';
+        if (seconds < 3600) return Math.floor(seconds / 60) + ' m ' + (seconds % 60) + ' s';
+        return Math.floor(seconds / 3600) + ' h ' + Math.floor((seconds % 3600) / 60) + ' m';
+    }
+
+    function formatLastAge(value) {
+        if (!value) return '—';
+        const at = new Date(value);
+        if (isNaN(at.getTime())) return '—';
+        const elapsed = Math.max(0, (Date.now() - at.getTime()) / 1000);
+        if (elapsed < 5) return 'last: just now';
+        if (elapsed < 60) return 'last: ' + Math.floor(elapsed) + ' s ago';
+        if (elapsed < 3600) return 'last: ' + Math.floor(elapsed / 60) + ' m ago';
+        if (elapsed < 86400) return 'last: ' + Math.floor(elapsed / 3600) + ' h ago';
+        return 'last: ' + Math.floor(elapsed / 86400) + ' d ago';
+    }
+
+    // Applies one server-load row to the card's Throughput block and remembers the last completed
+    // values on the card so a stop / live phase change can fall back to them without a reload.
+    function updateThroughput(card, row) {
+        const rowPreset = normalizePresetId(row.presetId);
+        const cardPreset = normalizePresetId(card.dataset.activePresetId);
+        if (rowPreset !== cardPreset) {
+            // Last and live values belong to the previous preset; forget them immediately and
+            // follow the new preset for the StatsHub completion handler.
+            card.dataset.activePresetId = rowPreset;
+            card.dataset.lastPp = '';
+            card.dataset.lastTg = '';
+            card.dataset.lastAt = '';
+        }
+
+        let lastPp = positiveNumber(row.lastPpTps);
+        let lastTg = positiveNumber(row.lastGenTps);
+        let lastAt = row.lastCompletedAt || null;
+        if (lastPp !== null) card.dataset.lastPp = String(lastPp);
+        else lastPp = positiveNumber(card.dataset.lastPp);
+        if (lastTg !== null) card.dataset.lastTg = String(lastTg);
+        else lastTg = positiveNumber(card.dataset.lastTg);
+        if (lastAt) card.dataset.lastAt = lastAt;
+        else lastAt = card.dataset.lastAt || null;
+
+        const running = row.status === 'Running';
+        const phase = running && row.phase ? row.phase : 'Idle';
+        card.dataset.livePhase = phase;
+
+        let stateText;
+        let tgLabel;
+        let tgValue;
+        if (phase === 'Prefilling') {
+            // Live PP is not available during prefill; show elapsed time and the last known PP.
+            stateText = 'Prefilling… ' + formatPrefillElapsed(row.prefillElapsedMs);
+            tgLabel = 'TG';
+            tgValue = null;
+        } else if (phase === 'Generating') {
+            stateText = 'Generating';
+            tgLabel = 'TG (live)';
+            tgValue = positiveNumber(row.genTps);
+        } else {
+            stateText = 'Idle';
+            tgLabel = 'TG (last)';
+            tgValue = lastTg;
+        }
+
+        const serverId = card.dataset.serverId;
+        const stateEl = document.getElementById('tput-state-' + serverId);
+        const ppLabelEl = document.getElementById('tput-pp-label-' + serverId);
+        const ppEl = document.getElementById('tput-pp-' + serverId);
+        const tgLabelEl = document.getElementById('tput-tg-label-' + serverId);
+        const tgEl = document.getElementById('tput-tg-' + serverId);
+        const ageEl = document.getElementById('tput-age-' + serverId);
+
+        if (stateEl) stateEl.textContent = stateText;
+        if (ppLabelEl) ppLabelEl.textContent = 'PP (last)';
+        if (ppEl) ppEl.textContent = lastPp !== null ? formatPromptSpeed(lastPp) : '—';
+        if (tgLabelEl) tgLabelEl.textContent = tgLabel;
+        if (tgEl) tgEl.textContent = tgValue !== null ? formatGenSpeed(tgValue) : '—';
+        if (ageEl) ageEl.textContent = formatLastAge(lastAt);
+    }
+
+    // Live per-server load from ServerLoadBroadcastService (every ~1s): slot/context usage plus
+    // the live throughput phase and rates.
     function handleServerLoad(rows) {
         if (!Array.isArray(rows)) return;
         for (const row of rows) {
-            const wrap = document.getElementById('slots-wrap-' + row.id);
-            if (!wrap) continue;
+            const card = document.querySelector('[data-server-id="' + row.id + '"]');
+            if (!card) continue;
 
-            if (row.maxSlots > 0 && row.status === 'Running') {
-                wrap.classList.remove('hidden');
-                const textEl = document.getElementById('slots-text-' + row.id);
-                const barEl = document.getElementById('slots-bar-' + row.id);
-                if (textEl) textEl.textContent = row.inFlight + ' / ' + row.maxSlots;
-                if (barEl) {
-                    const pct = Math.round(100 * Math.min(row.inFlight, row.maxSlots) / row.maxSlots);
-                    barEl.style.width = pct + '%';
-                    const full = row.inFlight >= row.maxSlots;
-                    barEl.classList.toggle('bg-neon-red', full);
-                    barEl.classList.toggle('bg-neon-cyan', !full);
+            updateThroughput(card, row);
+
+            const wrap = document.getElementById('slots-wrap-' + row.id);
+            if (wrap) {
+                if (row.maxSlots > 0 && row.status === 'Running') {
+                    wrap.classList.remove('hidden');
+                    const textEl = document.getElementById('slots-text-' + row.id);
+                    const barEl = document.getElementById('slots-bar-' + row.id);
+                    if (textEl) textEl.textContent = row.inFlight + ' / ' + row.maxSlots;
+                    if (barEl) {
+                        const pct = Math.round(100 * Math.min(row.inFlight, row.maxSlots) / row.maxSlots);
+                        barEl.style.width = pct + '%';
+                        const full = row.inFlight >= row.maxSlots;
+                        barEl.classList.toggle('bg-neon-red', full);
+                        barEl.classList.toggle('bg-neon-cyan', !full);
+                    }
+                } else {
+                    wrap.classList.add('hidden');
                 }
-            } else {
-                wrap.classList.add('hidden');
             }
 
             // Live context (KV-cache) usage — kvUsagePct is -1 when unknown.
@@ -504,19 +633,30 @@
 
     function handleStatUpdate(stat) {
         if (!stat || !stat.presetId) return;
-        const presetId = String(stat.presetId).toLowerCase();
+        const presetId = normalizePresetId(stat.presetId);
+        const pp = positiveNumber(stat.promptTokensPerSec);
+        const tg = positiveNumber(stat.genTokensPerSec);
 
         document.querySelectorAll('[data-active-preset-id]').forEach(card => {
-            const activePresetId = (card.dataset.activePresetId || '').toLowerCase();
+            const activePresetId = normalizePresetId(card.dataset.activePresetId);
             if (!activePresetId || activePresetId !== presetId) return;
+
+            // Completed requests are authoritative for the last values; keep them on the card so
+            // a later idle tick / stop can fall back to them.
+            if (pp !== null) card.dataset.lastPp = String(pp);
+            if (tg !== null) card.dataset.lastTg = String(tg);
+            card.dataset.lastAt = stat.timestamp || new Date().toISOString();
 
             const serverId = card.dataset.serverId;
             const ppEl = document.getElementById('tput-pp-' + serverId);
             const tgEl = document.getElementById('tput-tg-' + serverId);
             const ageEl = document.getElementById('tput-age-' + serverId);
-            if (ppEl) ppEl.textContent = formatPromptSpeed(stat.promptTokensPerSec);
-            if (tgEl) tgEl.textContent = formatGenSpeed(stat.genTokensPerSec);
-            if (ageEl) ageEl.textContent = 'just now';
+            if (ppEl) ppEl.textContent = pp !== null ? formatPromptSpeed(pp) : '—';
+            // While another request is generating, don't overwrite the live TG with this
+            // completed request's last value; the next idle tick shows the last value.
+            if (card.dataset.livePhase !== 'Generating' && tgEl)
+                tgEl.textContent = tg !== null ? formatGenSpeed(tg) : '—';
+            if (ageEl) ageEl.textContent = 'last: just now';
         });
     }
 

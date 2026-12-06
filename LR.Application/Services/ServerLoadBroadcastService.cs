@@ -22,6 +22,7 @@ public class ServerLoadBroadcastService : BackgroundService
 
     private readonly IServiceScopeFactory _scopeFactory;
     private readonly IServerConcurrencyLimiter _limiter;
+    private readonly ILiveSpeedTracker _liveSpeeds;
     private readonly IHubContext<ServerHub> _hub;
     private readonly GatewaySettings _settings;
     private readonly ILogger<ServerLoadBroadcastService> _logger;
@@ -29,12 +30,14 @@ public class ServerLoadBroadcastService : BackgroundService
     public ServerLoadBroadcastService(
         IServiceScopeFactory scopeFactory,
         IServerConcurrencyLimiter limiter,
+        ILiveSpeedTracker liveSpeeds,
         IHubContext<ServerHub> hub,
         GatewaySettings settings,
         ILogger<ServerLoadBroadcastService> logger)
     {
         _scopeFactory = scopeFactory;
         _limiter = limiter;
+        _liveSpeeds = liveSpeeds;
         _hub = hub;
         _settings = settings;
         _logger = logger;
@@ -68,6 +71,9 @@ public class ServerLoadBroadcastService : BackgroundService
 
         var instances = await serverManager.GetAllInstancesAsync();
         var inFlight = _limiter.Snapshot();
+        // One snapshot for the whole tick: the tracker is a singleton and never touches the DB.
+        var speedSnapshot = _liveSpeeds.Snapshot();
+        var now = DateTimeOffset.UtcNow;
 
         var list = new List<ServerLoadDto>(instances.Count);
         foreach (var s in instances)
@@ -77,7 +83,8 @@ public class ServerLoadBroadcastService : BackgroundService
             int maxSlots = 0;
             int kvUsagePct = -1;
             int kvTokens = 0;
-            var provider = s.Status == ServerStatus.Running ? serverManager.GetProvider(s.Id) : null;
+            var running = s.Status == ServerStatus.Running;
+            var provider = running ? serverManager.GetProvider(s.Id) : null;
             if (provider is IServerCapacityProvider capacity)
             {
                 var preset = s.ActivePresetId is Guid pid ? presetManager.GetById(pid) : null;
@@ -93,12 +100,22 @@ public class ServerLoadBroadcastService : BackgroundService
                 }
             }
 
-            list.Add(new ServerLoadDto(s.Id, s.Status.ToString(), s.IsHealthy, s.Engine.ToString(), busy, maxSlots, kvUsagePct, kvTokens));
+            speedSnapshot.TryGetValue(s.Id, out var serverSpeed);
+            var view = LiveSpeedView.From(serverSpeed, s.ActivePresetId, now, running);
+
+            list.Add(new ServerLoadDto(
+                s.Id, s.Status.ToString(), s.IsHealthy, s.Engine.ToString(), busy, maxSlots, kvUsagePct, kvTokens,
+                s.ActivePresetId, view.Phase.ToString(), view.PpTps, view.GenTps, view.PrefillElapsedMs,
+                view.LastPpTps, view.LastGenTps, view.LastCompletedAt));
         }
 
         return list;
     }
 
+    // Extra throughput fields are additive: Features/Servers/Detail.cshtml ignores the ones it
+    // does not read, so the existing slot/context handler keeps working unchanged.
     private readonly record struct ServerLoadDto(
-        Guid id, string status, bool healthy, string engine, int inFlight, int maxSlots, int kvUsagePct, int kvTokens);
+        Guid id, string status, bool healthy, string engine, int inFlight, int maxSlots, int kvUsagePct, int kvTokens,
+        Guid? presetId, string phase, double? ppTps, double? genTps, int? prefillElapsedMs,
+        double? lastPpTps, double? lastGenTps, DateTimeOffset? lastCompletedAt);
 }
