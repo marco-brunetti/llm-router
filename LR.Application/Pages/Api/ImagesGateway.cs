@@ -165,11 +165,14 @@ public class ImagesGateway
             {
                 ModelNotFoundException => 404,
                 ModelModalityMismatchException => 400,
+                ModelUnavailableException => 503,
                 TimeoutException or OperationCanceledException => 504,
                 HttpRequestException { StatusCode: { } code } when (int)code is >= 400 and < 500 => (int)code,
                 _ => 502
             };
-            var message = BackendErrorClassifier.ToClientMessage(ex);
+            var message = ex is ModelModalityMismatchException or ModelNotFoundException or ModelUnavailableException
+                ? ex.Message
+                : BackendErrorClassifier.ToClientMessage(ex);
             _logger.LogWarning(ex, "Image generation failed for model {Model}", model);
             if (logId != Guid.Empty) { try { await _requestLogger.LogErrorAsync(logId, message, status); } catch { } }
 

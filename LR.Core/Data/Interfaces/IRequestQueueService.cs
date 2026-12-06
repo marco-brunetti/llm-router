@@ -19,6 +19,21 @@ public interface IRequestQueueService
     void ServerAvailable(Guid serverId);
 
     /// <summary>
+    /// Fail every pending request that targets <paramref name="presetId"/> (its <see cref="RouteRequest.PresetId"/>
+    /// or its replica pool) with <see cref="ModelUnavailableException"/>, so the client gets a 503
+    /// instead of waiting for the queue timeout when a cold start crashes. Requests whose replica
+    /// pool also contains one of <paramref name="usableAlternativePresetIds"/> stay queued for the
+    /// replica that can still serve them.
+    /// </summary>
+    void FailPendingForPreset(Guid presetId, string reason, IReadOnlyCollection<Guid>? usableAlternativePresetIds = null);
+
+    /// <summary>
+    /// Same as <see cref="FailPendingForPreset"/>, for a set of presets (e.g. every preset hosted on
+    /// a server whose start failed before a specific preset could be resolved).
+    /// </summary>
+    void FailPendingForPresets(IReadOnlyCollection<Guid> presetIds, string reason, IReadOnlyCollection<Guid>? usableAlternativePresetIds = null);
+
+    /// <summary>
     /// Try to dequeue the oldest pending request that can be served by a server whose active
     /// preset is <paramref name="activePresetId"/>. A request with no resolved preset matches any
     /// server of <paramref name="modality"/>. Requests that don't match stay in their original order.

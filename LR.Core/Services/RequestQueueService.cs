@@ -70,6 +70,69 @@ public sealed class RequestQueueService : IRequestQueueService, IDisposable
 
     public void ServerAvailable(Guid serverId) => _wake.Release();
 
+    public void FailPendingForPreset(Guid presetId, string reason, IReadOnlyCollection<Guid>? usableAlternativePresetIds = null)
+        => FailPendingForPresets([presetId], reason, usableAlternativePresetIds);
+
+    /// <summary>
+    /// Removes matching entries and completes their TCS with <see cref="ModelUnavailableException"/>.
+    /// The entries are removed under the queue lock before the TCSs are completed, so the caller's
+    /// timeout/cancellation registration (which removes the same entry under the lock) cannot leak
+    /// an entry or lose the outcome: whichever completion wins the TCS, the other is a no-op and
+    /// <see cref="EnqueueAsync"/> observes exactly one result.
+    /// </summary>
+    public void FailPendingForPresets(
+        IReadOnlyCollection<Guid> presetIds,
+        string reason,
+        IReadOnlyCollection<Guid>? usableAlternativePresetIds = null)
+    {
+        if (presetIds.Count == 0)
+            return;
+
+        var targets = presetIds as ISet<Guid> ?? new HashSet<Guid>(presetIds);
+        List<Pending> failed;
+        lock (_gate)
+        {
+            failed = [];
+            for (int i = _queue.Count - 1; i >= 0; i--)
+            {
+                var pending = _queue[i];
+                if (!TargetsAny(pending.Request, targets))
+                    continue;
+
+                // Another replica of the same model is loaded and healthy — that one can serve
+                // this request, so leave it queued instead of failing it.
+                if (usableAlternativePresetIds is { Count: > 0 } alternatives
+                    && pending.Request.CandidatePresetIds.Overlaps(alternatives))
+                    continue;
+
+                failed.Add(pending);
+                _queue.RemoveAt(i);
+            }
+        }
+
+        foreach (var pending in failed)
+        {
+            var modelName = string.IsNullOrWhiteSpace(pending.Request.ModelName)
+                ? "model"
+                : pending.Request.ModelName!;
+            pending.Tcs.TrySetException(new ModelUnavailableException(modelName, reason));
+        }
+    }
+
+    private static bool TargetsAny(RouteRequest request, ISet<Guid> presetIds)
+    {
+        if (request.PresetId is { } presetId && presetIds.Contains(presetId))
+            return true;
+
+        foreach (var candidateId in request.CandidatePresetIds)
+        {
+            if (presetIds.Contains(candidateId))
+                return true;
+        }
+
+        return false;
+    }
+
     public bool TryDequeueMatching(
         Guid? activePresetId,
         out (RouteRequest Request, TaskCompletionSource<QueueLease> Tcs) item,

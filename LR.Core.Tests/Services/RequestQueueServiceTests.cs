@@ -75,4 +75,94 @@ public class RequestQueueServiceTests
         await Assert.ThrowsAsync<QueueFullException>(() =>
             queue.EnqueueAsync(new RouteRequest { ModelName = "b" }, CancellationToken.None));
     }
+
+    [Fact]
+    public async Task FailPendingForPreset_FailsMatchingRequest_AndLeavesUnrelatedQueued()
+    {
+        using var queue = new RequestQueueService(Settings());
+        var failed = Guid.NewGuid();
+        var other = Guid.NewGuid();
+        var pending = queue.EnqueueAsync(new RouteRequest { ModelName = "a", PresetId = failed }, CancellationToken.None);
+        var unrelated = new RouteRequest { ModelName = "b", PresetId = other };
+        _ = queue.EnqueueAsync(unrelated, CancellationToken.None);
+
+        queue.FailPendingForPreset(failed, "cold start failed");
+
+        var ex = await Assert.ThrowsAsync<ModelUnavailableException>(() => pending);
+        Assert.Equal("a", ex.ModelName);
+        Assert.Equal("cold start failed", ex.Message);
+        Assert.Equal(1, queue.PendingCount);
+        Assert.True(queue.TryDequeueMatching(other, out var item));
+        Assert.Same(unrelated, item.Request);
+        Assert.False(queue.HasPendingRequests);
+    }
+
+    [Fact]
+    public async Task FailPendingForPreset_MatchesReplicaPool()
+    {
+        using var queue = new RequestQueueService(Settings());
+        var failed = Guid.NewGuid();
+        var sibling = Guid.NewGuid();
+        var request = new RouteRequest { ModelName = "a", PresetId = failed };
+        request.CandidatePresetIds.Add(failed);
+        request.CandidatePresetIds.Add(sibling);
+        var pending = queue.EnqueueAsync(request, CancellationToken.None);
+
+        queue.FailPendingForPreset(sibling, "replica crashed");
+
+        await Assert.ThrowsAsync<ModelUnavailableException>(() => pending);
+        Assert.False(queue.HasPendingRequests);
+    }
+
+    [Fact]
+    public async Task FailPendingForPreset_KeepsRequestWhenAnotherReplicaCanServe()
+    {
+        using var queue = new RequestQueueService(Settings());
+        var failed = Guid.NewGuid();
+        var alternative = Guid.NewGuid();
+        var request = new RouteRequest { ModelName = "a", PresetId = failed };
+        request.CandidatePresetIds.Add(failed);
+        request.CandidatePresetIds.Add(alternative);
+        _ = queue.EnqueueAsync(request, CancellationToken.None);
+
+        queue.FailPendingForPreset(failed, "primary failed", usableAlternativePresetIds: [alternative]);
+
+        Assert.Equal(1, queue.PendingCount);
+        Assert.True(queue.TryDequeueMatching(alternative, out var item));
+        Assert.Same(request, item.Request);
+    }
+
+    [Fact]
+    public async Task FailPendingForPreset_DoesNotTouchUnrelatedPreset()
+    {
+        using var queue = new RequestQueueService(Settings());
+        var queued = Guid.NewGuid();
+        var request = new RouteRequest { ModelName = "a", PresetId = queued };
+        _ = queue.EnqueueAsync(request, CancellationToken.None);
+
+        queue.FailPendingForPreset(Guid.NewGuid(), "unrelated failure");
+
+        Assert.Equal(1, queue.PendingCount);
+        Assert.True(queue.TryDequeueMatching(queued, out _));
+    }
+
+    [Fact]
+    public async Task FailPendingForPresets_FailsEachRequestOnce_AndIsIdempotent()
+    {
+        using var queue = new RequestQueueService(Settings());
+        var a = Guid.NewGuid();
+        var b = Guid.NewGuid();
+        var pendingA = queue.EnqueueAsync(new RouteRequest { ModelName = "a", PresetId = a }, CancellationToken.None);
+        var pendingB = queue.EnqueueAsync(new RouteRequest { ModelName = "b", PresetId = b }, CancellationToken.None);
+
+        queue.FailPendingForPresets([a, b], "both replicas failed");
+
+        await Assert.ThrowsAsync<ModelUnavailableException>(() => pendingA);
+        await Assert.ThrowsAsync<ModelUnavailableException>(() => pendingB);
+        Assert.False(queue.HasPendingRequests);
+
+        // A second notification must not throw or resurrect anything.
+        queue.FailPendingForPresets([a, b], "both replicas failed");
+        Assert.False(queue.HasPendingRequests);
+    }
 }

@@ -21,6 +21,7 @@ public class ServerManager : IServerManager
     private readonly ISignalRProgressPublisher _progressPublisher;
     private readonly IServerConcurrencyLimiter _limiter;
     private readonly ServerLifecycleGate _lifecycleGate;
+    private readonly IRequestQueueService _requestQueue;
 
     public ServerManager(
         LRDbContext context,
@@ -29,7 +30,8 @@ public class ServerManager : IServerManager
         IServiceScopeFactory scopeFactory,
         ISignalRProgressPublisher progressPublisher,
         IServerConcurrencyLimiter limiter,
-        ServerLifecycleGate lifecycleGate)
+        ServerLifecycleGate lifecycleGate,
+        IRequestQueueService requestQueue)
     {
         _context = context;
         _providerFactory = providerFactory;
@@ -38,6 +40,7 @@ public class ServerManager : IServerManager
         _progressPublisher = progressPublisher;
         _limiter = limiter;
         _lifecycleGate = lifecycleGate;
+        _requestQueue = requestQueue;
     }
 
     public async Task<ServerInstance> CreateInstanceAsync(string name, ServerEngine engine, BackendConfigData configData, int? port = null, int priority = 0)
@@ -165,6 +168,8 @@ public class ServerManager : IServerManager
             instance.Status = ServerStatus.Error;
             instance.IsHealthy = false;
             await _context.SaveChangesAsync();
+            await NotifyStartupFailureAsync(instance.Id, instance.ActivePresetId,
+                $"Server '{instance.Name}' cannot start: no valid model path is configured.");
             throw new InvalidOperationException(
                 "Cannot start server without a valid model path. Please set an active preset with a ModelPath first.");
         }
@@ -250,6 +255,14 @@ public class ServerManager : IServerManager
                         }
                         await context.SaveChangesAsync();
                         await BroadcastStartupProgress(e);
+
+                        // A provider-reported startup failure must wake up requests already
+                        // waiting in the queue; otherwise they only fail at the queue timeout.
+                        if (e.EventType == StartupEventType.Error)
+                        {
+                            await NotifyStartupFailureAsync(instance.Id, preset!.Id,
+                                $"Server '{instance.Name}' failed to start: {e.Message}");
+                        }
                     },
                     CancellationToken.None);
 
@@ -277,6 +290,9 @@ public class ServerManager : IServerManager
                         EventType = StartupEventType.Error,
                         Message = $"Server '{instance.Name}' failed to start."
                     });
+
+                    await NotifyStartupFailureAsync(instance.Id, preset!.Id,
+                        $"Server '{instance.Name}' failed to start.");
                 }
             }
             catch (Exception ex)
@@ -304,6 +320,9 @@ public class ServerManager : IServerManager
                     EventType = StartupEventType.Error,
                     Message = ex.Message
                 });
+
+                await NotifyStartupFailureAsync(instance.Id, preset!.Id,
+                    $"Server '{instance.Name}' crashed during startup: {ex.Message}");
             }
         }, cancellationToken);
 
@@ -569,6 +588,40 @@ public class ServerManager : IServerManager
         catch
         {
             // Ignore SignalR broadcast failures — don't let them break startup
+        }
+    }
+
+    /// <summary>
+    /// Best-effort: tell queued requests that this server's start failed so they answer 503
+    /// instead of waiting for the queue timeout. Requests whose model still has a loaded replica
+    /// are left queued for that replica. Never throws.
+    /// </summary>
+    private async Task NotifyStartupFailureAsync(Guid serverId, Guid? failedPresetId, string reason)
+    {
+        try
+        {
+            using var scope = _scopeFactory.CreateScope();
+            var context = scope.ServiceProvider.GetRequiredService<LRDbContext>();
+
+            IReadOnlyCollection<Guid> failedPresetIds = failedPresetId is { } presetId
+                ? [presetId]
+                // No preset was resolved for this start — fail requests targeting any preset this
+                // server hosts (queued requests carry the model's replica preset ids).
+                : await context.ModelPresets.AsNoTracking()
+                    .Where(p => p.ServerInstanceId == serverId)
+                    .Select(p => p.Id)
+                    .ToListAsync();
+
+            foreach (var id in failedPresetIds)
+            {
+                var alternatives = await StartupFailureNotification.FindUsableAlternativesAsync(context, id);
+                StartupFailureNotification.FailPending(_requestQueue, [id], reason, alternatives);
+            }
+        }
+        catch (Exception ex)
+        {
+            // A queue notification must never mask the startup error that triggered it.
+            System.Diagnostics.Debug.WriteLine($"Failed to fail queued requests after a startup error: {ex.Message}");
         }
     }
 

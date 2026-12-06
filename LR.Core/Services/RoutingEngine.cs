@@ -177,6 +177,17 @@ public class RoutingEngine : IRoutingEngine
             if (candidates.Count == 0)
                 throw new ModelUnavailableException(request.ModelName ?? targetPreset!.Name);
 
+            // The loop's last status read can still be stale: a start it just kicked off can crash
+            // before this request reaches the queue, and the queue only wakes on ServerAvailable.
+            // Re-read the replicas and fail fast when every one is genuinely in Error instead of
+            // leaving the client blocked until the queue timeout.
+            if (await AllCandidatesFailedAsync(candidates))
+            {
+                var modelName = request.ModelName ?? targetPreset!.Name;
+                throw new ModelUnavailableException(modelName,
+                    $"Model '{modelName}' is unavailable: all replicas failed to start.");
+            }
+
             return null; // queue: a higher-priority replica is starting or at capacity
         }
 
@@ -225,6 +236,23 @@ public class RoutingEngine : IRoutingEngine
     }
 
     private sealed record ReplicaCandidate(ServerInstance Instance, ModelPreset Preset);
+
+    /// <summary>
+    /// Re-reads replica statuses (the snapshots taken for the routing walk predate any cold start
+    /// this request triggered) and reports whether every replica is now in
+    /// <see cref="ServerStatus.Error"/>. At least one replica must exist.
+    /// </summary>
+    private async Task<bool> AllCandidatesFailedAsync(IReadOnlyList<ReplicaCandidate> candidates)
+    {
+        if (candidates.Count == 0)
+            return false;
+
+        var fresh = await _serverManager.GetAllInstancesAsync();
+        var statuses = fresh.ToDictionary(i => i.Id, i => i.Status);
+        return candidates.All(c => statuses.TryGetValue(c.Instance.Id, out var status)
+            ? status == ServerStatus.Error
+            : c.Instance.Status == ServerStatus.Error);
+    }
 
     /// <summary>
     /// Orders a model's replicas: lower <see cref="ServerInstance.Priority"/> first, then least

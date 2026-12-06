@@ -178,7 +178,7 @@ public class RoutingEngineFallbackTests : IDisposable
     }
 
     [Fact]
-    public async Task FallbackNotAllowedForApiKey_IsSkipped()
+    public async Task FallbackNotAllowedForApiKey_IsSkipped_AndModelIsUnavailable()
     {
         var s1 = Server("s1", ServerStatus.Error, healthy: false);
         var s2 = Server("s2", ServerStatus.Running);
@@ -188,28 +188,26 @@ public class RoutingEngineFallbackTests : IDisposable
         _keyContext.CurrentKey = new ApiKey { AllowAllModels = false, AllowedPresets = [new ApiKeyModelPreset { ModelPresetId = a.Id }] };
 
         var request = new RouteRequest { ModelName = "a", PresetId = a.Id };
-        var decision = await Engine().RouteAsync(request);
 
-        Assert.Null(decision);
+        await Assert.ThrowsAsync<ModelUnavailableException>(() => Engine().RouteAsync(request));
         Assert.Equal(a.Id, request.PresetId);
     }
 
     [Fact]
-    public async Task FallbackOnSameServer_IsSkipped()
+    public async Task FallbackOnSameServer_IsSkipped_AndModelIsUnavailable()
     {
         var s1 = Server("s1", ServerStatus.Error, healthy: false);
         var b = Preset("b", s1);
         var a = Preset("a", s1, fallback: b);
 
         var request = new RouteRequest { ModelName = "a", PresetId = a.Id };
-        var decision = await Engine().RouteAsync(request);
 
-        Assert.Null(decision);
+        await Assert.ThrowsAsync<ModelUnavailableException>(() => Engine().RouteAsync(request));
         Assert.Equal(a.Id, request.PresetId);
     }
 
     [Fact]
-    public async Task FallbackCycle_Terminates()
+    public async Task FallbackCycle_Terminates_AndModelIsUnavailable()
     {
         var s1 = Server("s1", ServerStatus.Error, healthy: false);
         var s2 = Server("s2", ServerStatus.Error, healthy: false);
@@ -219,9 +217,8 @@ public class RoutingEngineFallbackTests : IDisposable
         _context.SaveChanges();
 
         var request = new RouteRequest { ModelName = "a", PresetId = a.Id };
-        var decision = await Engine().RouteAsync(request);
 
-        Assert.Null(decision);
+        await Assert.ThrowsAsync<ModelUnavailableException>(() => Engine().RouteAsync(request));
     }
 
     [Fact]
@@ -309,7 +306,7 @@ public class RoutingEngineFallbackTests : IDisposable
     }
 
     [Fact]
-    public async Task Fallback_OfOtherModality_IsSkipped()
+    public async Task Fallback_OfOtherModality_IsSkipped_AndModelIsUnavailable()
     {
         var s1 = Server("s1", ServerStatus.Error, healthy: false);
         var sd = Server("sd", ServerStatus.Running, engine: ServerEngine.StableDiffusionCpp);
@@ -318,10 +315,64 @@ public class RoutingEngineFallbackTests : IDisposable
         Load(sd, img);
 
         var request = new RouteRequest { ModelName = "a", PresetId = a.Id };
-        var decision = await Engine(Catalog()).RouteAsync(request);
+
+        await Assert.ThrowsAsync<ModelUnavailableException>(() => Engine(Catalog()).RouteAsync(request));
+        Assert.Equal(a.Id, request.PresetId);
+    }
+
+    [Fact]
+    public async Task AllReplicasErrored_ThrowsModelUnavailable_InsteadOfQueueing()
+    {
+        var s1 = Server("s1", ServerStatus.Error, healthy: false);
+        var s2 = Server("s2", ServerStatus.Error, healthy: false);
+        var a1 = Preset("a", s1);
+        var a2 = Preset("a", s2);
+
+        var ex = await Assert.ThrowsAsync<ModelUnavailableException>(() =>
+            Engine().RouteAsync(new RouteRequest { ModelName = "a", PresetId = a1.Id }));
+
+        Assert.Contains(a1.Name, ex.Message);
+        Assert.Contains(s1.Id, _serverManager.AutoStarted);
+        Assert.Contains(s2.Id, _serverManager.AutoStarted);
+    }
+
+    [Fact]
+    public async Task CrashDuringColdStart_ThrowsModelUnavailable_InsteadOfQueueing()
+    {
+        var s1 = Server("s1", ServerStatus.Idle, healthy: false);
+        var a = Preset("a", s1);
+        s1.ActivePresetId = a.Id;
+        _context.SaveChanges();
+
+        // The background start crashes after routing took its snapshot: the replica flips to
+        // Error before the request could be enqueued.
+        _serverManager.OnAutoStart = id =>
+        {
+            _context.ServerInstances.Find(id)!.Status = ServerStatus.Error;
+            return false;
+        };
+
+        await Assert.ThrowsAsync<ModelUnavailableException>(() =>
+            Engine().RouteAsync(new RouteRequest { ModelName = "a", PresetId = a.Id }));
+
+        Assert.Contains(s1.Id, _serverManager.AutoStarted);
+    }
+
+    [Fact]
+    public async Task OneReplicaStarting_StillQueues()
+    {
+        var s1 = Server("s1", ServerStatus.Error, healthy: false);
+        var s2 = Server("s2", ServerStatus.Starting, healthy: false);
+        var a1 = Preset("a", s1);
+        var a2 = Preset("a", s2);
+        s2.ActivePresetId = a2.Id;
+        _context.SaveChanges();
+
+        var request = new RouteRequest { ModelName = "a", PresetId = a1.Id };
+        var decision = await Engine().RouteAsync(request);
 
         Assert.Null(decision);
-        Assert.Equal(a.Id, request.PresetId);
+        Assert.Equal(a2.Id, request.PresetId);
     }
 
     /// <summary>
@@ -333,10 +384,13 @@ public class RoutingEngineFallbackTests : IDisposable
     {
         public List<Guid> AutoStarted { get; } = [];
 
+        /// <summary>Optional side effect for a simulated cold start (e.g. flipping to Error).</summary>
+        public Func<Guid, bool>? OnAutoStart { get; set; }
+
         public Task<bool> TryAutoStartAsync(Guid instanceId, CancellationToken cancellationToken = default)
         {
             AutoStarted.Add(instanceId);
-            return Task.FromResult(false);
+            return Task.FromResult(OnAutoStart?.Invoke(instanceId) ?? false);
         }
 
         public Task<bool> RestartWithPresetAsync(Guid instanceId, Guid presetId, CancellationToken cancellationToken = default) => Task.FromResult(false);
