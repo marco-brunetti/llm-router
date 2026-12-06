@@ -1342,18 +1342,22 @@ public abstract class ManagedServerProviderBase : IBackendProvider, IWrapperDiag
     /// <param name="totalMs">Time from sending to the end of the stream.</param>
     public static void ApplyMeasuredTimings(RouteResponse response, double? firstOutputMs, double? lastOutputMs, double? totalMs)
     {
-        if (response.BackendTimings is not null || response.PromptProcessingMs > 0 || response.GenerationMs > 0)
-            return;
-
+        // Wall-clock latency is ours to fill whenever the engine did not provide it, even when
+        // the engine did provide its own prompt/generation timings. PolyStrata (and llama.cpp
+        // with streamed timings) reports prompt_ms/predicted_ms without a total, which used to
+        // make this method return before setting TotalLatencyMs and leave streamed rows at 0.
         if (response.TotalLatencyMs <= 0 && totalMs is > 0)
             response.TotalLatencyMs = totalMs.Value;
+
+        if (response.FirstTokenLatencyMs <= 0 && firstOutputMs is > 0)
+            response.FirstTokenLatencyMs = firstOutputMs.Value;
+
+        if (response.BackendTimings is not null || response.PromptProcessingMs > 0 || response.GenerationMs > 0)
+            return;
 
         if (firstOutputMs is not > 0 || lastOutputMs is not { } last)
             return;
         var first = firstOutputMs.Value;
-
-        if (response.FirstTokenLatencyMs <= 0)
-            response.FirstTokenLatencyMs = first;
 
         int cached = Math.Clamp(response.CachedPromptTokens ?? 0, 0, Math.Max(response.PromptTokensProcessed, 0));
         int computed = response.PromptTokensProcessed - cached;

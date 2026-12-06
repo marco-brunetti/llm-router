@@ -5,6 +5,7 @@ using System.Text.Json;
 
 using LR.Core.Interfaces;
 using LR.Core.Models;
+using LR.Core.Models.OpenAI;
 using LR.Core.Services.EngineBuilds;
 using LR.Providers;
 using LR.Providers.Vllm;
@@ -404,5 +405,36 @@ public sealed class VllmProviderTests : IDisposable
         ManagedServerProviderBase.ApplyMeasuredTimings(response, 300, 1300, 1310);
         Assert.Equal(50, response.PromptProcessingMs);
         Assert.Null(response.BackendTimings);
+        // The wall-clock latency and first-token time are still the router's to record.
+        Assert.Equal(300, response.FirstTokenLatencyMs);
+        Assert.Equal(1310, response.TotalLatencyMs);
+    }
+
+    [Fact]
+    public void MeasuredTimings_FillWallClock_WhenTheEngineReportedItsOwnTimings()
+    {
+        // PolyStrata/llama.cpp streamed responses carry timings but no total latency.
+        var response = new RouteResponse
+        {
+            PromptProcessingMs = 50,
+            GenerationMs = 100,
+            GeneratedTokenCount = 10,
+            PromptTokensProcessed = 10,
+            BackendTimings = new LlamaCppTimings(),
+        };
+        ManagedServerProviderBase.ApplyMeasuredTimings(response, 300, 1300, 1310);
+
+        Assert.Equal(1310, response.TotalLatencyMs);
+        Assert.Equal(300, response.FirstTokenLatencyMs);
+        Assert.Equal(50, response.PromptProcessingMs);
+        Assert.Equal(100, response.GenerationMs);
+    }
+
+    [Fact]
+    public void MeasuredTimings_DoNotOverwriteAnEnginesOwnTotalLatency()
+    {
+        var response = new RouteResponse { TotalLatencyMs = 1234, BackendTimings = new LlamaCppTimings() };
+        ManagedServerProviderBase.ApplyMeasuredTimings(response, 300, 1300, 1310);
+        Assert.Equal(1234, response.TotalLatencyMs);
     }
 }
