@@ -142,6 +142,26 @@ public abstract class ManagedServerProviderBase : IBackendProvider, IWrapperDiag
     private readonly IServiceScopeFactory _scopeFactory;
 
     /// <summary>
+    /// Live throughput tracker, resolved once (it is a singleton) through the scope factory so
+    /// this long-lived provider doesn't capture a scoped service. Null when tracking is
+    /// unavailable; every call site tolerates that.
+    /// </summary>
+    private readonly Lazy<ILiveSpeedTracker?> _liveSpeed;
+
+    /// <summary>
+    /// Preset the running engine was last started with. The <see cref="ServerInstance"/> reference
+    /// can predate a live preset swap, so this is the authoritative preset for a tracked request.
+    /// Boxed so reads/writes stay atomic (a nullable <see cref="Guid"/> is wider than a word).
+    /// </summary>
+    private volatile object? _activePresetIdBox;
+
+    private Guid? ActivePresetId
+    {
+        get => _activePresetIdBox is Guid id ? id : null;
+        set => _activePresetIdBox = value;
+    }
+
+    /// <summary>
     /// The server instance this provider is managing (set during startup for logging purposes).
     /// </summary>
     private ServerInstance? _serverInstance;
@@ -152,6 +172,7 @@ public abstract class ManagedServerProviderBase : IBackendProvider, IWrapperDiag
     {
         _logger = logger;
         _scopeFactory = scopeFactory;
+        _liveSpeed = new Lazy<ILiveSpeedTracker?>(ResolveLiveSpeedTracker, LazyThreadSafetyMode.ExecutionAndPublication);
 
         // Configure SocketsHttpHandler to handle socket resets gracefully:
         // - Short pooled connection lifetime avoids stale connections (llama.cpp may close idle ones)
@@ -330,6 +351,11 @@ public abstract class ManagedServerProviderBase : IBackendProvider, IWrapperDiag
             _processManager.Port = Port;
         }
 
+        // New run: forget the previous model's live/last values and remember which preset this
+        // engine is serving (the ServerInstance reference can predate a live preset swap).
+        _activePresetIdBox = preset.Id;
+        LiveReset();
+
         // Engine-specific one-time work (e.g. preparing a model for the engine) before anything is launched.
         await PrepareAsync(preset, onProgress, cancellationToken);
 
@@ -391,6 +417,8 @@ public abstract class ManagedServerProviderBase : IBackendProvider, IWrapperDiag
 
         _serverProps = null;
         _runtimeUsage = null;
+        _activePresetIdBox = null;
+        LiveReset();
 
         await _processManager.StopAllProcessesAsync(cancellationToken);
     }
@@ -542,6 +570,12 @@ public abstract class ManagedServerProviderBase : IBackendProvider, IWrapperDiag
         // "system", content blocks, etc.).
         string endpoint = protocol == ApiProtocol.Claude ? "/v1/messages" : "/v1/chat/completions";
 
+        if (string.IsNullOrEmpty(ServerUrl)) return null;
+
+        // One live entry for the whole request (including retries). The final response supplies
+        // last PP/TG; a terminal failure clears the active count without touching them.
+        LiveRequestStarted();
+
         for (int attempt = 0; attempt <= maxRetries; attempt++)
         {
             if (attempt > 0)
@@ -592,10 +626,12 @@ public abstract class ManagedServerProviderBase : IBackendProvider, IWrapperDiag
                     routeResponse.TotalLatencyMs = System.Diagnostics.Stopwatch.GetElapsedTime(sentAt).TotalMilliseconds;
                 await OnRequestCompletedAsync(routeResponse);
 
+                LiveRequestCompleted(routeResponse);
                 return routeResponse;
             }
             catch (OperationCanceledException)
             {
+                LiveRequestFailed();
                 throw;
             }
             catch (System.Net.Http.HttpRequestException ex) when (ex.InnerException is System.IO.IOException && ServerUrl != null)
@@ -615,6 +651,7 @@ public abstract class ManagedServerProviderBase : IBackendProvider, IWrapperDiag
                 await LogProviderMessage(contextExceeded ? ServerLogLevel.Warning : ServerLogLevel.Error,
                     $"Request failed: {ex.Message}");
 
+                LiveRequestFailed();
                 throw;
             }
         }
@@ -626,6 +663,7 @@ public abstract class ManagedServerProviderBase : IBackendProvider, IWrapperDiag
             await LogProviderMessage(ServerLogLevel.Error,
                 $"Request failed after retries: {lastException.Message}");
 
+            LiveRequestFailed();
             throw new InvalidOperationException($"Failed to send request to {ServerUrl} after {maxRetries + 1} attempts: {lastException.Message}", lastException);
         }
 
@@ -710,6 +748,173 @@ public abstract class ManagedServerProviderBase : IBackendProvider, IWrapperDiag
             {
                 // Don't let logging failures break provider operations
                 _logger.LogError(ex, "Failed to persist log message to database for server {ServerId}", _serverInstance?.Id);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Resolves the singleton live tracker through the scope factory exactly once. A dedicated
+    /// scope is created only to reach the root container; the singleton outlives it. Failures
+    /// (tracker not registered, container torn down) disable tracking rather than break requests.
+    /// </summary>
+    private ILiveSpeedTracker? ResolveLiveSpeedTracker()
+    {
+        try
+        {
+            using var scope = _scopeFactory.CreateScope();
+            return scope.ServiceProvider.GetService<ILiveSpeedTracker>();
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    /// <summary>The preset the running engine serves; falls back for reattached providers.</summary>
+    private Guid? LivePresetId => ActivePresetId ?? _serverInstance?.ActivePresetId;
+
+    private void LiveReset()
+    {
+        try
+        {
+            if (_serverInstance is { } server && _liveSpeed.Value is { } tracker)
+                tracker.Reset(server.Id);
+        }
+        catch
+        {
+            // Tracking is best-effort; never let it interfere with start/stop.
+        }
+    }
+
+    private void LiveRequestStarted()
+    {
+        try
+        {
+            if (_serverInstance is { } server && _liveSpeed.Value is { } tracker)
+                tracker.RequestStarted(server.Id, LivePresetId);
+        }
+        catch
+        {
+            // Never fail a request because of throughput tracking.
+        }
+    }
+
+    private void LiveRequestCompleted(RouteResponse? response)
+    {
+        if (response is null) return;
+        try
+        {
+            if (_serverInstance is { } server && _liveSpeed.Value is { } tracker)
+                tracker.RequestCompleted(server.Id, response);
+        }
+        catch
+        {
+            // Never fail a request because of throughput tracking.
+        }
+    }
+
+    private void LiveRequestFailed()
+    {
+        try
+        {
+            if (_serverInstance is { } server && _liveSpeed.Value is { } tracker)
+                tracker.RequestFailed(server.Id);
+        }
+        catch
+        {
+            // Never fail a request because of throughput tracking.
+        }
+    }
+
+    private LiveStreamSession CreateLiveStreamSession()
+        => new(_liveSpeed.Value, _serverInstance?.Id);
+
+    /// <summary>
+    /// Per-request streaming tracker state: converts chunks into first-token/token events and
+    /// makes sure the request is closed exactly once. Every tracker call is swallowed so a
+    /// tracking bug can never break inference.
+    /// </summary>
+    private sealed class LiveStreamSession
+    {
+        private readonly ILiveSpeedTracker? _tracker;
+        private readonly Guid? _serverId;
+        private readonly StreamTokenCounter _tokens = new();
+        private bool _firstTokenSeen;
+        private bool _finished;
+
+        public LiveStreamSession(ILiveSpeedTracker? tracker, Guid? serverId)
+        {
+            _tracker = tracker;
+            _serverId = serverId;
+        }
+
+        public void Start(Guid? presetId)
+        {
+            try
+            {
+                if (_tracker is not null && _serverId is Guid serverId)
+                    _tracker.RequestStarted(serverId, presetId);
+            }
+            catch
+            {
+                // Best-effort.
+            }
+        }
+
+        public void Output(IReadOnlyList<RouteStreamChunk> chunks)
+        {
+            if (_finished) return;
+            try
+            {
+                if (_tracker is null || _serverId is not Guid serverId || chunks.Count == 0)
+                    return;
+                if (!StreamTokenCounter.HasOutput(chunks))
+                    return;
+
+                if (!_firstTokenSeen)
+                {
+                    _tracker.FirstToken(serverId);
+                    _firstTokenSeen = true;
+                }
+
+                int delta = _tokens.AccountFrame(chunks);
+                if (delta > 0)
+                    _tracker.AddTokens(serverId, delta);
+            }
+            catch
+            {
+                // Best-effort.
+            }
+        }
+
+        public void Complete(RouteResponse response)
+        {
+            if (_finished) return;
+            _finished = true;
+            try
+            {
+                if (_tracker is not null && _serverId is Guid serverId)
+                    _tracker.RequestCompleted(serverId, response);
+            }
+            catch
+            {
+                // Best-effort.
+            }
+        }
+
+        /// <summary>Closes the request as failed unless a final response already completed it.</summary>
+        public void FailIfIncomplete()
+        {
+            if (_finished) return;
+            _finished = true;
+            try
+            {
+                if (_tracker is not null && _serverId is Guid serverId)
+                    _tracker.RequestFailed(serverId);
+            }
+            catch
+            {
+                // Best-effort.
             }
         }
     }
@@ -828,11 +1033,16 @@ public abstract class ManagedServerProviderBase : IBackendProvider, IWrapperDiag
             throw new InvalidOperationException($"Failed to send streaming request to {ServerUrl} after {maxRetries + 1} attempts: {lastException.Message}", lastException);
         }
 
+        // Headers arrived: open one live entry for this stream. The read loop below closes it
+        // exactly once (completed on the final chunk, failed on cancellation/abandonment).
+        var live = CreateLiveStreamSession();
+        live.Start(LivePresetId);
+
         try
         {
         if (protocol == ApiProtocol.Claude)
         {
-            await foreach (var claudeChunk in ReadClaudeSseStreamAsync(reader!, streamResponse, clock, cancellationToken))
+            await foreach (var claudeChunk in ReadClaudeSseStreamAsync(reader!, streamResponse, clock, live, cancellationToken))
                 yield return claudeChunk;
             yield break;
         }
@@ -845,6 +1055,7 @@ public abstract class ManagedServerProviderBase : IBackendProvider, IWrapperDiag
         // forwarded to the client. Until a call's name is known we buffer its fragments instead
         // of streaming them — see the tool_calls handling below.
         var toolCallOpenerEmitted = new HashSet<int>();
+        bool cancelled = false;
 
         while (!completed)
         {
@@ -860,6 +1071,7 @@ public abstract class ManagedServerProviderBase : IBackendProvider, IWrapperDiag
                 // disposes the response/stream, which tears down the TCP connection to
                 // llama.cpp so it observes the dropped peer and stops generating, instead of
                 // continuing to burn GPU time on a response nobody will receive.
+                cancelled = true;
                 break;
             }
             // EOF: the backend closed the connection. ReadLineAsync keeps returning null
@@ -883,6 +1095,7 @@ public abstract class ManagedServerProviderBase : IBackendProvider, IWrapperDiag
                 streamResponse.ReasoningTokenCount = reasoningContentChunkCount;
                 streamResponse.ToolCalls = FinalizeToolCalls(accumulatedToolCalls);
                 await FinishStreamAsync(streamResponse, clock);
+                live.Complete(streamResponse);
                 completed = true;
                 yield return new RouteStreamChunk { IsFinal = true, Response = streamResponse };
                 break;
@@ -1068,6 +1281,7 @@ public abstract class ManagedServerProviderBase : IBackendProvider, IWrapperDiag
 
             if (chunksToYield.Exists(c => !c.IsFinal))
                 clock.Output();
+            live.Output(chunksToYield);
             foreach (var chunk in chunksToYield)
                 yield return chunk;
         }
@@ -1080,11 +1294,17 @@ public abstract class ManagedServerProviderBase : IBackendProvider, IWrapperDiag
             streamResponse.Payload = accumulatedText ?? string.Empty;
             streamResponse.ToolCalls = FinalizeToolCalls(accumulatedToolCalls);
             await FinishStreamAsync(streamResponse, clock);
+            if (cancelled)
+                live.FailIfIncomplete();   // client gone: no usable completed response
+            else
+                live.Complete(streamResponse);
             yield return new RouteStreamChunk { IsFinal = true, Response = streamResponse };
         }
         }
         finally
         {
+            live.FailIfIncomplete();
+
             // Dispose eagerly (rather than relying on GC/finalizers) so a cancelled request
             // actually closes the socket to llama.cpp right away instead of leaving the
             // connection — and llama.cpp's in-progress generation — alive indefinitely.
@@ -1103,11 +1323,12 @@ public abstract class ManagedServerProviderBase : IBackendProvider, IWrapperDiag
     /// sequence of "choices" deltas terminated by a literal "[DONE]" marker.
     /// </summary>
     private async IAsyncEnumerable<RouteStreamChunk> ReadClaudeSseStreamAsync(
-        StreamReader reader, RouteResponse streamResponse, StreamClock clock, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken)
+        StreamReader reader, RouteResponse streamResponse, StreamClock clock, LiveStreamSession live, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken)
     {
         string? accumulatedText = null;
         string? accumulatedThinking = null;
         bool completed = false;
+        bool cancelled = false;
         var accumulatedToolCalls = new Dictionary<int, ChatToolCall>();
 
         while (!completed)
@@ -1121,6 +1342,7 @@ public abstract class ManagedServerProviderBase : IBackendProvider, IWrapperDiag
             {
                 // Client disconnected, or the backend timeout elapsed — stop reading; the
                 // caller's finally block tears down the connection to llama.cpp.
+                cancelled = true;
                 break;
             }
             if (line is null) break;
@@ -1244,6 +1466,7 @@ public abstract class ManagedServerProviderBase : IBackendProvider, IWrapperDiag
                         streamResponse.ReasoningContent = accumulatedThinking;
                         streamResponse.ToolCalls = FinalizeToolCalls(accumulatedToolCalls);
                         await FinishStreamAsync(streamResponse, clock);
+                        live.Complete(streamResponse);
                         completed = true;
                         chunksToYield.Add(new RouteStreamChunk { IsFinal = true, Response = streamResponse });
                         break;
@@ -1263,6 +1486,7 @@ public abstract class ManagedServerProviderBase : IBackendProvider, IWrapperDiag
 
             if (chunksToYield.Exists(c => !c.IsFinal))
                 clock.Output();
+            live.Output(chunksToYield);
             foreach (var chunk in chunksToYield)
                 yield return chunk;
         }
@@ -1275,6 +1499,10 @@ public abstract class ManagedServerProviderBase : IBackendProvider, IWrapperDiag
             streamResponse.ReasoningContent = accumulatedThinking;
             streamResponse.ToolCalls = FinalizeToolCalls(accumulatedToolCalls);
             await FinishStreamAsync(streamResponse, clock);
+            if (cancelled)
+                live.FailIfIncomplete();   // client gone: no usable completed response
+            else
+                live.Complete(streamResponse);
             yield return new RouteStreamChunk { IsFinal = true, Response = streamResponse };
         }
     }

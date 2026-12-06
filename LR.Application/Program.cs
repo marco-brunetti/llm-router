@@ -63,6 +63,10 @@ builder.Services.AddDbContext<LRDbContext>(options => options.UseSqlite(connecti
 // Provider registry (Singleton — holds runtime IBackendProvider references across scopes)
 builder.Services.AddSingleton<ProviderRegistry>();
 
+// Live throughput tracker (Singleton — every provider instance reports into the same per-server
+// state so parallel streams on one engine are aggregated; no database access).
+builder.Services.AddSingleton<LR.Core.Interfaces.ILiveSpeedTracker, LR.Core.Services.LiveSpeedTracker>();
+
 // Core services (Scoped — need DbContext access per request)
 builder.Services.AddScoped<IServerManager, ServerManager>();
 builder.Services.AddScoped<IPresetManager, PresetManager>();
