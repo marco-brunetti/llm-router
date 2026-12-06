@@ -134,6 +134,18 @@ public sealed class StrataProviderTests : IDisposable
         Assert.Null(catalog.Get(ServerEngine.Ollama));
     }
 
+    [Fact]
+    public void UpdateRuntimeUsagePrefillSpeed_MergesAndClearsTheLiveRate()
+    {
+        using var provider = CreateProvider();
+
+        provider.UpdatePrefill(342.3);
+        Assert.Equal(342.3, provider.RuntimeUsage!.PrefillTokensPerSecond!.Value, precision: 3);
+
+        provider.UpdatePrefill(null);
+        Assert.Null(provider.RuntimeUsage!.PrefillTokensPerSecond);
+    }
+
     /// <summary>Exposes the protected engine hooks for testing.</summary>
     public class TestableStrataProvider(ILogger<StrataProvider> logger, IServiceScopeFactory scopeFactory)
         : StrataProvider(logger, scopeFactory)
@@ -141,5 +153,6 @@ public sealed class StrataProviderTests : IDisposable
         public bool IsModelLoaded(string line) => IsModelLoadedLine(line);
         public int? ListeningPort(string line) => TryParseListeningPort(line);
         public void ApplyHeaders(HttpRequestMessage request) => ApplyRequestHeaders(request);
+        public void UpdatePrefill(double? value) => UpdateRuntimeUsagePrefillSpeed(value);
     }
 }

@@ -25,6 +25,8 @@ public class LiveRequestHeartbeatTests
 
         public void AddTokens(Guid serverId, int tokens) { }
 
+        public void ReportPromptTokensPerSecond(Guid serverId, double? value) { }
+
         public void RequestCompleted(Guid serverId, RouteResponse response) { }
 
         public void RequestFailed(Guid serverId) { }

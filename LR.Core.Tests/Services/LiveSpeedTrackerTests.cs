@@ -418,6 +418,91 @@ public class LiveSpeedTrackerTests
     }
 
     [Fact]
+    public void ReportedEnginePrefill_IsVisibleWhileActive_AndNeverBecomesLast()
+    {
+        var time = new FakeTimeProvider();
+        var tracker = new LiveSpeedTracker(time);
+        var server = Guid.NewGuid();
+
+        tracker.RequestStarted(server, null);
+        tracker.ReportPromptTokensPerSecond(server, 342.3);
+
+        var prefilling = tracker.Get(server)!;
+        Assert.Equal(LiveSpeedPhase.Prefilling, prefilling.Phase);
+        Assert.Equal(342.3, prefilling.PromptTokensPerSecond!.Value, precision: 3);
+        // The live engine rate must not leak into the last-completed slot.
+        Assert.Null(prefilling.LastPromptTokensPerSecond);
+
+        tracker.FirstToken(server);
+        tracker.ReportPromptTokensPerSecond(server, 401.5);
+        var generating = tracker.Get(server)!;
+        Assert.Equal(LiveSpeedPhase.Generating, generating.Phase);
+        Assert.Equal(401.5, generating.PromptTokensPerSecond!.Value, precision: 3);
+        Assert.Null(generating.LastPromptTokensPerSecond);
+
+        tracker.RequestCompleted(server, Completed(pp: 1009, generated: 10, generationMs: 1000));
+
+        var idle = tracker.Get(server)!;
+        Assert.Equal(LiveSpeedPhase.Idle, idle.Phase);
+        Assert.Null(idle.PromptTokensPerSecond);
+        Assert.Equal(1009, idle.LastPromptTokensPerSecond);
+    }
+
+    [Fact]
+    public void ReportedEnginePrefill_NullOrNonPositive_ClearsWhileActive()
+    {
+        var tracker = new LiveSpeedTracker(new FakeTimeProvider());
+        var server = Guid.NewGuid();
+
+        tracker.RequestStarted(server, null);
+        tracker.ReportPromptTokensPerSecond(server, 342.3);
+        Assert.Equal(342.3, tracker.Get(server)!.PromptTokensPerSecond!.Value, precision: 3);
+
+        tracker.ReportPromptTokensPerSecond(server, null);
+        Assert.Null(tracker.Get(server)!.PromptTokensPerSecond);
+
+        tracker.ReportPromptTokensPerSecond(server, 50);
+        Assert.Equal(50, tracker.Get(server)!.PromptTokensPerSecond!.Value, precision: 3);
+
+        tracker.ReportPromptTokensPerSecond(server, 0);
+        Assert.Null(tracker.Get(server)!.PromptTokensPerSecond);
+    }
+
+    [Fact]
+    public void ReportedEnginePrefill_ClearedOnFailureAndReset()
+    {
+        var tracker = new LiveSpeedTracker(new FakeTimeProvider());
+        var server = Guid.NewGuid();
+
+        tracker.RequestStarted(server, null);
+        tracker.ReportPromptTokensPerSecond(server, 342.3);
+        tracker.RequestFailed(server);
+
+        var idle = tracker.Get(server)!;
+        Assert.Equal(LiveSpeedPhase.Idle, idle.Phase);
+        Assert.Null(idle.PromptTokensPerSecond);
+
+        // A late report after the request ended must not resurrect a live rate.
+        tracker.ReportPromptTokensPerSecond(server, 342.3);
+        Assert.Null(tracker.Get(server)!.PromptTokensPerSecond);
+
+        tracker.RequestStarted(server, null);
+        tracker.ReportPromptTokensPerSecond(server, 200);
+        tracker.Reset(server);
+        Assert.Null(tracker.Get(server));
+    }
+
+    [Fact]
+    public void ReportedEnginePrefill_ForUntrackedServer_IsANoOp()
+    {
+        var tracker = new LiveSpeedTracker(new FakeTimeProvider());
+
+        tracker.ReportPromptTokensPerSecond(Guid.NewGuid(), 342.3);
+
+        Assert.Empty(tracker.Snapshot());
+    }
+
+    [Fact]
     public void ConcurrentTokenUpdates_AreThreadSafe()
     {
         var time = new FakeTimeProvider();

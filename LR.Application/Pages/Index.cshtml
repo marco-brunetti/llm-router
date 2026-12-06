@@ -130,6 +130,11 @@
         var lastPp = live?.LastPpTps ?? (hasSpeed ? speed.Pp : (double?)null);
         var lastTg = live?.LastGenTps ?? (hasSpeed ? speed.Tg : (double?)null);
         var lastAt = live?.LastCompletedAt ?? (hasSpeed ? speed.At : (DateTimeOffset?)null);
+        // Engines that report their own in-flight prefill rate (PolyStrata) populate PpTps;
+        // otherwise only the last completed prefill value is available.
+        var currentPp = live?.PpTps;
+        var ppLabel = currentPp.HasValue ? "PP (current)" : "PP (last)";
+        var ppValue = currentPp ?? lastPp;
         var stateText = phase switch
         {
             LiveSpeedPhase.Prefilling => "Prefilling… " + DashboardModel.FormatPrefillElapsed(live?.PrefillElapsedMs),
@@ -190,9 +195,9 @@
                 }
             </div>
 
-            <!-- Live throughput for the active preset (SignalR-updated). PP is always the last
-                 completed value and is labelled as such: the tracker never fabricates a live
-                 prompt-processing rate. TG is labelled live only while generating. -->
+            <!-- Live throughput for the active preset (SignalR-updated). PP is the engine-reported
+                 current rate when available (PolyStrata), otherwise the last completed value;
+                 the label distinguishes them. TG is labelled live only while generating. -->
             <div class="mb-4 rounded-lg border border-gray-700/30 bg-black/10 px-3 py-2">
                 <div class="flex items-center justify-between gap-2">
                     <p class="text-text-secondary text-xs uppercase tracking-wider">
@@ -203,8 +208,8 @@
                 </div>
                 <div class="flex flex-wrap items-baseline gap-x-4 gap-y-1 mt-1">
                     <span class="inline-flex items-baseline gap-1">
-                        <span id="tput-pp-label-@server.Id" class="text-text-secondary text-xs">PP (last)</span>
-                        <span id="tput-pp-@server.Id" class="text-text-primary font-medium tabular-nums">@(lastPp.HasValue ? DashboardModel.FormatPromptSpeed(lastPp.Value) : "—")</span>
+                        <span id="tput-pp-label-@server.Id" class="text-text-secondary text-xs">@ppLabel</span>
+                        <span id="tput-pp-@server.Id" class="text-text-primary font-medium tabular-nums">@(ppValue.HasValue ? DashboardModel.FormatPromptSpeed(ppValue.Value) : "—")</span>
                         <span class="text-text-secondary text-xs">tok/s</span>
                     </span>
                     <span class="inline-flex items-baseline gap-1">
@@ -527,6 +532,10 @@
         if (lastAt) card.dataset.lastAt = lastAt;
         else lastAt = card.dataset.lastAt || null;
 
+        // Engine-reported prefill rate for the current request (PolyStrata). When absent, PP
+        // falls back to the last completed value and the label says so.
+        const currentPp = positiveNumber(row.ppTps);
+
         const running = row.status === 'Running';
         const phase = running && row.phase ? row.phase : 'Idle';
         card.dataset.livePhase = phase;
@@ -535,7 +544,8 @@
         let tgLabel;
         let tgValue;
         if (phase === 'Prefilling') {
-            // Live PP is not available during prefill; show elapsed time and the last known PP.
+            // A prefill progress rate is only shown when the engine reports one (row.ppTps);
+            // otherwise the elapsed time is the useful signal.
             stateText = 'Prefilling… ' + formatPrefillElapsed(row.prefillElapsedMs);
             tgLabel = 'TG';
             tgValue = null;
@@ -558,8 +568,8 @@
         const ageEl = document.getElementById('tput-age-' + serverId);
 
         if (stateEl) stateEl.textContent = stateText;
-        if (ppLabelEl) ppLabelEl.textContent = 'PP (last)';
-        if (ppEl) ppEl.textContent = lastPp !== null ? formatPromptSpeed(lastPp) : '—';
+        if (ppLabelEl) ppLabelEl.textContent = currentPp !== null ? 'PP (current)' : 'PP (last)';
+        if (ppEl) ppEl.textContent = (currentPp ?? lastPp) !== null ? formatPromptSpeed(currentPp ?? lastPp) : '—';
         if (tgLabelEl) tgLabelEl.textContent = tgLabel;
         if (tgEl) tgEl.textContent = tgValue !== null ? formatGenSpeed(tgValue) : '—';
         if (ageEl) ageEl.textContent = formatLastAge(lastAt);

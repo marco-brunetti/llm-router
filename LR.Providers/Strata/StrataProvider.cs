@@ -153,6 +153,37 @@ public partial class StrataProvider : ManagedServerProviderBase
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key);
     }
 
+    /// <summary>
+    /// Keeps the inherited <c>/slots</c> refresh and additionally reads Strata's JSON
+    /// <c>/metrics</c> for the current request's prefill rate (<c>live.prefill_tok_s_mean</c>).
+    /// This is best-effort: any failure leaves the previous snapshot in place, and the value is
+    /// only stored when the engine actually reports a positive rate.
+    /// </summary>
+    public override async Task RefreshRuntimeUsageAsync(CancellationToken cancellationToken = default)
+    {
+        await base.RefreshRuntimeUsageAsync(cancellationToken);
+
+        if (string.IsNullOrEmpty(ServerUrl))
+            return;
+
+        try
+        {
+            using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            cts.CancelAfter(TimeSpan.FromSeconds(2));
+
+            var (status, body) = await SendServerRequestAsync(HttpMethod.Get, "/metrics", null, cts.Token);
+            if ((int)status is < 200 or >= 300)
+                return;
+
+            if (StrataMetricsSnapshot.TryParsePrefillTokensPerSecond(body, out var tokensPerSecond))
+                UpdateRuntimeUsagePrefillSpeed(tokensPerSecond);
+        }
+        catch
+        {
+            // Ignore — the next tick retries; the previous runtime snapshot stays in place.
+        }
+    }
+
     /// <summary>True if the preset points at a run config of Strata's own rather than at a GGUF.</summary>
     private static bool IsRunConfig(string? modelPath) =>
         modelPath is not null && modelPath.EndsWith(".json", StringComparison.OrdinalIgnoreCase);

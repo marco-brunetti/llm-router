@@ -4,16 +4,16 @@ namespace LR.Core.Models;
 /// Display projection of a <see cref="LiveSpeedSnapshot"/> shared by the dashboard page and the
 /// per-second server-load broadcast. It enforces two rules in one place:
 /// <list type="bullet">
-/// <item>Live prompt-processing speed is never fabricated: the tracker does not know it while a
-/// prompt is processing, so <see cref="PpTps"/> stays null and only the last completed PP is
-/// available.</item>
+/// <item>Live prompt-processing speed is never fabricated: it is only present when the engine
+/// reported one for the in-flight request (e.g. PolyStrata); otherwise <see cref="PpTps"/> stays
+/// null and only the last completed PP is available.</item>
 /// <item>Live and last values are only exposed when the snapshot belongs to the server's active
 /// preset, so switching models cannot show the previous model's numbers.</item>
 /// </list>
 /// </summary>
 /// <param name="PresetId">Preset the snapshot belongs to, when known.</param>
 /// <param name="Phase">Current live phase.</param>
-/// <param name="PpTps">Live prefill rate; always null today (see summary).</param>
+/// <param name="PpTps">Engine-reported live prefill rate; null when the engine does not report one or the server is idle.</param>
 /// <param name="GenTps">Live generation rate; null when not generating.</param>
 /// <param name="PrefillElapsedMs">Elapsed time in the current prefill phase, computed from <see cref="LiveSpeedSnapshot.PhaseStartedAt"/>.</param>
 /// <param name="LastPpTps">Prefill rate of the last completed request for the active preset.</param>
@@ -66,7 +66,7 @@ public sealed record LiveSpeedView(
         return new LiveSpeedView(
             snapshot.PresetId,
             snapshot.Phase,
-            snapshot.PromptTokensPerSecond,
+            snapshot.Phase == LiveSpeedPhase.Idle ? null : snapshot.PromptTokensPerSecond,
             snapshot.GenerationTokensPerSecond,
             prefillElapsedMs,
             snapshot.LastPromptTokensPerSecond,

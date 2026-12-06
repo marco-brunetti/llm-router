@@ -42,6 +42,7 @@ public sealed class LiveSpeedTracker : ILiveSpeedTracker
             {
                 if (state.PresetId.HasValue)
                     ClearLastCompleted(state);
+                state.LivePromptTokensPerSecond = null;
                 state.PresetId = presetId;
             }
 
@@ -122,6 +123,22 @@ public sealed class LiveSpeedTracker : ILiveSpeedTracker
             // Deliberately does not touch Phase or PhaseStartedAt: a long prefill keeps its
             // original start time and stays in Prefilling.
             state.LastActivityAt = now;
+        }
+    }
+
+    /// <inheritdoc />
+    public void ReportPromptTokensPerSecond(Guid serverId, double? value)
+    {
+        if (!_states.TryGetValue(serverId, out var state))
+            return;
+
+        lock (state.Sync)
+        {
+            // The value belongs to the current request only. Without an in-flight request there
+            // is nothing to show; drop any stale value rather than keeping it as a "last" rate.
+            state.LivePromptTokensPerSecond = state.ActiveRequests > 0 && value is > 0
+                ? value
+                : null;
         }
     }
 
@@ -220,7 +237,7 @@ public sealed class LiveSpeedTracker : ILiveSpeedTracker
             serverId,
             state.PresetId,
             phase,
-            PromptTokensPerSecond: null,
+            PromptTokensPerSecond: phase == LiveSpeedPhase.Idle ? null : state.LivePromptTokensPerSecond,
             GenerationTokensPerSecond: liveGeneration,
             state.LastPromptTokensPerSecond,
             state.LastGenerationTokensPerSecond,
@@ -263,7 +280,10 @@ public sealed class LiveSpeedTracker : ILiveSpeedTracker
 
         // Live values belong to an in-flight request; forget them once the server goes idle.
         if (state.ActiveRequests == 0)
+        {
             state.TokenEvents.Clear();
+            state.LivePromptTokensPerSecond = null;
+        }
 
         SetPhase(state, now, previousPhase);
         state.LastActivityAt = now;
@@ -333,6 +353,7 @@ public sealed class LiveSpeedTracker : ILiveSpeedTracker
         public int GeneratingRequests { get; set; }
         public DateTimeOffset LastActivityAt { get; set; }
         public DateTimeOffset? LastCompletedAt { get; set; }
+        public double? LivePromptTokensPerSecond { get; set; }
         public double? LastPromptTokensPerSecond { get; set; }
         public double? LastGenerationTokensPerSecond { get; set; }
         public List<TokenEvent> TokenEvents { get; } = new();

@@ -534,7 +534,7 @@ public abstract class ManagedServerProviderBase : IBackendProvider, IWrapperDiag
     /// carries the raw numbers, so this is where the figure comes from. Any failure is swallowed
     /// and the previous snapshot is left in place.
     /// </summary>
-    public async Task RefreshRuntimeUsageAsync(CancellationToken cancellationToken = default)
+    public virtual async Task RefreshRuntimeUsageAsync(CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrEmpty(ServerUrl) || !HasLlamaServerEndpoints)
             return;
@@ -557,6 +557,28 @@ public abstract class ManagedServerProviderBase : IBackendProvider, IWrapperDiag
         {
             // Ignore — will retry on the next tick; the previous snapshot stays in place.
         }
+    }
+
+    /// <summary>
+    /// Merges an engine-reported live prefill rate into the latest runtime snapshot. Used by
+    /// providers whose engine publishes its own current-request speed (PolyStrata's
+    /// <c>/metrics</c>). A null or non-positive value clears the field; when no snapshot has been
+    /// captured yet, a positive value starts a minimal one so the rate is still visible.
+    /// </summary>
+    protected void UpdateRuntimeUsagePrefillSpeed(double? tokensPerSecond)
+    {
+        var current = _runtimeUsage;
+        if (current is null)
+        {
+            if (tokensPerSecond is > 0)
+                _runtimeUsage = new LlamaRuntimeUsage { PrefillTokensPerSecond = tokensPerSecond };
+            return;
+        }
+
+        _runtimeUsage = current with
+        {
+            PrefillTokensPerSecond = tokensPerSecond is > 0 ? tokensPerSecond : null,
+        };
     }
 
     public async Task<RouteResponse?> SendRequestAsync(string payload, ApiProtocol protocol = ApiProtocol.OpenAI, CancellationToken cancellationToken = default)

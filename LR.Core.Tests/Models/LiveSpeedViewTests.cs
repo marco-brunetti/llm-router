@@ -75,6 +75,61 @@ public class LiveSpeedViewTests
     }
 
     [Fact]
+    public void EngineReportedLivePp_IsExposed_WhileActive()
+    {
+        // PolyStrata reports the current request's prefill rate; the view must expose it as the
+        // live PP while keeping the last completed value separate.
+        var snapshot = Snapshot(
+            PresetA,
+            LiveSpeedPhase.Prefilling,
+            pp: 342.3,
+            lastPp: 1009,
+            lastGen: 22.9,
+            phaseStartedAt: Now.AddSeconds(-4),
+            lastCompletedAt: Now.AddSeconds(-15),
+            activeRequests: 1);
+
+        var view = LiveSpeedView.From(snapshot, PresetA, Now);
+
+        Assert.Equal(LiveSpeedPhase.Prefilling, view.Phase);
+        Assert.Equal(342.3, view.PpTps!.Value, precision: 3);
+        Assert.Equal(1009, view.LastPpTps);
+        Assert.Equal(4000, view.PrefillElapsedMs);
+    }
+
+    [Fact]
+    public void NoEngineLivePp_FallsBackToNullWhileActive()
+    {
+        var snapshot = Snapshot(
+            PresetA,
+            LiveSpeedPhase.Prefilling,
+            lastPp: 1009,
+            phaseStartedAt: Now.AddSeconds(-2),
+            activeRequests: 1);
+
+        var view = LiveSpeedView.From(snapshot, PresetA, Now);
+
+        Assert.Null(view.PpTps);
+        Assert.Equal(1009, view.LastPpTps);
+    }
+
+    [Fact]
+    public void Idle_HidesEngineReportedPp()
+    {
+        var snapshot = Snapshot(
+            PresetA,
+            LiveSpeedPhase.Idle,
+            pp: 342.3,
+            lastPp: 1009,
+            lastCompletedAt: Now.AddSeconds(-5));
+
+        var view = LiveSpeedView.From(snapshot, PresetA, Now);
+
+        Assert.Null(view.PpTps);
+        Assert.Equal(1009, view.LastPpTps);
+    }
+
+    [Fact]
     public void Idle_KeepsLastCompletedValues_AndHasNoLiveValues()
     {
         var completedAt = Now.AddMinutes(-2);

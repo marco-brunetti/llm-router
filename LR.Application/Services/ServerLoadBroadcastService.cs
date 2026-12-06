@@ -97,6 +97,15 @@ public class ServerLoadBroadcastService : BackgroundService
                     if (usage.BusiestSlotUsageRatio is double ratio)
                         kvUsagePct = Math.Clamp((int)Math.Round(ratio * 100.0), 0, 100);
                     kvTokens = usage.UsedTokens ?? 0;
+
+                    // Engines that publish their own current-request prefill rate (PolyStrata)
+                    // update the live PP while a request is actually processing; when the slots
+                    // say idle, report null so the dashboard falls back to the last completed PP.
+                    bool processing = (usage.BusySlots is int slots && slots > 0) || busy > 0;
+                    double? enginePrefill = usage.PrefillTokensPerSecond is double enginePp && enginePp > 0
+                        ? enginePp
+                        : null;
+                    _liveSpeeds.ReportPromptTokensPerSecond(s.Id, processing ? enginePrefill : null);
                 }
             }
 

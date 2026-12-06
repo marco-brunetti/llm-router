@@ -2,7 +2,8 @@ namespace LR.Core.Models;
 
 /// <summary>
 /// A snapshot of a running llama.cpp server's live context (KV-cache) occupancy, derived from
-/// its <c>/slots</c> endpoint. Refreshed roughly once a second by
+/// its <c>/slots</c> endpoint, plus any engine-specific live fields (PolyStrata's own
+/// <c>/metrics</c> prefill rate). Refreshed roughly once a second by
 /// <c>ServerLoadBroadcastService</c> and used for the dashboard context-usage gauge and the
 /// optional context-aware queuing gate.
 ///
@@ -38,6 +39,13 @@ public sealed record LlamaRuntimeUsage
 
     /// <summary>Total number of slots the server exposes.</summary>
     public int? TotalSlots { get; init; }
+
+    /// <summary>
+    /// Current request's prompt-processing rate (tokens/s) as reported by the engine itself.
+    /// Only engines that publish a live prefill rate populate this (PolyStrata's
+    /// <c>/metrics</c> <c>live.prefill_tok_s_mean</c>); it is null for engines that do not.
+    /// </summary>
+    public double? PrefillTokensPerSecond { get; init; }
 
     /// <summary>When this snapshot was read.</summary>
     public DateTimeOffset CapturedAt { get; init; } = DateTimeOffset.UtcNow;

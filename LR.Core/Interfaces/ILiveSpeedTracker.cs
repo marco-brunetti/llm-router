@@ -28,6 +28,15 @@ public interface ILiveSpeedTracker
     void Heartbeat(Guid serverId);
 
     /// <summary>
+    /// Publishes the engine-reported prompt-processing rate for the current request (e.g.
+    /// PolyStrata's <c>live.prefill_tok_s_mean</c>). It updates the live PP only while the server
+    /// has active requests and never overwrites the last completed rate; a null or non-positive
+    /// value clears the live rate. A call for an idle or untracked server is a no-op (and clears
+    /// any stale live rate).
+    /// </summary>
+    void ReportPromptTokensPerSecond(Guid serverId, double? value);
+
+    /// <summary>
     /// Marks a request complete, storing the last prefill/generation rates from the final response.
     /// The server returns to idle when the last in-flight request finishes.
     /// </summary>

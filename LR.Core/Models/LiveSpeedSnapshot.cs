@@ -12,15 +12,16 @@ public enum LiveSpeedPhase
 }
 
 /// <summary>
-/// Point-in-time view of one server's throughput: the live generation rate while a request is
-/// generating, and the last completed request's prefill/generation rates. Prompt-processing
-/// (prefill) speed is only known when a request finishes or produces its first token, so the
-/// live PP field stays null while prefilling — it is never fabricated.
+/// Point-in-time view of one server's throughput: the live prompt-processing rate when the engine
+/// reports one, the live generation rate while a request is generating, and the last completed
+/// request's prefill/generation rates. Prompt-processing (prefill) speed from the generic tracker
+/// is not known until a request finishes or produces its first token, so the live PP field stays
+/// null for engines that do not publish their own live rate — it is never fabricated.
 /// </summary>
 /// <param name="ServerId">The server instance this snapshot belongs to.</param>
 /// <param name="PresetId">The active preset, when known. Last values belong to this preset.</param>
 /// <param name="Phase">Current live phase.</param>
-/// <param name="PromptTokensPerSecond">Live prefill rate; null while prefilling or idle.</param>
+/// <param name="PromptTokensPerSecond">Engine-reported live prefill rate; null when unknown or idle.</param>
 /// <param name="GenerationTokensPerSecond">Live generation rate over the sliding window; null when idle.</param>
 /// <param name="LastPromptTokensPerSecond">Prefill rate of the last completed request.</param>
 /// <param name="LastGenerationTokensPerSecond">Generation rate of the last completed request.</param>
