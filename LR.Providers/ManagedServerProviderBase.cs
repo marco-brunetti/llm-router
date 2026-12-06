@@ -576,6 +576,10 @@ public abstract class ManagedServerProviderBase : IBackendProvider, IWrapperDiag
         // last PP/TG; a terminal failure clears the active count without touching them.
         LiveRequestStarted();
 
+        // A non-streaming request can also spend minutes in prefill, so keep it alive for the
+        // dashboard; disposed on every return/throw/cancellation below.
+        using var heartbeat = CreateLiveHeartbeat(cancellationToken);
+
         for (int attempt = 0; attempt <= maxRetries; attempt++)
         {
             if (attempt > 0)
@@ -830,6 +834,13 @@ public abstract class ManagedServerProviderBase : IBackendProvider, IWrapperDiag
         => new(_liveSpeed.Value, _serverInstance?.Id);
 
     /// <summary>
+    /// Starts a per-request heartbeat loop that keeps this server's live phase fresh through a
+    /// long prefill. Cheap enough to run once per request (singleton tracker, no DI scope).
+    /// </summary>
+    private LiveRequestHeartbeat CreateLiveHeartbeat(CancellationToken cancellationToken)
+        => new(_liveSpeed.Value, _serverInstance?.Id, cancellationToken: cancellationToken);
+
+    /// <summary>
     /// Per-request streaming tracker state: converts chunks into first-token/token events and
     /// makes sure the request is closed exactly once. Every tracker call is swallowed so a
     /// tracking bug can never break inference.
@@ -1037,6 +1048,7 @@ public abstract class ManagedServerProviderBase : IBackendProvider, IWrapperDiag
         // exactly once (completed on the final chunk, failed on cancellation/abandonment).
         var live = CreateLiveStreamSession();
         live.Start(LivePresetId);
+        using var heartbeat = CreateLiveHeartbeat(cancellationToken);
 
         try
         {

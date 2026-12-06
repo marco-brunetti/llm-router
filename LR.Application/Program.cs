@@ -412,10 +412,11 @@ app.MapGet("/health", async (IServerManager serverManager) =>
 
 // Minimal Prometheus text endpoint for the home-lab healthcheck. Keep it on the dashboard
 // listener; the hardening reverse proxy is expected to protect it with the UI.
-app.MapGet("/metrics", async (IServerManager serverManager, IRequestQueueService queue, LRDbContext db) =>
+app.MapGet("/metrics", async (IServerManager serverManager, IRequestQueueService queue, LRDbContext db, ILiveSpeedTracker liveSpeed) =>
 {
     var instances = await serverManager.GetAllInstancesAsync();
     var presetCount = await db.ModelPresets.CountAsync();
+    var speeds = liveSpeed.Snapshot();
     var text = new StringBuilder();
     text.AppendLine("# HELP lr_up Router process is up.");
     text.AppendLine("# TYPE lr_up gauge");
@@ -433,6 +434,26 @@ app.MapGet("/metrics", async (IServerManager serverManager, IRequestQueueService
         var name = server.Name.Replace("\\", "\\\\").Replace("\"", "\\\"");
         text.AppendLine($"lr_server_status{{name=\"{name}\"}} {(int)server.Status}");
         text.AppendLine($"lr_server_healthy{{name=\"{name}\"}} {(server.IsHealthy ? 1 : 0)}");
+    }
+    text.AppendLine("# HELP lr_prompt_tokens_per_second Prompt-processing tokens per second (live when known, otherwise last completed request).");
+    text.AppendLine("# TYPE lr_prompt_tokens_per_second gauge");
+    text.AppendLine("# HELP lr_generation_tokens_per_second Generated tokens per second (live when generating, otherwise last completed request).");
+    text.AppendLine("# TYPE lr_generation_tokens_per_second gauge");
+    text.AppendLine("# HELP lr_speed_phase Live throughput phase (0 idle, 1 prefilling, 2 generating).");
+    text.AppendLine("# TYPE lr_speed_phase gauge");
+    foreach (var server in instances)
+    {
+        if (!speeds.TryGetValue(server.Id, out var speed))
+            continue;
+
+        var name = server.Name.Replace("\\", "\\\\").Replace("\"", "\\\"");
+        var prompt = speed.PromptTokensPerSecond ?? speed.LastPromptTokensPerSecond;
+        var generation = speed.GenerationTokensPerSecond ?? speed.LastGenerationTokensPerSecond;
+        if (prompt is { } pp)
+            text.AppendLine($"lr_prompt_tokens_per_second{{server=\"{name}\"}} {pp.ToString("0.###", CultureInfo.InvariantCulture)}");
+        if (generation is { } tg)
+            text.AppendLine($"lr_generation_tokens_per_second{{server=\"{name}\"}} {tg.ToString("0.###", CultureInfo.InvariantCulture)}");
+        text.AppendLine($"lr_speed_phase{{server=\"{name}\"}} {(int)speed.Phase}");
     }
     text.AppendLine("# HELP lr_process_working_set_bytes Router process working set.");
     text.AppendLine("# TYPE lr_process_working_set_bytes gauge");

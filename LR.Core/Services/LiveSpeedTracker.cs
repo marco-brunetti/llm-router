@@ -106,6 +106,26 @@ public sealed class LiveSpeedTracker : ILiveSpeedTracker
     }
 
     /// <inheritdoc />
+    public void Heartbeat(Guid serverId)
+    {
+        if (!_states.TryGetValue(serverId, out var state))
+            return;
+
+        var now = _time.GetUtcNow();
+        lock (state.Sync)
+        {
+            // Only an in-flight request can be kept alive; a heartbeat that arrives after the
+            // last completion (a race with the request's cancellation) must not resurrect it.
+            if (state.ActiveRequests <= 0)
+                return;
+
+            // Deliberately does not touch Phase or PhaseStartedAt: a long prefill keeps its
+            // original start time and stays in Prefilling.
+            state.LastActivityAt = now;
+        }
+    }
+
+    /// <inheritdoc />
     public void RequestCompleted(Guid serverId, RouteResponse response)
     {
         var now = _time.GetUtcNow();

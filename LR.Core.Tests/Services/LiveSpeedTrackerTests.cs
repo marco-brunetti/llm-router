@@ -344,6 +344,80 @@ public class LiveSpeedTrackerTests
     }
 
     [Fact]
+    public void Heartbeat_KeepsLongPrefillPastTheStaleGuard()
+    {
+        var time = new FakeTimeProvider();
+        var tracker = new LiveSpeedTracker(time);
+        var server = Guid.NewGuid();
+
+        tracker.RequestStarted(server, null);
+        var startedAt = tracker.Get(server)!.PhaseStartedAt;
+
+        // A multi-minute prefill, pulsing once every 5 s as the provider does.
+        for (int i = 0; i < 24; i++)
+        {
+            time.Advance(TimeSpan.FromSeconds(5));
+            tracker.Heartbeat(server);
+        }
+
+        var snapshot = tracker.Get(server)!;
+        Assert.Equal(LiveSpeedPhase.Prefilling, snapshot.Phase);
+        Assert.Equal(1, snapshot.ActiveRequests);
+        // The heartbeat refreshes activity only — the prefill's start time must not move.
+        Assert.Equal(startedAt, snapshot.PhaseStartedAt);
+    }
+
+    [Fact]
+    public void PrefillWithoutHeartbeat_ExpiresAfterTenSeconds()
+    {
+        var time = new FakeTimeProvider();
+        var tracker = new LiveSpeedTracker(time);
+        var server = Guid.NewGuid();
+
+        tracker.RequestStarted(server, null);
+
+        time.Advance(TimeSpan.FromSeconds(10));
+        Assert.Equal(LiveSpeedPhase.Prefilling, tracker.Get(server)!.Phase);
+
+        time.Advance(TimeSpan.FromSeconds(1));
+        var stale = tracker.Get(server)!;
+        Assert.Equal(LiveSpeedPhase.Idle, stale.Phase);
+        Assert.Equal(0, stale.ActiveRequests);
+    }
+
+    [Fact]
+    public void Heartbeat_AfterCompletion_DoesNotResurrectAnIdleServer()
+    {
+        var time = new FakeTimeProvider();
+        var tracker = new LiveSpeedTracker(time);
+        var server = Guid.NewGuid();
+
+        tracker.RequestStarted(server, null);
+        tracker.RequestCompleted(server, Completed(pp: 500, generated: 10, generationMs: 1000));
+        var completedAt = tracker.Get(server)!.LastCompletedAt;
+
+        time.Advance(TimeSpan.FromSeconds(1));
+        tracker.Heartbeat(server);
+
+        var idle = tracker.Get(server)!;
+        Assert.Equal(LiveSpeedPhase.Idle, idle.Phase);
+        Assert.Equal(0, idle.ActiveRequests);
+        Assert.Null(idle.PhaseStartedAt);
+        Assert.Equal(completedAt, idle.LastCompletedAt);
+        Assert.Equal(500, idle.LastPromptTokensPerSecond);
+    }
+
+    [Fact]
+    public void Heartbeat_ForUntrackedServer_IsANoOp()
+    {
+        var tracker = new LiveSpeedTracker(new FakeTimeProvider());
+
+        tracker.Heartbeat(Guid.NewGuid());
+
+        Assert.Empty(tracker.Snapshot());
+    }
+
+    [Fact]
     public void ConcurrentTokenUpdates_AreThreadSafe()
     {
         var time = new FakeTimeProvider();

@@ -20,6 +20,14 @@ public interface ILiveSpeedTracker
     void AddTokens(Guid serverId, int tokens);
 
     /// <summary>
+    /// Refreshes the server's last-activity timestamp while it has active requests, without
+    /// changing the phase. Providers send this every few seconds during a request so a long
+    /// prefill (minutes on a very large prompt) is not projected as idle by the stale guard.
+    /// A heartbeat with no active request is a no-op, as is one for an untracked server.
+    /// </summary>
+    void Heartbeat(Guid serverId);
+
+    /// <summary>
     /// Marks a request complete, storing the last prefill/generation rates from the final response.
     /// The server returns to idle when the last in-flight request finishes.
     /// </summary>
