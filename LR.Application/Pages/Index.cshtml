@@ -123,7 +123,7 @@
     @foreach (var server in Model.Servers)
     {
         var borderColor = server.Status == ServerStatus.Error ? "neon-red" : "neon-cyan";
-        <div class="bg-cyber-card rounded-xl p-5 border border-@borderColor/10 hover:border-@borderColor/30 transition-all" data-server-id="@server.Id">
+        <div class="bg-cyber-card rounded-xl p-5 border border-@borderColor/10 hover:border-@borderColor/30 transition-all" data-server-id="@server.Id" data-active-preset-id="@(server.ActivePresetId?.ToString() ?? "")">
             <!-- Header -->
             <div class="flex items-center justify-between mb-3">
                 <div class="flex items-center gap-3 min-w-0">
@@ -158,6 +158,30 @@
                 {
                     <span class="text-text-secondary italic">No model loaded</span>
                 }
+            </div>
+
+            <!-- Throughput of the last completed request for the active preset (SignalR-updated).
+                 Labelled "last request" on purpose: Phase 1 has no live in-flight rate. -->
+            @{
+                var hasSpeed = Model.ServerSpeeds.TryGetValue(server.Id, out var speed);
+            }
+            <div class="mb-4 rounded-lg border border-gray-700/30 bg-black/10 px-3 py-2">
+                <div class="flex items-center justify-between gap-2">
+                    <p class="text-text-secondary text-xs uppercase tracking-wider">Throughput <span class="normal-case tracking-normal">/ last request</span></p>
+                    <p id="tput-age-@server.Id" class="text-text-secondary text-xs whitespace-nowrap">@(hasSpeed ? DashboardModel.FormatSpeedAge(speed.At) : "—")</p>
+                </div>
+                <div class="flex flex-wrap items-baseline gap-x-4 gap-y-1 mt-1">
+                    <span class="inline-flex items-baseline gap-1">
+                        <span class="text-text-secondary text-xs">PP</span>
+                        <span id="tput-pp-@server.Id" class="text-text-primary font-medium tabular-nums">@(hasSpeed ? DashboardModel.FormatPromptSpeed(speed.Pp) : "—")</span>
+                        <span class="text-text-secondary text-xs">tok/s</span>
+                    </span>
+                    <span class="inline-flex items-baseline gap-1">
+                        <span class="text-text-secondary text-xs">TG</span>
+                        <span id="tput-tg-@server.Id" class="text-text-primary font-medium tabular-nums">@(hasSpeed ? DashboardModel.FormatGenSpeed(speed.Tg) : "—")</span>
+                        <span class="text-text-secondary text-xs">tok/s</span>
+                    </span>
+                </div>
             </div>
 
             <!-- Details -->
@@ -296,6 +320,11 @@
     if (window.__serverLoadHandler && window.__serverHubConnection) {
         window.__serverHubConnection.off('ReceiveServerLoad', window.__serverLoadHandler);
         window.__serverLoadHandler = null;
+    }
+    // Same reuse/cleanup for statsHub (last-request throughput), mirroring the Stats page.
+    if (window.__statsHubHandler && window.__statsHubConnection) {
+        window.__statsHubConnection.off('ReceiveStatUpdate', window.__statsHubHandler);
+        window.__statsHubHandler = null;
     }
 
     function setLiveBadge(state) {
@@ -457,6 +486,63 @@
         }
     }
 
+    // Last-request throughput from StatsHub (ReceiveStatUpdate). Only updates a card whose
+    // active preset matches the stat's preset, so a switched preset never shows old numbers.
+    const throughputFmt = new Intl.NumberFormat('en-GB');
+
+    function formatPromptSpeed(value) {
+        const n = Number(value);
+        if (!isFinite(n) || n <= 0) return '—';
+        return n >= 100 ? throughputFmt.format(Math.round(n)) : n.toFixed(1);
+    }
+
+    function formatGenSpeed(value) {
+        const n = Number(value);
+        if (!isFinite(n) || n <= 0) return '—';
+        return n.toFixed(1);
+    }
+
+    function handleStatUpdate(stat) {
+        if (!stat || !stat.presetId) return;
+        const presetId = String(stat.presetId).toLowerCase();
+
+        document.querySelectorAll('[data-active-preset-id]').forEach(card => {
+            const activePresetId = (card.dataset.activePresetId || '').toLowerCase();
+            if (!activePresetId || activePresetId !== presetId) return;
+
+            const serverId = card.dataset.serverId;
+            const ppEl = document.getElementById('tput-pp-' + serverId);
+            const tgEl = document.getElementById('tput-tg-' + serverId);
+            const ageEl = document.getElementById('tput-age-' + serverId);
+            if (ppEl) ppEl.textContent = formatPromptSpeed(stat.promptTokensPerSec);
+            if (tgEl) tgEl.textContent = formatGenSpeed(stat.genTokensPerSec);
+            if (ageEl) ageEl.textContent = 'just now';
+        });
+    }
+
+    function connectStatsHub() {
+        let connection = window.__statsHubConnection;
+        const isLive = connection && connection.state !== signalR.HubConnectionState.Disconnected;
+
+        if (!isLive) {
+            connection = new signalR.HubConnectionBuilder()
+                .withUrl('/statsHub', { transport: signalR.HttpTransportType.WebSockets })
+                .withAutomaticReconnect()
+                .build();
+            window.__statsHubConnection = connection;
+        }
+
+        const handler = (stat) => handleStatUpdate(stat);
+        connection.on('ReceiveStatUpdate', handler);
+        window.__statsHubHandler = handler;
+
+        if (!isLive) {
+            connection.start().catch(err => {
+                console.warn('[SignalR] statsHub connection failed:', err.message);
+            });
+        }
+    }
+
     window.startServer = async function(instanceId) {
         const btn = document.getElementById('btn-start-' + instanceId);
         if (btn) {
@@ -501,5 +587,6 @@
 
     // Connect SignalR on page load
     connectSignalR();
+    connectStatsHub();
 })();
 </script>

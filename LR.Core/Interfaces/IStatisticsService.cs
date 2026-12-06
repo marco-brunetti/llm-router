@@ -19,6 +19,14 @@ public interface IStatisticsService
     Task<List<ModelStatistics>> GetByServerAsync(Guid serverId, DateTimeOffset from, DateTimeOffset to);
 
     /// <summary>
+    /// Gets the newest statistics row for each of the given presets (the last completed request
+    /// per preset). Presets with no rows are omitted from the result. Uses the
+    /// <c>(PresetId, Timestamp)</c> index, so this stays cheap even as the history grows.
+    /// Returns a dictionary of PresetId → newest <see cref="ModelStatistics"/> row.
+    /// </summary>
+    Task<IReadOnlyDictionary<Guid, ModelStatistics>> GetLatestByPresetAsync(IReadOnlyCollection<Guid> presetIds);
+
+    /// <summary>
     /// Gets average prompt processing throughput (tokens/sec) per server over the time range.
     /// Returns a dictionary of ServerInstanceId → avg tokens/sec.
     /// </summary>

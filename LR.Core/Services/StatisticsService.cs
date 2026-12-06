@@ -67,6 +67,30 @@ public class StatisticsService : IStatisticsService
     }
 
     /// <inheritdoc />
+    public async Task<IReadOnlyDictionary<Guid, ModelStatistics>> GetLatestByPresetAsync(IReadOnlyCollection<Guid> presetIds)
+    {
+        var result = new Dictionary<Guid, ModelStatistics>(presetIds.Count);
+        if (presetIds.Count == 0) return result;
+
+        // One indexed lookup per preset: (PresetId, Timestamp) makes the ORDER BY + LIMIT 1 a
+        // backward index seek. Kept as separate queries (rather than a window function) because
+        // it is simpler to translate and stays bounded by the number of active presets.
+        foreach (var presetId in presetIds.Distinct())
+        {
+            var latest = await _context.ModelStatistics
+                .AsNoTracking()
+                .Where(s => s.PresetId == presetId)
+                .OrderByDescending(s => s.Timestamp)
+                .FirstOrDefaultAsync();
+
+            if (latest is not null)
+                result[presetId] = latest;
+        }
+
+        return result;
+    }
+
+    /// <inheritdoc />
     public async Task<Dictionary<Guid, double>> GetAvgPromptTokensPerSecByServerAsync(DateTimeOffset from, DateTimeOffset to)
     {
         var stats = await _context.ModelStatistics
