@@ -41,9 +41,25 @@ public sealed record LlamaRuntimeUsage
     public int? TotalSlots { get; init; }
 
     /// <summary>
+    /// Prompt tokens of the current request(s) already processed, summed across slots
+    /// (<c>n_prompt_tokens_processed</c>). llama.cpp advances this during prefill and stops once
+    /// generation begins, which makes it the live prefill-progress signal. Null when the engine
+    /// (or this build's <c>/slots</c> payload) does not expose the field.
+    /// </summary>
+    public int? PromptTokensProcessed { get; init; }
+
+    /// <summary>
+    /// Prompt tokens belonging to the current request(s), summed across slots
+    /// (<c>n_prompt_tokens</c>). This is the prefill's target size, not its progress.
+    /// </summary>
+    public int? PromptTokensTotal { get; init; }
+
+    /// <summary>
     /// Current request's prompt-processing rate (tokens/s) as reported by the engine itself.
-    /// Only engines that publish a live prefill rate populate this (PolyStrata's
-    /// <c>/metrics</c> <c>live.prefill_tok_s_mean</c>); it is null for engines that do not.
+    /// PolyStrata publishes it in its <c>/metrics</c> (<c>live.prefill_tok_s_mean</c>); for
+    /// llama.cpp it is derived from <see cref="PromptTokensProcessed"/> advancing between two
+    /// <c>/slots</c> scrapes (or, on builds without that field, from the Prometheus counter).
+    /// It is null when no current rate is known.
     /// </summary>
     public double? PrefillTokensPerSecond { get; init; }
 

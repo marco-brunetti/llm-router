@@ -34,7 +34,9 @@ public static class LlamaSlotsSnapshot
     /// <summary>
     /// Aggregates the slots element. Per slot, the tokens held is <c>n_prompt_tokens</c> (the
     /// cached prompt) plus <c>n_decoded</c> from the first <c>next_token</c> entry (tokens
-    /// generated so far this turn); slots that have never run report zero.
+    /// generated so far this turn); slots that have never run report zero. The live prefill
+    /// progress is the sum of <c>n_prompt_tokens_processed</c> across slots; it is only reported
+    /// when at least one slot carries the field so older builds can fall back to <c>/metrics</c>.
     /// </summary>
     public static LlamaRuntimeUsage? FromElement(JsonElement root)
     {
@@ -48,6 +50,8 @@ public static class LlamaSlotsSnapshot
 
         int totalSlots = 0, busySlots = 0;
         long usedSum = 0, ctxSum = 0;
+        long promptProcessedSum = 0, promptTotalSum = 0;
+        bool sawProcessed = false, sawPromptTotal = false;
         double busiestRatio = 0;
 
         foreach (var slot in slots.EnumerateArray())
@@ -58,7 +62,24 @@ public static class LlamaSlotsSnapshot
             if (slot.TryGetProperty("is_processing", out var p) && p.ValueKind == JsonValueKind.True)
                 busySlots++;
 
-            int promptTokens = slot.TryGetProperty("n_prompt_tokens", out var pt) && pt.TryGetInt32(out var ptv) && ptv > 0 ? ptv : 0;
+            // n_prompt_tokens is present even at zero (a fresh request), so record that the field
+            // was seen rather than treating 0 as missing.
+            int promptTokens = 0;
+            if (slot.TryGetProperty("n_prompt_tokens", out var pt) && pt.TryGetInt32(out var ptv) && ptv >= 0)
+            {
+                promptTokens = ptv;
+                sawPromptTotal = true;
+                promptTotalSum += ptv;
+            }
+
+            // Progress of the current request's prefill. Read even at zero: that is a valid
+            // "just started" sample and must not fall through to the Prometheus fallback.
+            if (slot.TryGetProperty("n_prompt_tokens_processed", out var npp) && npp.TryGetInt32(out var nppv) && nppv >= 0)
+            {
+                sawProcessed = true;
+                promptProcessedSum += nppv;
+            }
+
             int decoded = 0;
             if (slot.TryGetProperty("next_token", out var nt) && nt.ValueKind == JsonValueKind.Array && nt.GetArrayLength() > 0
                 && nt[0].TryGetProperty("n_decoded", out var nd) && nd.TryGetInt32(out var ndv) && ndv > 0)
@@ -80,6 +101,8 @@ public static class LlamaSlotsSnapshot
             ContextLimit = (int)Math.Min(ctxSum, int.MaxValue),
             BusySlots = busySlots,
             TotalSlots = totalSlots,
+            PromptTokensProcessed = sawProcessed ? (int)Math.Min(promptProcessedSum, int.MaxValue) : null,
+            PromptTokensTotal = sawPromptTotal ? (int)Math.Min(promptTotalSum, int.MaxValue) : null,
             CapturedAt = DateTimeOffset.UtcNow,
         };
     }

@@ -30,10 +30,55 @@ public class LlamaSlotsSnapshotTests
         Assert.Equal(35208 + 498, usage.UsedTokens);
         Assert.Equal(128000 * 4, usage.ContextLimit);
 
+        // Live prefill progress and the current request's prompt size.
+        Assert.Equal(2331, usage.PromptTokensProcessed);
+        Assert.Equal(35208, usage.PromptTokensTotal);
+
         // Busiest slot: 35706 / 128000 ≈ 0.279
         Assert.Equal(35706.0 / 128000.0, usage.BusiestSlotUsageRatio!.Value, precision: 4);
         // Aggregate is far lower — only one of four slots holds tokens.
         Assert.Equal(35706.0 / 512000.0, usage.AggregateUsageRatio!.Value, precision: 4);
+    }
+
+    [Fact]
+    public void FromJson_SumsProcessedPromptTokensAcrossParallelSlots()
+    {
+        var usage = LlamaSlotsSnapshot.FromJson("""
+            [
+              {"id":0,"n_ctx":4096,"is_processing":true,"n_prompt_tokens":4096,"n_prompt_tokens_processed":1024},
+              {"id":1,"n_ctx":4096,"is_processing":true,"n_prompt_tokens":2048,"n_prompt_tokens_processed":2048},
+              {"id":2,"n_ctx":4096,"is_processing":false,"n_prompt_tokens_processed":0}
+            ]
+            """);
+
+        Assert.NotNull(usage);
+        Assert.Equal(2, usage!.BusySlots);
+        Assert.Equal(1024 + 2048, usage.PromptTokensProcessed);
+        Assert.Equal(4096 + 2048, usage.PromptTokensTotal);
+    }
+
+    [Fact]
+    public void FromJson_PresentZeroProcessed_ReportsZero()
+    {
+        var usage = LlamaSlotsSnapshot.FromJson(
+            """[{"id":0,"n_ctx":4096,"is_processing":true,"n_prompt_tokens":5000,"n_prompt_tokens_processed":0}]""");
+
+        Assert.NotNull(usage);
+        // Zero is a valid "prefill just started" sample; it must not be treated as missing.
+        Assert.Equal(0, usage!.PromptTokensProcessed);
+    }
+
+    [Fact]
+    public void FromJson_NoProcessedField_ReportsNull()
+    {
+        // Builds before the field existed only expose the prompt size, so the provider can fall
+        // back to the Prometheus counter.
+        var usage = LlamaSlotsSnapshot.FromJson(
+            """[{"id":0,"n_ctx":4096,"is_processing":true,"n_prompt_tokens":1000}]""");
+
+        Assert.NotNull(usage);
+        Assert.Null(usage!.PromptTokensProcessed);
+        Assert.Equal(1000, usage.PromptTokensTotal);
     }
 
     [Fact]

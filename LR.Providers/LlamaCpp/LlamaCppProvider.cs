@@ -15,9 +15,10 @@ namespace LR.Providers.LlamaCpp;
 /// <see cref="LlamaCppTimingCoordinator"/>. Everything else is shared in
 /// <see cref="ManagedServerProviderBase"/>.
 ///
-/// When the active preset enables <c>--metrics</c> (<see cref="ModelPreset.MetricsEndpoint"/>),
-/// the Prometheus counters are also read once a second so the dashboard can show the current
-/// request's prompt-processing rate, like PolyStrata does from its own <c>/metrics</c>.
+/// Live prompt-processing progress comes from the default <c>/slots</c> endpoint
+/// (<c>n_prompt_tokens_processed</c>), so the dashboard can show the current request's prompt
+/// rate like PolyStrata does. When a build lacks that field, the Prometheus counters are read
+/// instead, but only if the preset enables <c>--metrics</c> (<see cref="ModelPreset.MetricsEndpoint"/>).
 /// </summary>
 public partial class LlamaCppProvider : ManagedServerProviderBase
 {
@@ -110,16 +111,23 @@ public partial class LlamaCppProvider : ManagedServerProviderBase
     protected override void OnRuntimeStateReset() => _prefillTracker.Reset();
 
     /// <summary>
-    /// Keeps the inherited <c>/slots</c> refresh and, when the preset enables <c>--metrics</c>,
-    /// reads the Prometheus prompt-token counter to compute the current request's prefill rate.
-    /// The counter is cumulative, so the delta between successive scrapes gives the rate. During
-    /// generation the counter stops advancing and the request's last measured PP is retained;
-    /// an idle scrape, a counter reset or a failed read leaves no bogus value. Best-effort: a 404
-    /// (metrics disabled) or any transport failure is swallowed and the next tick retries.
+    /// Keeps the inherited <c>/slots</c> refresh and derives the current request's prefill rate
+    /// from it. The primary source is <c>n_prompt_tokens_processed</c>: it advances while prompt
+    /// tokens are being processed and stops during generation, so the delta between successive
+    /// scrapes is the live rate and an unchanged value retains the request's last measured rate.
+    /// When the build does not expose the field, the Prometheus <c>prompt_tokens_total</c> counter
+    /// is used instead (only with <c>--metrics</c>). Best-effort: any failure is swallowed and the
+    /// previous snapshot/rate stays in place.
     /// </summary>
     public override async Task RefreshRuntimeUsageAsync(CancellationToken cancellationToken = default)
     {
         await base.RefreshRuntimeUsageAsync(cancellationToken);
+
+        // /slots is on by default and carries live prefill progress on current builds. When it is
+        // present it is authoritative: do not let the cumulative Prometheus counter (which is 0
+        // for the whole first prefill on affected builds) override it.
+        if (TryUpdateSlotPrefillSpeed())
+            return;
 
         if (string.IsNullOrEmpty(ServerUrl) || !IsMetricsEnabled())
             return;
@@ -164,6 +172,26 @@ public partial class LlamaCppProvider : ManagedServerProviderBase
             if (_prefillTracker.LastRate is double retained)
                 UpdateRuntimeUsagePrefillSpeed(retained);
         }
+    }
+
+    /// <summary>
+    /// Feeds the <c>/slots</c> prefill progress into the rate tracker. Returns false when the
+    /// snapshot has no <c>n_prompt_tokens_processed</c> (older build), leaving the caller free to
+    /// use the Prometheus fallback. Returns true when the slot path handled the tick.
+    /// </summary>
+    private bool TryUpdateSlotPrefillSpeed()
+    {
+        if (RuntimeUsage is not { PromptTokensProcessed: int processed } usage)
+            return false;
+
+        bool busy = usage.BusySlots is int slots && slots > 0;
+        double? rate = _prefillTracker.ObserveSlotProgress(processed, busy, DateTimeOffset.UtcNow);
+        if (rate is double measured)
+            UpdateRuntimeUsagePrefillSpeed(measured);
+        else
+            UpdateRuntimeUsagePrefillSpeed(_prefillTracker.LastRate);
+
+        return true;
     }
 
     /// <summary>
