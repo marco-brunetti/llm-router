@@ -386,21 +386,28 @@ app.MapHub<LR.Application.Hubs.StatsHub>("/statsHub");
 // --- Health endpoint for agents ---
 app.MapGet("/health", async (IServerManager serverManager) =>
 {
-    var instances = await serverManager.GetAllInstancesAsync();
-    var hasHealthyServer = instances.Any(s => s.Status == ServerStatus.Running && s.IsHealthy);
+    var instances = (await serverManager.GetAllInstancesAsync()).ToList();
+    // "idle" is the normal resting state (IdleUnloadMinutes stops unused engines), so the
+    // status word must not call that unhealthy. Anything broken reports "unhealthy".
+    var running = instances.Any(s => s.Status == ServerStatus.Running && s.IsHealthy);
+    var failing = instances.Any(s => s.Status == ServerStatus.Error
+                                     || (s.Status == ServerStatus.Running && !s.IsHealthy));
 
     string status;
-    if (!instances.Any())
+    if (instances.Count == 0)
         status = "degraded";
-    else if (hasHealthyServer)
+    else if (failing)
+        status = "unhealthy";
+    else if (running)
         status = "healthy";
     else
-        status = "unhealthy";
+        status = "idle";
 
     return Results.Json(new
     {
         gateway = "up",
         status,
+        ready = running,
         servers = instances.Select(s => new
         {
             s.Name,
