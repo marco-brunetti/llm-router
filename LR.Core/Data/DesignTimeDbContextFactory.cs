@@ -12,7 +12,14 @@ public class DesignTimeDbContextFactory : IDesignTimeDbContextFactory<LRDbContex
     public LRDbContext CreateDbContext(string[] args)
     {
         var optionsBuilder = new DbContextOptionsBuilder<LRDbContext>();
-        var dbPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "data", "lr.db");
+        // Same override as the application host, so `dotnet ef` tooling and `--migrate-only`
+        // agree on which database is being migrated.
+        var dbPath = Environment.GetEnvironmentVariable("LR_DB_PATH");
+        if (string.IsNullOrWhiteSpace(dbPath))
+        {
+            dbPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "data", "lr.db");
+        }
+        dbPath = Path.GetFullPath(dbPath);
         Directory.CreateDirectory(Path.GetDirectoryName(dbPath)!);
         var connectionString = $"Data Source={dbPath}";
         optionsBuilder.UseSqlite(connectionString);

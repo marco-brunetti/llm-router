@@ -31,6 +31,15 @@ if (OperatingSystem.IsWindows() && args.Length > 0 && args[0] == UpdateApplyComm
     return UpdateApplyCommand.Run(args);
 }
 
+// `--migrate-only` prepares a database (schema + the AgentSettings row) and exits without
+// binding a port or reconciling wrappers. It is used by the site installer's database phase.
+// Strip it before the host builder parses the command line (a bare `--flag` has no value pair).
+var migrateOnly = args.Any(a => string.Equals(a, "--migrate-only", StringComparison.OrdinalIgnoreCase));
+if (migrateOnly)
+{
+    args = args.Where(a => !string.Equals(a, "--migrate-only", StringComparison.OrdinalIgnoreCase)).ToArray();
+}
+
 var builder = WebApplication.CreateBuilder(args);
 
 // Windows Service support — no-ops when launched standalone (console/dotnet run);
@@ -55,7 +64,14 @@ builder.Services.AddRazorPages();
 builder.Services.AddSignalR();
 
 // --- EF Core / SQLite persistence ---
-var dbPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "data", "lr.db");
+// LR_DB_PATH lets the installer migrate/bootstrap a scratch database without touching the live
+// one. Unset, the historical BaseDirectory/data/lr.db location is used (no behavior change).
+var dbPath = Environment.GetEnvironmentVariable("LR_DB_PATH");
+if (string.IsNullOrWhiteSpace(dbPath))
+{
+    dbPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "data", "lr.db");
+}
+dbPath = Path.GetFullPath(dbPath);
 Directory.CreateDirectory(Path.GetDirectoryName(dbPath)!);
 var connectionString = $"Data Source={dbPath}";
 builder.Services.AddDbContext<LRDbContext>(options => options.UseSqlite(connectionString));
@@ -268,6 +284,14 @@ using (var scope = app.Services.CreateScope())
 {
     var context = scope.ServiceProvider.GetRequiredService<LRDbContext>();
     context.Database.Migrate();
+
+    if (migrateOnly)
+    {
+        // First use creates the single AgentSettings row (and its enrollment token).
+        await scope.ServiceProvider.GetRequiredService<AgentSettingsService>().GetAsync();
+        Console.WriteLine($"database migrated: {dbPath}");
+        return 0;
+    }
 }
 
 // Re-attach to any wrapper processes that outlived a previous router process before accepting
