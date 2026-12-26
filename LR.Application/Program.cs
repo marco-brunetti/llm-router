@@ -401,16 +401,23 @@ app.MapGet("/health", async (IServerManager serverManager) =>
 {
     var instances = (await serverManager.GetAllInstancesAsync()).ToList();
     // "idle" is the normal resting state (IdleUnloadMinutes stops unused engines), so the
-    // status word must not call that unhealthy. Anything broken reports "unhealthy".
+    // status word must not call that unhealthy. A running-but-unhealthy server is an active
+    // failure ("unhealthy"); an errored server is "degraded" while other servers can still
+    // serve (or cold-start), and "unhealthy" only when nothing usable is left.
     var running = instances.Any(s => s.Status == ServerStatus.Running && s.IsHealthy);
-    var failing = instances.Any(s => s.Status == ServerStatus.Error
-                                     || (s.Status == ServerStatus.Running && !s.IsHealthy));
+    var activeFailure = instances.Any(s => s.Status == ServerStatus.Running && !s.IsHealthy);
+    var errored = instances.Any(s => s.Status == ServerStatus.Error);
+    var usable = instances.Any(s => s.IsEnabled
+                                    && s.Status != ServerStatus.Error
+                                    && !(s.Status == ServerStatus.Running && !s.IsHealthy));
 
     string status;
     if (instances.Count == 0)
         status = "degraded";
-    else if (failing)
+    else if (activeFailure)
         status = "unhealthy";
+    else if (errored)
+        status = usable ? "degraded" : "unhealthy";
     else if (running)
         status = "healthy";
     else
