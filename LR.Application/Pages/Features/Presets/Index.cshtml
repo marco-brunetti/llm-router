@@ -1,8 +1,21 @@
 @page
 @using LR.Application.Pages.Features.Presets
+@using LR.Core.Models
 @model PresetsListModel
 @{
     ViewData["Title"] = "Presets";
+    var groups = new List<(ServerInstance? Server, List<ModelPreset> Presets)>();
+    foreach (var s in Model.Servers.OrderBy(s => s.Priority).ThenBy(s => s.Name, StringComparer.OrdinalIgnoreCase))
+    {
+        var items = Model.Presets.Where(p => p.ServerInstanceId == s.Id)
+            .OrderByDescending(p => s.ActivePresetId == p.Id)
+            .ThenBy(p => p.Name, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        if (items.Count > 0) groups.Add((s, items));
+    }
+    var orphaned = Model.Presets.Where(p => Model.Servers.All(s => s.Id != p.ServerInstanceId))
+        .OrderBy(p => p.Name, StringComparer.OrdinalIgnoreCase).ToList();
+    if (orphaned.Count > 0) groups.Add((null, orphaned));
 }
 
 @functions {
@@ -11,105 +24,173 @@
 }
 
 <form id="csrf-form" hidden>@Html.AntiForgeryToken()</form>
-<div class="flex items-center justify-between mb-6">
-    <p class="text-text-secondary">Manage model presets for your server instances.</p>
-    <a href="/Features/Presets/Create" class="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-neon-magenta/10 text-neon-magenta border border-neon-magenta/30 hover:bg-neon-magenta/20 transition-all text-sm font-medium">
-        <svg class="w-4 h-4" aria-hidden="true" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 6v6m0 0v6m0-6h6m-6 0H6" /></svg>
-        New Preset
-    </a>
+
+<div class="flex items-center gap-1 border-b border-gray-700/50 mb-6">
+    <a href="/Features/Presets/Index" aria-current="page" class="px-4 py-2 -mb-px text-sm font-medium text-neon-cyan border-b-2 border-neon-cyan">Presets</a>
+    <a href="/Features/Models/Index" class="px-4 py-2 -mb-px text-sm font-medium text-text-secondary border-b-2 border-transparent hover:text-neon-cyan">Model library</a>
+</div>
+
+<div class="flex flex-wrap items-center justify-between gap-3 mb-4">
+    <p class="text-text-secondary">Model launch profiles. The preset name is the model ID clients send to the gateway.</p>
+    <div class="flex flex-wrap items-center gap-2">
+        <input id="preset-search" type="search" placeholder="Filter presets…" aria-label="Filter presets"
+               class="w-56 px-3 py-1.5 rounded-lg bg-cyber-bg-dark border border-gray-600/30 text-text-primary text-sm focus:border-neon-magenta outline-none" />
+        <select id="preset-server-filter" aria-label="Filter by server"
+                class="px-3 py-1.5 rounded-lg bg-cyber-bg-dark border border-gray-600/30 text-text-primary text-sm focus:border-neon-magenta outline-none">
+            <option value="">All servers</option>
+            @foreach (var (groupServer, _) in groups)
+            {
+                if (groupServer is not null)
+                {
+                    <option value="@groupServer.Id">@groupServer.Name</option>
+                }
+            }
+        </select>
+        <a href="/Features/Presets/Create" class="inline-flex items-center gap-2 px-4 py-1.5 rounded-lg bg-neon-magenta/10 text-neon-magenta border border-neon-magenta/30 hover:bg-neon-magenta/20 transition-all text-sm font-medium">
+            <svg class="w-4 h-4" aria-hidden="true" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 6v6m0 0v6m0-6h6m-6 0H6" /></svg>
+            New Preset
+        </a>
+    </div>
 </div>
 
 @if (!Model.Presets.Any())
 {
     <div class="text-center py-16 bg-cyber-card rounded-xl border border-neon-cyan/10">
-        <svg class="w-12 h-12 mx-auto text-text-secondary mb-3" aria-hidden="true" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M19.5 14.25v-2.625a3.375 3.375 0 00-3.375-3.375h-1.5A1.125 1.125 0 0113.5 7.125v-1.5a3.375 3.375 0 00-3.375-3.375H8.25m0 12.75h7.5m-7.5 3H12M10.5 2.25H5.625c-.621 0-1.125.504-1.125 1.125v17.25c0 .621.504 1.125 1.125 1.125h12.75c.621 0 1.125-.504 1.125-1.125V11.25a9 9 0 00-9-9z" /></svg>
         <p class="text-text-secondary">No presets configured</p>
         <p class="text-text-secondary text-sm mt-1">Create a preset to define model configurations for your servers.</p>
     </div>
 }
 else
 {
-    <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-        @foreach (var preset in Model.Presets)
+    <div id="preset-empty-filter" class="hidden text-center py-12 text-text-secondary bg-cyber-card rounded-xl border border-gray-700/30">No presets match the filter.</div>
+    <div class="space-y-5">
+        @foreach (var (server, presets) in groups)
         {
-            var server = Model.Servers.FirstOrDefault(s => s.Id == preset.ServerInstanceId);
-            bool isRunning = server?.Status == ServerStatus.Running;
-            bool isActivePreset = server != null && server.ActivePresetId == preset.Id;
-
-            <div class="bg-cyber-card rounded-xl p-5 border border-neon-magenta/10 hover:border-neon-magenta/30 transition-all">
-                <div class="flex items-center justify-between mb-2">
-                    <h3 class="text-base font-semibold text-text-primary">@preset.Name</h3>
-                    @if (server != null)
-                    {
-                        <span class="flex items-center gap-1.5 text-xs" title="@server.Name — @(server.Status)">
-                            <span aria-hidden="true" class="w-2 h-2 rounded-full
+            var isRunning = server?.Status == ServerStatus.Running;
+            var serverKey = server?.Id.ToString() ?? "unassigned";
+            <section data-preset-group data-server-id="@serverKey" class="bg-cyber-card rounded-xl border border-neon-cyan/10 overflow-hidden">
+                <div class="flex items-center justify-between gap-2 px-4 py-2.5 border-b border-gray-700/40 bg-gray-800/30">
+                    <div class="flex items-center gap-2 min-w-0">
+                        @if (server is not null)
+                        {
+                            <span aria-hidden="true" class="w-2 h-2 rounded-full shrink-0
                                 @if (server.Status == ServerStatus.Running) { <text>bg-neon-green</text> }
                                 else if (server.Status == ServerStatus.Starting || server.Status == ServerStatus.Stopping) { <text>bg-yellow-500 animate-pulse</text> }
                                 else if (server.Status == ServerStatus.Error) { <text>bg-neon-red</text> }
                                 else { <text>bg-gray-400</text> }"></span>
-                            @server.Name
-                            <span class="sr-only">— @server.Status</span>
-                        </span>
-                    }
+                            <h2 class="text-sm font-semibold text-text-primary">@server.Name</h2>
+                            <span class="text-xs text-text-secondary">@server.Engine.ToString().Replace("LlamaCpp", "llama.cpp") · @presets.Count preset@(presets.Count == 1 ? "" : "s")</span>
+                        }
+                        else
+                        {
+                            <h2 class="text-sm font-semibold text-text-primary">Unassigned</h2>
+                        }
+                    </div>
                 </div>
-
-                @if (isActivePreset && isRunning)
-                {
-                    <span class="inline-block mb-3 text-xs px-2 py-0.5 rounded bg-neon-green/10 text-neon-green border border-neon-green/20">Active &amp; Running</span>
-                }
-
-                <div class="space-y-1 text-sm text-text-primary">
-                    @{ var linkedModel = preset.ModelId.HasValue ? Model.ModelsById.GetValueOrDefault(preset.ModelId.Value) : null; }
-                    @if (linkedModel is not null)
-                    {
-                        <p>
-                            <span class="text-text-secondary">Model:</span>
-                            <a href="/Features/Models/Details?id=@linkedModel.Id" class="hover:text-neon-magenta transition-colors">@Truncate(linkedModel.Name, 60)</a>
-                            @if (!string.IsNullOrEmpty(linkedModel.QuantizationLevel))
+                <div class="overflow-x-auto">
+                    <table class="w-full text-sm">
+                        <thead>
+                            <tr class="border-b border-gray-700/30 text-xs text-text-secondary">
+                                <th class="text-left px-4 py-2 font-medium">Preset</th>
+                                <th class="text-left px-4 py-2 font-medium">Model</th>
+                                <th class="text-right px-4 py-2 font-medium">Context</th>
+                                <th class="text-right px-4 py-2 font-medium">GPU layers</th>
+                                <th class="text-right px-4 py-2 font-medium"></th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach (var preset in presets)
                             {
-                                <span class="text-xs px-1.5 py-0.5 rounded bg-neon-cyan/10 text-neon-cyan border border-neon-cyan/20 ml-1">@linkedModel.QuantizationLevel</span>
+                                var serverActive = server is not null && server.ActivePresetId == preset.Id;
+                                var linkedModel = preset.ModelId.HasValue ? Model.ModelsById.GetValueOrDefault(preset.ModelId.Value) : null;
+                                var isStartingStopping = server?.Status == ServerStatus.Starting || server?.Status == ServerStatus.Stopping;
+                                <tr data-preset-row data-server-id="@serverKey" data-preset-name="@preset.Name.ToLowerInvariant()" class="border-b border-gray-700/20 last:border-0 hover:bg-white/[0.02] transition-colors">
+                                    <td class="px-4 py-2.5">
+                                        <div class="flex items-center gap-2 flex-wrap">
+                                            <a href="/Features/Presets/Edit?Id=@preset.Id" class="font-medium text-text-primary hover:text-neon-magenta transition-colors">@preset.Name</a>
+                                            @if (serverActive && isRunning)
+                                            {
+                                                <span class="text-xs px-1.5 py-0.5 rounded bg-neon-green/10 text-neon-green border border-neon-green/20">Active &amp; running</span>
+                                            }
+                                            else if (serverActive)
+                                            {
+                                                <span class="text-xs px-1.5 py-0.5 rounded bg-gray-700/30 text-text-secondary border border-gray-600/20">Active</span>
+                                            }
+                                        </div>
+                                    </td>
+                                    <td class="px-4 py-2.5 text-xs text-text-secondary">
+                                        @if (linkedModel is not null)
+                                        {
+                                            <a href="/Features/Models/Details?id=@linkedModel.Id" class="hover:text-neon-magenta transition-colors">@Truncate(linkedModel.Name, 52)</a>
+                                            @if (!string.IsNullOrEmpty(linkedModel.QuantizationLevel))
+                                            {
+                                                <span class="text-xs px-1.5 py-0.5 rounded bg-neon-cyan/10 text-neon-cyan border border-neon-cyan/20 ml-1">@linkedModel.QuantizationLevel</span>
+                                            }
+                                        }
+                                        else
+                                        {
+                                            @Truncate(preset.ModelPath, 64)
+                                        }
+                                    </td>
+                                    <td class="px-4 py-2.5 text-right tabular-nums text-text-primary">@(preset.ContextSize?.ToString() ?? "auto")</td>
+                                    <td class="px-4 py-2.5 text-right tabular-nums text-text-primary">@(preset.GpuLayers?.ToString() ?? "auto")</td>
+                                    <td class="px-4 py-2.5 text-right whitespace-nowrap">
+                                        <div class="inline-flex items-center gap-1.5">
+                                            @if (serverActive && isRunning)
+                                            {
+                                                <span class="text-xs px-2 py-1 rounded bg-neon-green/10 text-neon-green font-medium">Running</span>
+                                            }
+                                            else
+                                            {
+                                                <button type="button"
+                                                        onclick="@if (!isStartingStopping) { <text>startPreset('@preset.Id', '@preset.Name')</text> }"
+                                                        class="text-xs px-2 py-1 rounded bg-neon-green/10 text-neon-green hover:bg-neon-green/20 transition-all font-medium disabled:opacity-40"
+                                                        disabled="@(isStartingStopping || server is null)">
+                                                    @(isRunning && !serverActive ? "Restart with this preset" : isStartingStopping ? "Processing…" : "Start")
+                                                </button>
+                                            }
+                                            <a href="/Features/Presets/Edit?Id=@preset.Id" class="text-xs px-2 py-1 rounded bg-neon-magenta/10 text-neon-magenta hover:bg-neon-magenta/20 transition-all font-medium">Edit</a>
+                                            <button type="button" onclick="deletePreset('@preset.Id', '@preset.Name')" class="text-xs px-2 py-1 rounded bg-red-500/10 text-neon-red hover:bg-red-500/20 transition-all font-medium">Delete</button>
+                                        </div>
+                                    </td>
+                                </tr>
                             }
-                        </p>
-                    }
-                    else
-                    {
-                        <p><span class="text-text-secondary">Model:</span> @Truncate(preset.ModelPath, 80)</p>
-                    }
-                    <p><span class="text-text-secondary">Context Size:</span> @(preset.ContextSize?.ToString() ?? "auto")</p>
-                    <p><span class="text-text-secondary">GPU Layers:</span> @(preset.GpuLayers?.ToString() ?? "auto")</p>
+                        </tbody>
+                    </table>
                 </div>
-
-                <div class="flex items-center gap-2 pt-3 mt-3 border-t border-gray-700/50">
-                    @if (isRunning && isActivePreset)
-                    {
-                        <span class="text-xs px-3 py-1.5 rounded-md bg-neon-green/10 text-neon-green font-medium cursor-default">Running</span>
-                    }
-                    else if (!isRunning || !isActivePreset)
-                    {
-                        var isStartingStopping = server?.Status == ServerStatus.Starting || server?.Status == ServerStatus.Stopping;
-                        <button type="button"
-                                onclick="@if (!isStartingStopping) { <text>startPreset('@preset.Id', '@preset.Name')</text> }"
-                                class="text-xs px-3 py-1.5 rounded-md bg-neon-green/10 text-neon-green hover:bg-neon-green/20 transition-all font-medium"
-                                disabled="@isStartingStopping">
-                            @(isRunning && !isActivePreset ? "Restart with this preset" : isStartingStopping ? "Processing..." : "Start")
-                        </button>
-                    }
-
-                    <a href="/Features/Presets/Edit?Id=@preset.Id"
-                       class="text-xs px-3 py-1.5 rounded-md bg-neon-magenta/10 text-neon-magenta hover:bg-neon-magenta/20 transition-all font-medium">
-                        Edit
-                    </a>
-                    <button type="button" onclick="deletePreset('@preset.Id', '@preset.Name')"
-                            class="text-xs px-3 py-1.5 rounded-md bg-red-500/10 text-neon-red hover:bg-red-500/20 transition-all font-medium">
-                        Delete
-                    </button>
-                </div>
-            </div>
+            </section>
         }
     </div>
 }
 
 <script>
+(function () {
+    const search = document.getElementById('preset-search');
+    const serverFilter = document.getElementById('preset-server-filter');
+    if (!search || !serverFilter) return;
+
+    function applyFilter() {
+        const q = search.value.trim().toLowerCase();
+        const server = serverFilter.value;
+        let anyVisible = false;
+        document.querySelectorAll('[data-preset-group]').forEach(group => {
+            const groupMatches = !server || group.dataset.serverId === server;
+            let groupVisible = false;
+            group.querySelectorAll('[data-preset-row]').forEach(row => {
+                const show = groupMatches && (!q || row.dataset.presetName.includes(q));
+                row.classList.toggle('hidden', !show);
+                if (show) groupVisible = true;
+            });
+            group.classList.toggle('hidden', !groupVisible);
+            if (groupVisible) anyVisible = true;
+        });
+        document.getElementById('preset-empty-filter')?.classList.toggle('hidden', anyVisible);
+    }
+
+    search.addEventListener('input', applyFilter);
+    serverFilter.addEventListener('change', applyFilter);
+})();
+
 async function startPreset(presetId, name) {
     const token = document.querySelector('#csrf-form input[name="__RequestVerificationToken"]')?.value || '';
     try {
@@ -141,4 +222,3 @@ async function deletePreset(id, name) {
     }
 }
 </script>
-

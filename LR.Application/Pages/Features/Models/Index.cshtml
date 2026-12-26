@@ -4,7 +4,7 @@
 @using LR.Application.Pages.Features.Models
 @model LR.Application.Pages.Features.Models.ModelsIndexModel
 @{
-    ViewData["Title"] = "Models";
+    ViewData["Title"] = "Model library";
 }
 
 @functions {
@@ -19,14 +19,19 @@
 
 <form id="csrf-form" hidden>@Html.AntiForgeryToken()</form>
 
+<div class="flex items-center gap-1 border-b border-gray-700/50 mb-6">
+    <a href="/Features/Presets/Index" class="px-4 py-2 -mb-px text-sm font-medium text-text-secondary border-b-2 border-transparent hover:text-neon-cyan">Presets</a>
+    <a href="/Features/Models/Index" aria-current="page" class="px-4 py-2 -mb-px text-sm font-medium text-neon-cyan border-b-2 border-neon-cyan">Model library</a>
+</div>
+
 <div class="flex items-center justify-between mb-6">
-    <p class="text-text-secondary">Register, inspect, and fetch the model files used by your presets.</p>
+    <p class="text-text-secondary">Model files available to presets. The library root folder is set in Settings.</p>
     <div class="flex items-center gap-2">
         @if (!string.IsNullOrEmpty(Model.RootFolder))
         {
             <form method="post" asp-page-handler="Scan" hx-boost="false">
                 @Html.AntiForgeryToken()
-                <button type="submit" title="Register model files in the library root that aren't in the library yet (e.g. downloaded by another router instance sharing the folder) and link them to Hugging Face. Also runs automatically every few minutes." class="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-neon-cyan/10 text-neon-cyan border border-neon-cyan/30 hover:bg-neon-cyan/20 transition-all text-sm font-medium">
+                <button type="submit" title="Register model files in the library root that aren't in the library yet. Also runs automatically every few minutes." class="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-neon-cyan/10 text-neon-cyan border border-neon-cyan/30 hover:bg-neon-cyan/20 transition-all text-sm font-medium">
                     <svg class="w-4 h-4" aria-hidden="true" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M16.023 9.348h4.992v-.001M2.985 19.644v-4.992m0 0h4.992m-4.993 0l3.181 3.183a8.25 8.25 0 0013.803-3.7M4.031 9.865a8.25 8.25 0 0113.803-3.7l3.181 3.182m0-4.991v4.99" /></svg>
                     Scan library root
                 </button>
@@ -43,33 +48,6 @@
 {
     <div class="mb-6 rounded-lg border border-neon-cyan/20 bg-neon-cyan/5 px-4 py-3 text-sm text-text-primary" role="status">@Model.ScanMessage</div>
 }
-
-<!-- Library Settings -->
-<details class="bg-cyber-card rounded-xl border border-gray-600/20 group mb-6">
-    <summary class="cursor-pointer px-6 py-4 text-base font-semibold text-text-primary hover:text-neon-magenta transition-colors [&::-webkit-details-marker]:hidden flex items-center gap-2">
-        <svg class="w-5 h-5 group-open:rotate-90 transition-transform" aria-hidden="true" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7" /></svg>
-        Library Settings
-    </summary>
-    <div class="px-6 pb-6 space-y-4">
-        @if (!string.IsNullOrEmpty(Model.StatusMessage))
-        {
-            <div class="text-sm text-neon-green">@Model.StatusMessage</div>
-        }
-        <form method="post" asp-page-handler="SaveSettings" hx-boost="false" class="grid grid-cols-1 md:grid-cols-2 gap-4">
-            @Html.AntiForgeryToken()
-            <div>
-                <label asp-for="RootFolder" class="block text-sm font-medium text-text-secondary mb-1">Root Folder</label>
-                <input asp-for="RootFolder" placeholder="C:\models" class="w-full px-3 py-2 rounded-lg bg-cyber-bg-dark border border-gray-600/30 text-text-primary focus:border-neon-magenta focus:ring-1 focus:ring-neon-magenta/30 outline-none transition-all" />
-                <p class="text-xs text-text-secondary mt-1">Used for "scan folder" imports and as the download destination for Hugging Face models. Files that appear here (e.g. downloaded by another router instance sharing the folder) are added to the library automatically.</p>
-            </div>
-            <div class="md:col-span-2">
-                <button type="submit" class="px-5 py-2 rounded-lg bg-neon-magenta/10 text-neon-magenta border border-neon-magenta/30 hover:bg-neon-magenta/20 transition-all text-sm font-medium">
-                    Save Settings
-                </button>
-            </div>
-        </form>
-    </div>
-</details>
 
 @if (!Model.Models.Any())
 {
@@ -92,11 +70,14 @@ else
         {
             var count = Model.CategoryCounts.GetValueOrDefault(category);
             var active = Model.TypeFilter == category;
-            <a href="/Features/Models?type=@category.ToString().ToLowerInvariant()"
-               class="@tabBase @(active ? tabOn : tabOff) @(count == 0 && !active ? "opacity-50" : "")"
-               aria-current="@(active ? "page" : null)">
-                @ModelKindClassifier.Label(category) <span class="text-xs opacity-70">@count</span>
-            </a>
+            if (count > 0 || active)
+            {
+                <a href="/Features/Models?type=@category.ToString().ToLowerInvariant()"
+                   class="@tabBase @(active ? tabOn : tabOff)"
+                   aria-current="@(active ? "page" : null)">
+                    @ModelKindClassifier.Label(category) <span class="text-xs opacity-70">@count</span>
+                </a>
+            }
         }
     </nav>
 
@@ -107,7 +88,6 @@ else
             <span class="font-mono">state</span> and return probabilities instead of generating text. Run one with a llama.cpp preset and call
             <span class="font-mono text-text-primary">POST /v1/systemone</span> with the preset's name as <span class="font-mono">model</span>.
             Except for granite-switch, they don't answer chat requests, so they're left out of chat model listings.
-            <a href="/Features/Playground/Decide" class="text-neon-cyan underline">Try one in the Playground</a>.
         </div>
     }
     else if (Model.TypeFilter == ModelTypeCategory.Embedding)
@@ -139,7 +119,6 @@ else
                     <th class="text-right px-4 py-3 text-text-secondary font-medium">Context</th>
                     <th class="text-right px-4 py-3 text-text-secondary font-medium">Size</th>
                     <th class="text-center px-4 py-3 text-text-secondary font-medium">Status</th>
-                    <th class="text-center px-4 py-3 text-text-secondary font-medium">Used By</th>
                     <th class="text-right px-4 py-3 text-text-secondary font-medium"></th>
                 </tr>
             </thead>
@@ -158,7 +137,6 @@ else
                         {
                             quantLabel += $" + {group.AuxiliaryModels.Count} extra";
                         }
-                        var usageTotal = group.AllModels.Sum(m => Model.PresetUsageCounts.GetValueOrDefault(m.Id, 0));
                         var groupRepoId = group.AllModels.FirstOrDefault(m => !string.IsNullOrEmpty(m.HfRepoId))?.HfRepoId;
                         var groupIsCheckpoint = group.AllModels.All(m => m.Format == ModelFormat.Checkpoint);
                         var groupFolder = groupIsCheckpoint ? null : System.IO.Path.GetDirectoryName(group.AllModels.First().FilePath);
@@ -203,7 +181,6 @@ else
                                     <span class="text-xs px-2 py-0.5 rounded bg-gray-700/30 text-text-secondary border border-gray-600/20">Missing</span>
                                 }
                             </td>
-                            <td class="px-4 py-3 text-center text-text-primary">@usageTotal</td>
                             <td class="px-4 py-3 text-right whitespace-nowrap">
                                 @if (!string.IsNullOrEmpty(groupRepoId))
                                 {

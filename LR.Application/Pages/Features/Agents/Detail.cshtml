@@ -4,7 +4,7 @@
 @model AgentDetailModel
 @{
     var a = Model.Agent;
-    ViewData["Title"] = $"Agent — {a.Name}";
+    ViewData["Title"] = $"Node — {a.Name}";
     var outdated = Model.PackageVersion is not null && a.Version is not null && !a.Version.Equals(Model.PackageVersion, StringComparison.OrdinalIgnoreCase);
     var pill = "text-xs px-2.5 py-1 rounded-full border";
     var btn = "text-xs px-3 py-1.5 rounded-md transition-all font-medium";
@@ -23,9 +23,9 @@
 
     <!-- One poll refreshes every live section below; the forms stay untouched. -->
     <div hx-get="/Features/Agents/Detail?id=@a.Id" hx-trigger="every 4s" hx-select="#liveHeader" hx-target="#liveHeader" hx-swap="outerHTML"
-         hx-select-oob="#liveInfo,#liveServers,#liveEngines,#liveModels,#liveActivity" aria-hidden="true"></div>
+         hx-select-oob="#liveInfo,#liveServers,#liveModels,#liveActivity" aria-hidden="true"></div>
 
-    <a href="/Features/Agents/Index" class="text-sm text-text-secondary hover:text-neon-cyan">← All agents</a>
+    <a href="/Features/Agents/Index" class="text-sm text-text-secondary hover:text-neon-cyan">← All nodes</a>
 
     <!-- Header -->
     <div id="liveHeader" class="flex items-start justify-between gap-4 flex-wrap">
@@ -164,92 +164,6 @@
         </div>
     </section>
 
-    <!-- Engines -->
-    <section class="bg-cyber-card rounded-xl border border-gray-700/30 p-5 space-y-4" aria-labelledby="engines-heading">
-        <h2 id="engines-heading" class="text-lg font-semibold text-text-primary">Engines</h2>
-        <div id="liveEngines">
-            @if (Model.Builds.Count == 0)
-            {
-                <p class="text-sm text-text-secondary">No engines installed on this agent.</p>
-            }
-            else
-            {
-                <table class="w-full text-sm">
-                    <thead><tr class="border-b border-gray-700/50 text-text-secondary">
-                        <th class="text-left py-2 font-medium">Build</th><th class="text-left py-2 font-medium">Status</th><th class="text-left py-2 font-medium">Folder</th><th class="text-right py-2 font-medium">Actions</th>
-                    </tr></thead>
-                    <tbody>
-                        @foreach (var b in Model.Builds)
-                        {
-                            var busy = b.Status is EngineBuildStatus.Downloading or EngineBuildStatus.Building or EngineBuildStatus.Pending;
-                            var progress = Model.ProgressOf(b.Id);
-                            <tr class="border-b border-gray-700/20 align-top">
-                                <td class="py-2">
-                                    <span class="text-text-primary">@b.Name</span>
-                                    <div class="text-xs text-text-secondary">@AgentDetailModel.EngineName(b.Engine) · @b.BackendType · @(b.VersionTag ?? "?") · @AgentsIndexModel.FormatBytes(b.SizeBytes)</div>
-                                </td>
-                                <td class="py-2">
-                                    <span class="@pill @StatusClass(b.Status.ToString())">@b.Status@(progress?.Percent is { } pct ? $" {pct:0}%" : "")</span>
-                                    @if (busy && progress?.Message is { } pm) { <div class="text-xs text-text-secondary mt-1 max-w-xs truncate" title="@pm">@pm</div> }
-                                    @if (!busy && b.StatusMessage is { } sm) { <div class="text-xs text-text-secondary mt-1 max-w-xs">@sm</div> }
-                                </td>
-                                <td class="py-2 font-mono text-xs text-text-secondary break-all">@b.InstallPath</td>
-                                <td class="py-2 text-right whitespace-nowrap space-x-1">
-                                    @if (busy)
-                                    {
-                                        <button type="button" onclick="agentAction({ Command: 'canceljob', TargetId: '@b.Id' }, 'Cancel this job?')" class="@btn bg-gray-700/30 text-text-secondary hover:bg-gray-700/50">Cancel</button>
-                                    }
-                                    else
-                                    {
-                                        @if (b.Status == EngineBuildStatus.Ready)
-                                        {
-                                            <button type="button" onclick="updateEngine('@b.Id', @(b.Source == EngineBuildSource.SourceCompile ? "true" : "false"))" class="@btn bg-neon-cyan/10 text-neon-cyan hover:bg-neon-cyan/20">Update</button>
-                                        }
-                                        <button type="button" onclick="deleteEngine('@b.Id')" class="@btn bg-red-500/10 text-neon-red hover:bg-red-500/20">Delete</button>
-                                    }
-                                </td>
-                            </tr>
-                        }
-                    </tbody>
-                </table>
-            }
-        </div>
-
-        <div class="grid md:grid-cols-2 gap-4 pt-2 border-t border-gray-700/30">
-            <div class="space-y-2">
-                <h3 class="text-sm font-semibold text-gray-200 pt-2">Install a prebuilt release</h3>
-                <div class="grid grid-cols-2 gap-2">
-                    <select id="relEngine" onchange="refreshBackends()" class="@input" aria-label="Engine">
-                        <option value="LlamaCpp">llama.cpp</option>
-                        <option value="StableDiffusionCpp">stable-diffusion.cpp</option>
-                        <option value="Vllm">vLLM</option>
-                        <option value="TensorFold">TensorFold</option>
-                    </select>
-                    <select id="relBackend" class="@input" aria-label="Backend"></select>
-                </div>
-                <input id="relTag" placeholder="Release tag (empty = latest)" class="@input font-mono" aria-label="Release tag" />
-                <button type="button" onclick="installRelease()" class="px-4 py-2 rounded-lg bg-neon-cyan/10 text-neon-cyan border border-neon-cyan/30 hover:bg-neon-cyan/20 transition-all text-sm font-medium">Install on @a.Name</button>
-                <p class="text-xs text-gray-500">Only backends with a published archive for @(a.Rid ?? "this platform") are listed; compile from source for the others.</p>
-                @if (a.IsWindows)
-                {
-                    <p class="text-xs text-amber-400">vLLM goes in WSL on this Windows agent. The agent must run under the account that owns the distro (its default service account sees none), and its servers are only reachable from the router with <span class="font-mono">networkingMode=mirrored</span> in that account's .wslconfig.</p>
-                }
-            </div>
-            <div class="space-y-2">
-                <h3 class="text-sm font-semibold text-gray-200 pt-2">Compile from a recipe</h3>
-                <select id="srcRecipe" class="@input" aria-label="Recipe">
-                    @foreach (var r in Model.Recipes)
-                    {
-                        <option value="@r.Id">@r.Name (@AgentDetailModel.EngineName(r.Engine), @r.BackendType)</option>
-                    }
-                </select>
-                <input id="srcRef" placeholder="Git ref (empty = recipe default)" class="@input font-mono" aria-label="Git ref" />
-                <button type="button" onclick="buildSource()" class="px-4 py-2 rounded-lg bg-neon-cyan/10 text-neon-cyan border border-neon-cyan/30 hover:bg-neon-cyan/20 transition-all text-sm font-medium">Compile on @a.Name</button>
-                <p class="text-xs text-gray-500">Needs git, CMake and a compiler toolchain on the agent.</p>
-            </div>
-        </div>
-    </section>
-
     <!-- Models -->
     <section class="bg-cyber-card rounded-xl border border-gray-700/30 p-5 space-y-4" aria-labelledby="models-heading">
         <h2 id="models-heading" class="text-lg font-semibold text-text-primary">Models</h2>
@@ -357,12 +271,6 @@
 <script>
 (function () {
     const agentId = '@a.Id';
-    const releaseBackends = {
-        LlamaCpp: @Html.Raw(System.Text.Json.JsonSerializer.Serialize(Model.ReleaseBackends[ServerEngine.LlamaCpp].Select(b => b.ToString()))),
-        StableDiffusionCpp: @Html.Raw(System.Text.Json.JsonSerializer.Serialize(Model.ReleaseBackends[ServerEngine.StableDiffusionCpp].Select(b => b.ToString()))),
-        Vllm: @Html.Raw(System.Text.Json.JsonSerializer.Serialize(Model.ReleaseBackends[ServerEngine.Vllm].Select(b => b.ToString()))),
-        TensorFold: @Html.Raw(System.Text.Json.JsonSerializer.Serialize(Model.ReleaseBackends[ServerEngine.TensorFold].Select(b => b.ToString()))),
-    };
     const token = () => document.querySelector('#csrf-form input[name="__RequestVerificationToken"]')?.value || '';
     const val = (id) => document.getElementById(id).value.trim();
 
@@ -382,42 +290,11 @@
         location.reload();
     };
 
-    window.refreshBackends = function () {
-        const select = document.getElementById('relBackend');
-        select.innerHTML = '';
-        for (const b of releaseBackends[val('relEngine')] || []) {
-            const opt = document.createElement('option');
-            opt.value = b; opt.textContent = b;
-            select.appendChild(opt);
-        }
-        if (!select.options.length) {
-            const opt = document.createElement('option');
-            opt.value = ''; opt.textContent = 'no prebuilt archive for this platform';
-            select.appendChild(opt);
-        }
-    };
-    refreshBackends();
-
     window.saveSettings = () => agentAction({
         Command: 'savesettings', Name: val('setName'), HostOverride: val('setHost'),
         EngineRoot: val('setEngineRoot'), ModelRoot: val('setModelRoot'),
         Flag: document.getElementById('setAutoUpdate').checked,
     });
-
-    window.installRelease = () => {
-        if (!val('relBackend')) { alert('Pick a backend.'); return; }
-        agentAction({ Command: 'installengine', Engine: val('relEngine'), Backend: val('relBackend'), Value: val('relTag') });
-    };
-    window.buildSource = () => agentAction({ Command: 'buildengine', TargetId: val('srcRecipe'), GitRef: val('srcRef') });
-    window.updateEngine = (id, isSource) => {
-        const ref = prompt(isSource ? 'Git ref to build (empty = the recipe default):' : 'Release tag to update to (empty = latest):', '');
-        if (ref === null) return;
-        agentAction({ Command: 'updateengine', TargetId: id, Value: ref });
-    };
-    window.deleteEngine = (id) => {
-        if (!confirm('Remove this engine build? Servers bound to it lose the link.')) return;
-        agentAction({ Command: 'deleteengine', TargetId: id, Flag: confirm('Also delete its folder on the agent?') });
-    };
 
     window.downloadModel = () => agentAction({ Command: 'downloadmodel', RepoId: val('hfRepo'), Filename: val('hfFile'), Revision: val('hfRev') });
     window.pullModel = () => agentAction({ Command: 'pullmodel', TargetId: val('pullModel') });

@@ -2,7 +2,7 @@
 @using LR.Application.Pages.Features.Agents
 @model AgentsIndexModel
 @{
-    ViewData["Title"] = "Agents";
+    ViewData["Title"] = "Nodes";
     var anyPackage = Model.Packages.Any(p => p.Entry is not null);
 }
 
@@ -11,14 +11,14 @@
 
     <div class="flex items-center justify-between mb-6">
         <div>
-            <h1 class="text-3xl font-bold text-neon-cyan">Agents</h1>
-            <p class="text-text-secondary mt-1">Machines that run servers for this router. Each agent installs engines and models, supervises its backends, and updates itself from here.</p>
+            <h1 class="text-3xl font-bold text-neon-cyan">Nodes</h1>
+            <p class="text-text-secondary mt-1">Machines that run inference servers for this router. Open a node to see its hardware, servers and models.</p>
         </div>
     </div>
 
-    <!-- Install panel -->
-    <section class="bg-cyber-card rounded-xl border border-neon-cyan/10 p-5 mb-6 space-y-4" aria-labelledby="install-heading">
-        <div class="flex items-center justify-between gap-4 flex-wrap">
+    <!-- Install panel (collapsed once the nodes are set up) -->
+    <details class="bg-cyber-card rounded-xl border border-neon-cyan/10 p-5 mb-6 group">
+        <summary class="cursor-pointer flex items-center justify-between gap-4 flex-wrap [&::-webkit-details-marker]:hidden">
             <h2 id="install-heading" class="text-lg font-semibold text-text-primary">Add a machine</h2>
             <span class="text-xs text-text-secondary">
                 @if (Model.PackageVersion is not null)
@@ -31,8 +31,9 @@
                           title="@(entry is not null ? $"{AgentsIndexModel.FormatBytes(entry.Size)}" : "not packaged")">@rid</span>
                 }
             </span>
-        </div>
+        </summary>
 
+        <div class="mt-4 space-y-4">
         @if (!anyPackage)
         {
             <div class="rounded-lg p-3 border border-yellow-500/30 bg-yellow-500/10 text-sm text-yellow-300" role="alert">
@@ -78,7 +79,8 @@
             <span>The commands carry this router's enrollment token. Each agent swaps it for its own secret on first contact.</span>
             <button type="button" onclick="regenerateToken()" class="px-3 py-1.5 rounded-md bg-red-500/10 text-neon-red hover:bg-red-500/20 transition-all font-medium">Regenerate token</button>
         </div>
-    </section>
+        </div>
+    </details>
 
     <!-- Agent list (refreshes itself) -->
     <div id="agentTable" hx-get="/Features/Agents/Index" hx-trigger="every 5s" hx-select="#agentTable" hx-swap="outerHTML">
@@ -95,13 +97,13 @@
                 <table class="w-full text-sm">
                     <thead>
                         <tr class="border-b border-gray-700/50 bg-gray-800/30">
-                            <th class="text-left px-4 py-3 text-text-secondary font-medium">Agent</th>
+                            <th class="text-left px-4 py-3 text-text-secondary font-medium">Node</th>
                             <th class="text-left px-4 py-3 text-text-secondary font-medium">Status</th>
                             <th class="text-left px-4 py-3 text-text-secondary font-medium">Platform</th>
                             <th class="text-left px-4 py-3 text-text-secondary font-medium">Version</th>
                             <th class="text-left px-4 py-3 text-text-secondary font-medium">Load</th>
                             <th class="text-left px-4 py-3 text-text-secondary font-medium">Servers</th>
-                            <th class="text-left px-4 py-3 text-text-secondary font-medium">Engines / Models</th>
+                            <th class="text-left px-4 py-3 text-text-secondary font-medium">Models</th>
                             <th class="text-left px-4 py-3 text-text-secondary font-medium">Last seen</th>
                         </tr>
                     </thead>
@@ -152,7 +154,7 @@
                                     else { <text>—</text> }
                                 </td>
                                 <td class="px-4 py-3 text-text-secondary">@row.RunningServers / @row.Servers running</td>
-                                <td class="px-4 py-3 text-text-secondary">@row.Engines / @row.Models</td>
+                                <td class="px-4 py-3 text-text-secondary">@row.Models</td>
                                 <td class="px-4 py-3 text-text-secondary text-xs">
                                     @if (row.Online) { <text>now</text> }
                                     else if (a.LastSeenAt is { } seen) { @Html.Timestamp(seen, "datetime") }

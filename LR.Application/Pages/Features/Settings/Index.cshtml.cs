@@ -16,6 +16,7 @@ public class IndexModel : PageModel
 
     private readonly IOptionsSnapshot<GatewaySettings> _settings;
     private readonly IApiRequestLogger _requestLogger;
+    private readonly IModelLibrarySettingsService _modelLibrarySettings;
 
     // Bound form fields
     [BindProperty]
@@ -48,6 +49,9 @@ public class IndexModel : PageModel
     [BindProperty]
     public int RoutingPort { get; set; }
 
+    [BindProperty]
+    public string ModelRootFolder { get; set; } = string.Empty;
+
     public int AdminPort { get; set; }
 
     // Path to appsettings.json for persisting changes
@@ -56,13 +60,21 @@ public class IndexModel : PageModel
 
     public IndexModel(
         IOptionsSnapshot<GatewaySettings> settings,
-        IApiRequestLogger requestLogger)
+        IApiRequestLogger requestLogger,
+        IModelLibrarySettingsService modelLibrarySettings)
     {
         _settings = settings;
         _requestLogger = requestLogger;
+        _modelLibrarySettings = modelLibrarySettings;
     }
 
-    public void OnGet()
+    public async Task OnGetAsync()
+    {
+        ModelRootFolder = (await _modelLibrarySettings.GetAsync()).RootFolder;
+        LoadGatewayValues();
+    }
+
+    private void LoadGatewayValues()
     {
         var s = _settings.Value;
         EnableRequestLogging = s.EnableRequestLogging;
@@ -132,6 +144,9 @@ public class IndexModel : PageModel
 
                 var updatedJson = System.Text.Json.JsonSerializer.Serialize(config, new JsonSerializerOptions { WriteIndented = true });
                 System.IO.File.WriteAllText(ConfigPath, updatedJson);
+
+                var savedToken = (await _modelLibrarySettings.GetAsync()).HuggingFaceApiToken;
+                await _modelLibrarySettings.SaveAsync(ModelRootFolder ?? string.Empty, savedToken);
                 StatusMessage = "Settings saved successfully.";
             }
             catch (Exception ex)
@@ -141,18 +156,7 @@ public class IndexModel : PageModel
         }
 
         // Re-read values for display
-        var s = _settings.Value;
-        EnableRequestLogging = s.EnableRequestLogging;
-        LogFullPayloads = s.LogFullPayloads;
-        RequestLogRetentionDays = s.RequestLogRetentionDays;
-        MaxQueueSize = s.MaxQueueSize;
-        QueueTimeoutSeconds = s.QueueTimeoutSeconds;
-        DefaultParallelSlots = s.DefaultParallelSlots;
-        ContextAwareQueuing = s.ContextAwareQueuing;
-        ContextUsageQueueThresholdPercent = s.ContextUsageQueueThresholdPercent;
-        RequireApiKey = s.RequireApiKey;
-        RoutingPort = s.RoutingPort;
-        AdminPort = s.Port;
+        LoadGatewayValues();
 
         if (action == "save" && !StatusMessage.Contains("failed", StringComparison.OrdinalIgnoreCase))
         {

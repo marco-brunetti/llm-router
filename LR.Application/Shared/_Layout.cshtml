@@ -65,6 +65,7 @@
     bool isPresets = path.StartsWith("/Features/Presets");
     bool isRequestLog = path.StartsWith("/Features/RequestLog");
     bool isStats = path.StartsWith("/Features/Stats");
+    bool isMonitoring = path.StartsWith("/Features/Stats") || path.StartsWith("/Features/RequestLog");
     bool isPlayground = path.StartsWith("/Features/Playground");
     bool isApiKeys = path.StartsWith("/Features/ApiKeys");
     bool isSettings = path.StartsWith("/Features/Settings");
@@ -82,17 +83,15 @@
 
                 <a href="/Features/Agents/Index" aria-current="@(isAgents ? "page" : null)" class="@(isAgents ? activeClasses : inactiveClasses) flex items-center gap-3 px-3 py-2 rounded-lg transition-all" style="@(isAgents ? activeStyle : inactiveStyle)">
                     <svg class="w-5 h-5" aria-hidden="true" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 17.25v1.007a3 3 0 01-.879 2.122L7.5 21h9l-.621-.621A3 3 0 0115 18.257V17.25m6-12V15a2.25 2.25 0 01-2.25 2.25H5.25A2.25 2.25 0 013 15V5.25m18 0A2.25 2.25 0 0018.75 3H5.25A2.25 2.25 0 003 5.25m18 0V12a2.25 2.25 0 01-2.25 2.25H5.25A2.25 2.25 0 013 12V5.25" /></svg>
-                    <span class="text-sm font-medium">Agents</span>
+                    <span class="text-sm font-medium">Nodes</span>
                 </a>
 
-                <a href="/Features/Models/Index" aria-current="@(isModels ? "page" : null)" class="@(isModels ? activeClasses : inactiveClasses) flex items-center gap-3 px-3 py-2 rounded-lg transition-all" style="@(isModels ? activeStyle : inactiveStyle)">
-                    <svg class="w-5 h-5" aria-hidden="true" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M20.25 6.375c0 2.278-3.694 4.125-8.25 4.125S3.75 8.653 3.75 6.375m16.5 0c0-2.278-3.694-4.125-8.25-4.125S3.75 4.097 3.75 6.375m16.5 0v11.25c0 2.278-3.694 4.125-8.25 4.125s-8.25-1.847-8.25-4.125V6.375m16.5 3.75c0 2.278-3.694 4.125-8.25 4.125s-8.25-1.847-8.25-4.125" /></svg>
-                    <span class="text-sm font-medium">Models</span>
-                </a>
-
-                <a href="/Features/Presets/Index" aria-current="@(isPresets ? "page" : null)" class="@(isPresets ? activeClasses : inactiveClasses) flex items-center gap-3 px-3 py-2 rounded-lg transition-all" style="@(isPresets ? activeStyle : inactiveStyle)">
+                <a href="/Features/Presets/Index" aria-current="@(isPresets ? "page" : null)" class="@((isPresets || isModels) ? activeClasses : inactiveClasses) flex items-center gap-3 px-3 py-2 rounded-lg transition-all" style="@((isPresets || isModels) ? activeStyle : inactiveStyle)">
                     <svg class="w-5 h-5" aria-hidden="true" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19.5 14.25v-2.625a3.375 3.375 0 00-3.375-3.375h-1.5A1.125 1.125 0 0113.5 7.125v-1.5a3.375 3.375 0 00-3.375-3.375H8.25m0 12.75h7.5m-7.5 3H12M10.5 2.25H5.625c-.621 0-1.125.504-1.125 1.125v17.25c0 .621.504 1.125 1.125 1.125h12.75c.621 0 1.125-.504 1.125-1.125V11.25a9 9 0 00-9-9z" /></svg>
                     <span class="text-sm font-medium">Presets</span>
+                </a>
+                <a href="/Features/Models/Index" aria-current="@(isModels ? "page" : null)" class="flex items-center gap-2 pl-11 pr-3 py-1 rounded-lg text-xs transition-all @(isModels ? "text-neon-cyan font-medium" : "text-text-secondary hover:text-neon-cyan")">
+                    Model library
                 </a>
 
                 <a href="/Features/Playground/Index" aria-current="@(isPlayground ? "page" : null)" class="@(isPlayground ? activeClasses : inactiveClasses) flex items-center gap-3 px-3 py-2 rounded-lg transition-all" style="@(isPlayground ? activeStyle : inactiveStyle)">
@@ -100,14 +99,9 @@
                     <span class="text-sm font-medium">Playground</span>
                 </a>
 
-                <a href="/Features/RequestLog/Index" aria-current="@(isRequestLog ? "page" : null)" class="@(isRequestLog ? activeClasses : inactiveClasses) flex items-center gap-3 px-3 py-2 rounded-lg transition-all" style="@(isRequestLog ? activeStyle : inactiveStyle)">
-                    <svg class="w-5 h-5" aria-hidden="true" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 9l2 2 4-4" /></svg>
-                    <span class="text-sm font-medium">Request Log</span>
-                </a>
-
-                <a href="/Features/Stats/Dashboard" aria-current="@(isStats ? "page" : null)" class="@(isStats ? activeClasses : inactiveClasses) flex items-center gap-3 px-3 py-2 rounded-lg transition-all" style="@(isStats ? activeStyle : inactiveStyle)">
+                <a href="/Features/Stats/Dashboard" aria-current="@(isMonitoring ? "page" : null)" class="@(isMonitoring ? activeClasses : inactiveClasses) flex items-center gap-3 px-3 py-2 rounded-lg transition-all" style="@(isMonitoring ? activeStyle : inactiveStyle)">
                     <svg class="w-5 h-5" aria-hidden="true" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 13.125C3 12.504 3.504 12 4.125 12h2.25c.621 0 1.125.504 1.125 1.125v6.75C7.5 20.496 6.996 21 6.375 21h-2.25A1.125 1.125 0 013 19.875v-6.75zM9.75 8.625c0-.621.504-1.125 1.125-1.125h2.25c.621 0 1.125.504 1.125 1.125v11.25c0 .621-.504 1.125-1.125 1.125h-2.25a1.125 1.125 0 01-1.125-1.125V8.625zM16.5 4.125c0-.621.504-1.125 1.125-1.125h2.25C20.496 3 21 3.504 21 4.125v15.75c0 .621-.504 1.125-1.125 1.125h-2.25a1.125 1.125 0 01-1.125-1.125V4.125z" /></svg>
-                    <span class="text-sm font-medium">Statistics</span>
+                    <span class="text-sm font-medium">Monitoring</span>
                 </a>
 
                 <div class="pt-2 mt-2 border-t" style="border-color: color-mix(in srgb, var(--neon-cyan) 10%, transparent)">

@@ -22,40 +22,9 @@
             <div class="flex flex-wrap items-center gap-2">
                 <label for="pgPreset" class="sr-only">Preset</label>
                 <select id="pgPreset" class="bg-cyber-surface text-text-primary border border-gray-600 rounded-lg pl-3 pr-8 py-1.5 text-sm font-medium max-w-[16rem]">
-                    @if (Model.ImagePresets.Any() || Model.DecisionPresets.Any())
+                    @foreach (var preset in Model.Presets)
                     {
-                        <optgroup label="Chat">
-                            @foreach (var preset in Model.Presets)
-                            {
-                                <option value="@preset.Id" data-name="@preset.Name" data-loaded="@(Model.LoadedPresetIds.Contains(preset.Id) ? "true" : null)" selected="@(preset.Id == Model.PresetId ? "selected" : null)">@preset.Name</option>
-                            }
-                        </optgroup>
-                        <!-- Picking one of these switches to the Generate or Decide page -->
-                        @if (Model.ImagePresets.Any())
-                        {
-                            <optgroup label="Image &amp; video">
-                                @foreach (var preset in Model.ImagePresets)
-                                {
-                                    <option value="@preset.Id" data-switch="/Features/Playground/Generate">@preset.Name</option>
-                                }
-                            </optgroup>
-                        }
-                        @if (Model.DecisionPresets.Any())
-                        {
-                            <optgroup label="Decision">
-                                @foreach (var preset in Model.DecisionPresets)
-                                {
-                                    <option value="@preset.Id" data-switch="/Features/Playground/Decide">@preset.Name</option>
-                                }
-                            </optgroup>
-                        }
-                    }
-                    else
-                    {
-                        @foreach (var preset in Model.Presets)
-                        {
-                            <option value="@preset.Id" data-name="@preset.Name" data-loaded="@(Model.LoadedPresetIds.Contains(preset.Id) ? "true" : null)" selected="@(preset.Id == Model.PresetId ? "selected" : null)">@preset.Name</option>
-                        }
+                        <option value="@preset.Id" data-name="@preset.Name" data-loaded="@(Model.LoadedPresetIds.Contains(preset.Id) ? "true" : null)" selected="@(preset.Id == Model.PresetId ? "selected" : null)">@preset.Name</option>
                     }
                 </select>
                 <span id="pgPresetStatus" class="inline-flex items-center gap-1.5 text-xs whitespace-nowrap"></span>
