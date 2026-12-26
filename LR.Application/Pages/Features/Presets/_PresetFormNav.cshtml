@@ -1,41 +1,56 @@
 @model LR.Application.Pages.Features.Presets.IPresetFormPageModel
 @{
-    var sections = new (string Id, string Label)[]
+    var showAdvanced = !ViewData.ModelState.IsValid;
+    var sections = new (string Id, string Label, bool Advanced)[]
     {
-        ("section-identity", "Identity"),
-        ("section-strata", "Strata"),
-        ("section-diffusion", "Diffusion"),
-        ("section-vllm", "vLLM"),
-        ("section-transformers", "Transformers"),
-        ("section-tensorfold", "TensorFold"),
-        ("section-core", "Core Settings"),
-        ("section-sampling", "Sampling"),
-        ("section-generation", "Generation"),
-        ("section-gpu", "GPU / Device"),
-        ("section-memory", "Memory"),
-        ("section-rope", "RoPE Scaling"),
-        ("section-sampling-ext", "Sampling (Extended)"),
-        ("section-speculative", "Speculative Decoding"),
-        ("section-server", "Server"),
-        ("section-reasoning", "Reasoning"),
-        ("section-multimodal", "Multimodal"),
-        ("section-lora", "LoRA & Control Vectors"),
-        ("section-behavior", "Server Behavior & Endpoints"),
-        ("section-security", "Security & CORS"),
-        ("section-logging", "Logging"),
-        ("section-chat-template", "Chat Template"),
+        ("section-identity", "Identity", false),
+        ("section-strata", "Strata", false),
+        ("section-diffusion", "Diffusion", false),
+        ("section-vllm", "vLLM", false),
+        ("section-transformers", "Transformers", false),
+        ("section-tensorfold", "TensorFold", false),
+        ("section-core", "Core Settings", false),
+        ("section-sampling", "Sampling", false),
+        ("section-generation", "Generation", true),
+        ("section-gpu", "GPU / Device", true),
+        ("section-memory", "Memory", true),
+        ("section-rope", "RoPE Scaling", true),
+        ("section-sampling-ext", "Sampling (Extended)", true),
+        ("section-speculative", "Speculative Decoding", true),
+        ("section-server", "Server", true),
+        ("section-reasoning", "Reasoning", true),
+        ("section-multimodal", "Multimodal", true),
+        ("section-lora", "LoRA & Control Vectors", true),
+        ("section-behavior", "Server Behavior & Endpoints", true),
+        ("section-security", "Security & CORS", true),
+        ("section-logging", "Logging", true),
+        ("section-chat-template", "Chat Template", true),
     };
 }
 
 <aside class="hidden xl:block">
     <div class="sticky top-24 max-h-[calc(100vh-7rem)] overflow-y-auto bg-cyber-card border border-neon-magenta/10 rounded-xl p-3 space-y-3">
         <nav id="preset-section-nav" class="space-y-0.5 text-sm">
-            @foreach (var (id, label) in sections)
+            @foreach (var (id, label, advanced) in sections.Where(s => !s.Advanced))
             {
                 <a href="#@id" data-section="@id"
                    class="preset-nav-link block px-2 py-1 rounded text-text-secondary hover:text-text-primary hover:bg-neon-magenta/10 transition-colors truncate">@label</a>
             }
+            <div id="preset-nav-advanced-group" class="@(showAdvanced ? "" : "hidden") border-t border-gray-600/20 pt-2 mt-2">
+                <p class="px-2 pb-1 text-[10px] font-semibold uppercase tracking-wider text-text-secondary">Advanced</p>
+                @foreach (var (id, label, advanced) in sections.Where(s => s.Advanced))
+                {
+                    <a href="#@id" data-section="@id" data-advanced="true"
+                       class="preset-nav-link @(showAdvanced ? "" : "hidden") block px-2 py-1 rounded text-text-secondary hover:text-text-primary hover:bg-neon-magenta/10 transition-colors truncate">@label</a>
+                }
+            </div>
         </nav>
+
+        <button type="button" data-preset-advanced-toggle aria-expanded="@(showAdvanced ? "true" : "false")"
+                class="w-full flex items-center justify-between px-2 py-1.5 rounded text-xs text-text-secondary hover:text-neon-magenta hover:bg-neon-magenta/10 transition-colors">
+            <span data-preset-advanced-label>@(showAdvanced ? "Hide advanced settings" : "Show advanced settings")</span>
+            <span aria-hidden="true">⚙</span>
+        </button>
 
         <div class="border-t border-gray-600/20 pt-3">
             <div class="flex items-center justify-between mb-1.5">
@@ -82,6 +97,14 @@
         target.scrollIntoView({ behavior: 'smooth', block: 'start' });
         history.replaceState(null, '', '#' + a.dataset.section);
     }));
+
+    // --- Essentials / Advanced switch (the same state drives every toggle button on the page) ---
+    document.querySelectorAll('[data-preset-advanced-toggle]').forEach(btn => {
+        btn.addEventListener('click', () => {
+            const shown = btn.getAttribute('aria-expanded') === 'true';
+            window.__presetSetAdvanced && window.__presetSetAdvanced(!shown);
+        });
+    });
 
     // --- Live command preview: debounced POST to the page's Preview handler ---
     if (!preview) return;
@@ -135,4 +158,25 @@
 })();
 </script>
 
-<script>window.__presetEngineUpdate && window.__presetEngineUpdate();</script>
+<script>
+window.__presetEngineUpdate && window.__presetEngineUpdate();
+
+(function () {
+    // Validation errors in collapsed sections must never be silent: open the containing
+    // sections (and Advanced, if needed) and bring the first one into view.
+    const form = document.getElementById('preset-form');
+    if (!form) return;
+    const invalid = Array.from(form.querySelectorAll('.field-validation-error'))
+        .concat(Array.from(form.querySelectorAll('input,select,textarea'))
+            .filter(el => el.classList.contains('border-red-500/60')));
+    if (!invalid.length) return;
+    invalid.forEach(el => {
+        const details = el.closest('details');
+        if (details) details.open = true;
+    });
+    if (invalid[0].closest('.preset-advanced-section')) {
+        window.__presetSetAdvanced && window.__presetSetAdvanced(true);
+    }
+    invalid[0].scrollIntoView({ behavior: 'smooth', block: 'center' });
+})();
+</script>

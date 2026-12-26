@@ -56,7 +56,23 @@
                 }),
             }),
     }).Replace("</", "<\\/");
+    // Validation errors can live in a collapsed Advanced section; start with Advanced visible
+    // on an invalid post so the error summary never points at something hidden.
+    var showAdvancedInitially = !ViewData.ModelState.IsValid;
 }
+
+        <!-- Essentials / Advanced switch: engine tuning sections stay hidden until requested. -->
+        <div class="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-gray-600/20 bg-cyber-card px-4 py-3">
+            <p class="text-sm text-text-secondary">
+                <span class="font-medium text-text-primary">Essentials</span> shows the settings you normally change.
+                Extra engine and tuning options are under advanced.
+            </p>
+            <button type="button" data-preset-advanced-toggle aria-expanded="@(showAdvancedInitially ? "true" : "false")"
+                    class="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-neon-magenta/10 text-neon-magenta border border-neon-magenta/30 hover:bg-neon-magenta/20 transition-all text-sm font-medium">
+                <svg class="w-4 h-4" aria-hidden="true" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.066 2.573c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.573 1.066c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.066-2.573c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z" /><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" /></svg>
+                <span data-preset-advanced-label>@(showAdvancedInitially ? "Hide advanced settings" : "Show advanced settings")</span>
+            </button>
+        </div>
 
         <!-- ==================== IDENTITY ==================== -->
         <div id="section-identity" class="bg-cyber-card rounded-xl p-6 border border-neon-magenta/10 space-y-4 scroll-mt-24">
@@ -78,85 +94,6 @@
                 <input asp-for="ViewModel.Name" required placeholder="e.g. llama-3-cuda"
                        class="@inpCls @Html.Raw(ViewData.ModelState["ViewModel.Name"]?.Errors?.Any() == true ? "border-red-500/60" : "")" />
                 <span asp-validation-for="ViewModel.Name" class="text-xs text-red-400"></span>
-            </div>
-
-            <!-- Aliases -->
-            <div>
-                <label asp-for="ViewModel.Aliases" class="block text-sm font-medium text-text-secondary mb-1">Aliases</label>
-                <textarea asp-for="ViewModel.Aliases" rows="2" placeholder="e.g. gpt-4o, claude-*"
-                          class="@inpCls font-mono text-sm @Html.Raw(ViewData.ModelState["ViewModel.Aliases"]?.Errors?.Any() == true ? "border-red-500/60" : "")"></textarea>
-                <p class="text-xs text-text-secondary mt-1">
-                    Other model names that route to this preset, comma-separated or one per line — for clients with a hardcoded model id.
-                    <code>*</code> matches anything (<code>claude-*</code>). Case-insensitive; a preset's own name always takes precedence.
-                </p>
-                <span asp-validation-for="ViewModel.Aliases" class="text-xs text-red-400"></span>
-            </div>
-
-            <!-- Fallback -->
-            <div>
-                <label asp-for="ViewModel.FallbackPresetId" class="block text-sm font-medium text-text-secondary mb-1">Fallback preset</label>
-                <select asp-for="ViewModel.FallbackPresetId" class="@selCls">
-                    <option value="">— None —</option>
-                    @foreach (var p in Model.FallbackCandidates.OrderBy(p => p.Name, StringComparer.OrdinalIgnoreCase))
-                    {
-                        var server = Model.Servers.FirstOrDefault(s => s.Id == p.ServerInstanceId)?.Name ?? "unknown server";
-                        <option value="@p.Id" selected="@(Model.ViewModel.FallbackPresetId == p.Id)">@p.Name (@server)</option>
-                    }
-                </select>
-                <p class="text-xs text-text-secondary mt-1">
-                    Serves this preset's requests when its server is errored, or overflows to it when this one is at capacity and the fallback is already loaded.
-                    Must be on a different server to take effect. Fallbacks chain.
-                </p>
-            </div>
-
-            <!-- Keep loaded -->
-            <div>
-                <label class="flex items-center gap-2 text-sm font-medium text-text-secondary">
-                    <input asp-for="ViewModel.KeepLoaded" type="checkbox" class="rounded border-gray-600/30 bg-cyber-bg-dark text-neon-magenta focus:ring-neon-magenta/30" />
-                    Keep loaded
-                </label>
-                <p class="text-xs text-text-secondary mt-1">
-                    While this preset is loaded, its server is never stopped automatically: not by the server's idle unload, and not to make room in its memory group.
-                    A request for a different preset on the same server still swaps it out.
-                </p>
-            </div>
-
-            <!-- Admission class -->
-            <div>
-                <label asp-for="ViewModel.AdmissionClass" class="block text-sm font-medium text-text-secondary mb-1">Placement</label>
-                <select asp-for="ViewModel.AdmissionClass" class="@selCls">
-                    <option value="@LR.Core.Models.ModelAdmissionClass.Resident">Resident — fits in VRAM, prewarm eligible</option>
-                    <option value="@LR.Core.Models.ModelAdmissionClass.Offload">Offload — host RAM, no prewarm</option>
-                    <option value="@LR.Core.Models.ModelAdmissionClass.Batch">Batch — start explicitly only</option>
-                </select>
-                <p class="text-xs text-text-secondary mt-1">
-                    Controls admission and automatic start. Batch presets are never cold-started by normal traffic.
-                </p>
-            </div>
-
-            <!-- Per-preset idle TTL -->
-            <div>
-                <label asp-for="ViewModel.IdleUnloadMinutes" class="block text-sm font-medium text-text-secondary mb-1">Idle unload override (minutes)</label>
-                <input asp-for="ViewModel.IdleUnloadMinutes" type="number" min="0" placeholder="Use server default" class="@inpCls" />
-                <p class="text-xs text-text-secondary mt-1">0 = never unload; empty = server TTL.</p>
-            </div>
-
-            <!-- Per-preset backend timeout -->
-            <div>
-                <label asp-for="ViewModel.BackendTimeoutSeconds" class="block text-sm font-medium text-text-secondary mb-1">Backend timeout override (seconds)</label>
-                <input asp-for="ViewModel.BackendTimeoutSeconds" type="number" min="0" placeholder="Use gateway default" class="@inpCls" />
-                <p class="text-xs text-text-secondary mt-1">0 or empty = gateway default. A replica pool uses the largest override.</p>
-            </div>
-
-            <!-- Memory estimate override -->
-            <div>
-                <label asp-for="ViewModel.MemoryEstimateMb" class="block text-sm font-medium text-text-secondary mb-1">Memory estimate (MB)</label>
-                <input asp-for="ViewModel.MemoryEstimateMb" type="number" min="0" placeholder="Estimated automatically" class="@inpCls" />
-                <p class="text-xs text-text-secondary mt-1">
-                    Device memory this preset uses once loaded, for the server's memory-group budget. Leave empty to estimate it from the model files and KV cache.
-                    The server's edit page shows the current estimate.
-                </p>
-                <span asp-validation-for="ViewModel.MemoryEstimateMb" class="text-xs text-red-400"></span>
             </div>
 
             <!-- Model -->
@@ -200,6 +137,90 @@
                     <p id="model-path-help" class="text-xs text-text-secondary mt-1"></p>
                 </div>
             </details>
+
+            <!-- Keep loaded -->
+            <div>
+                <label class="flex items-center gap-2 text-sm font-medium text-text-secondary">
+                    <input asp-for="ViewModel.KeepLoaded" type="checkbox" class="rounded border-gray-600/30 bg-cyber-bg-dark text-neon-magenta focus:ring-neon-magenta/30" />
+                    Keep loaded
+                </label>
+                <p class="text-xs text-text-secondary mt-1">
+                    While this preset is loaded, its server is never stopped automatically: not by the server's idle unload, and not to make room in its memory group.
+                    A request for a different preset on the same server still swaps it out.
+                </p>
+            </div>
+
+            <!-- Admission class -->
+            <div>
+                <label asp-for="ViewModel.AdmissionClass" class="block text-sm font-medium text-text-secondary mb-1">Placement</label>
+                <select asp-for="ViewModel.AdmissionClass" class="@selCls">
+                    <option value="@LR.Core.Models.ModelAdmissionClass.Resident">Resident — fits in VRAM, prewarm eligible</option>
+                    <option value="@LR.Core.Models.ModelAdmissionClass.Offload">Offload — host RAM, no prewarm</option>
+                    <option value="@LR.Core.Models.ModelAdmissionClass.Batch">Batch — start explicitly only</option>
+                </select>
+                <p class="text-xs text-text-secondary mt-1">
+                    Controls admission and automatic start. Batch presets are never cold-started by normal traffic.
+                </p>
+            </div>
+
+            <!-- Memory estimate override -->
+            <div>
+                <label asp-for="ViewModel.MemoryEstimateMb" class="block text-sm font-medium text-text-secondary mb-1">Memory estimate (MB)</label>
+                <input asp-for="ViewModel.MemoryEstimateMb" type="number" min="0" placeholder="Estimated automatically" class="@inpCls" />
+                <p class="text-xs text-text-secondary mt-1">
+                    Device memory this preset uses once loaded, for the server's memory-group budget. Leave empty to estimate it from the model files and KV cache.
+                    The server's edit page shows the current estimate.
+                </p>
+                <span asp-validation-for="ViewModel.MemoryEstimateMb" class="text-xs text-red-400"></span>
+            </div>
+
+            <!-- Advanced identity options (revealed by the Essentials/Advanced switch) -->
+            <div class="preset-advanced-section @(showAdvancedInitially ? "" : "hidden") space-y-4 pt-2 border-t border-gray-600/20">
+                <h3 class="text-sm font-semibold text-text-secondary uppercase tracking-wide">Advanced options</h3>
+
+                <!-- Aliases -->
+                <div>
+                    <label asp-for="ViewModel.Aliases" class="block text-sm font-medium text-text-secondary mb-1">Aliases</label>
+                    <textarea asp-for="ViewModel.Aliases" rows="2" placeholder="e.g. gpt-4o, claude-*"
+                              class="@inpCls font-mono text-sm @Html.Raw(ViewData.ModelState["ViewModel.Aliases"]?.Errors?.Any() == true ? "border-red-500/60" : "")"></textarea>
+                    <p class="text-xs text-text-secondary mt-1">
+                        Other model names that route to this preset, comma-separated or one per line — for clients with a hardcoded model id.
+                        <code>*</code> matches anything (<code>claude-*</code>). Case-insensitive; a preset's own name always takes precedence.
+                    </p>
+                    <span asp-validation-for="ViewModel.Aliases" class="text-xs text-red-400"></span>
+                </div>
+
+                <!-- Fallback -->
+                <div>
+                    <label asp-for="ViewModel.FallbackPresetId" class="block text-sm font-medium text-text-secondary mb-1">Fallback preset</label>
+                    <select asp-for="ViewModel.FallbackPresetId" class="@selCls">
+                        <option value="">— None —</option>
+                        @foreach (var p in Model.FallbackCandidates.OrderBy(p => p.Name, StringComparer.OrdinalIgnoreCase))
+                        {
+                            var server = Model.Servers.FirstOrDefault(s => s.Id == p.ServerInstanceId)?.Name ?? "unknown server";
+                            <option value="@p.Id" selected="@(Model.ViewModel.FallbackPresetId == p.Id)">@p.Name (@server)</option>
+                        }
+                    </select>
+                    <p class="text-xs text-text-secondary mt-1">
+                        Serves this preset's requests when its server is errored, or overflows to it when this one is at capacity and the fallback is already loaded.
+                        Must be on a different server to take effect. Fallbacks chain.
+                    </p>
+                </div>
+
+                <!-- Per-preset idle TTL -->
+                <div>
+                    <label asp-for="ViewModel.IdleUnloadMinutes" class="block text-sm font-medium text-text-secondary mb-1">Idle unload override (minutes)</label>
+                    <input asp-for="ViewModel.IdleUnloadMinutes" type="number" min="0" placeholder="Use server default" class="@inpCls" />
+                    <p class="text-xs text-text-secondary mt-1">0 = never unload; empty = server TTL.</p>
+                </div>
+
+                <!-- Per-preset backend timeout -->
+                <div>
+                    <label asp-for="ViewModel.BackendTimeoutSeconds" class="block text-sm font-medium text-text-secondary mb-1">Backend timeout override (seconds)</label>
+                    <input asp-for="ViewModel.BackendTimeoutSeconds" type="number" min="0" placeholder="Use gateway default" class="@inpCls" />
+                    <p class="text-xs text-text-secondary mt-1">0 or empty = gateway default. A replica pool uses the largest override.</p>
+                </div>
+            </div>
             <script>
                 (() => {
                     const helpByServer = @Html.Raw(modelPathHelpJson);
@@ -226,6 +247,43 @@
                     const help = document.getElementById('model-path-help');
                     const sectionByServer = @Html.Raw(sectionByServerJson);
                     const engineSections = new Set(@Html.Raw(engineSectionsJson));
+                    // Essentials/Advanced: advanced sections start hidden. They are collapsed with CSS
+                    // only — their inputs stay enabled so saved values still post. Inputs are disabled
+                    // solely for sections that don't apply to the selected server's engine.
+                    let advancedShown = @(showAdvancedInitially ? "true" : "false");
+
+                    const applyVisibility = () => {
+                        document.querySelectorAll('[id^="section-"]').forEach(el => {
+                            const engineOk = el.dataset.engineVisible !== 'false';
+                            const isAdvanced = el.classList.contains('preset-advanced-section');
+                            el.classList.toggle('hidden', !engineOk || (isAdvanced && !advancedShown));
+                        });
+                        document.querySelectorAll('.preset-advanced-section:not([id^="section-"])').forEach(el => {
+                            el.classList.toggle('hidden', !advancedShown);
+                        });
+                        document.querySelectorAll('.preset-nav-link').forEach(a => {
+                            const engineOk = a.dataset.engineVisible !== 'false';
+                            const isAdvanced = a.dataset.advanced === 'true';
+                            a.classList.toggle('hidden', !engineOk || (isAdvanced && !advancedShown));
+                        });
+                        const advGroup = document.getElementById('preset-nav-advanced-group');
+                        if (advGroup) {
+                            const anyVisible = Array.from(advGroup.querySelectorAll('.preset-nav-link'))
+                                .some(a => !a.classList.contains('hidden'));
+                            advGroup.classList.toggle('hidden', !advancedShown || !anyVisible);
+                        }
+                        document.querySelectorAll('[data-preset-advanced-toggle]').forEach(btn => {
+                            btn.setAttribute('aria-expanded', advancedShown ? 'true' : 'false');
+                            const label = btn.querySelector('[data-preset-advanced-label]');
+                            if (label) label.textContent = advancedShown ? 'Hide advanced settings' : 'Show advanced settings';
+                        });
+                    };
+
+                    window.__presetSetAdvanced = (show) => {
+                        advancedShown = !!show;
+                        applyVisibility();
+                    };
+
                     // Sections that don't apply to the selected server's engine are hidden (their
                     // values are kept and still saved, so switching back loses nothing). An engine
                     // with its own section shows just that one; llama.cpp shows every other section.
@@ -235,13 +293,16 @@
                         const own = sectionByServer[serverSelect.value] || '';
                         const visible = id => id === 'section-identity' || (own ? id === own : !engineSections.has(id));
                         document.querySelectorAll('[id^="section-"]').forEach(el => {
-                            const hidden = !visible(el.id);
-                            el.classList.toggle('hidden', hidden);
+                            const engineOk = visible(el.id);
+                            el.dataset.engineVisible = engineOk ? 'true' : 'false';
                             // Only the active engine's fields should post; this also lets the Transformers
                             // section reuse the typed context/sampling fields without duplicate names.
-                            el.querySelectorAll('input,select,textarea').forEach(input => input.disabled = hidden);
+                            el.querySelectorAll('input,select,textarea').forEach(input => input.disabled = !engineOk);
                         });
-                        document.querySelectorAll('.preset-nav-link').forEach(a => a.classList.toggle('hidden', !visible(a.dataset.section)));
+                        document.querySelectorAll('.preset-nav-link').forEach(a => {
+                            a.dataset.engineVisible = visible(a.dataset.section) ? 'true' : 'false';
+                        });
+                        applyVisibility();
 
                         // A vLLM model is a Hugging Face id (filled in by a recipe), so its library picker gives way
                         // to the plain model field. TensorFold takes either: a checkpoint from the library, or a repo id.
@@ -809,6 +870,7 @@
                 Use it for rules a small model needs stated up front. Leave empty to pass the prompt through unchanged.
             </p>
         </div>
+        </div>
 
         <!-- ==================== TENSORFOLD (TensorFold servers only) ==================== -->
         <div id="section-tensorfold" class="hidden bg-cyber-card rounded-xl p-6 border border-neon-cyan/10 space-y-6 scroll-mt-24">
@@ -1212,8 +1274,8 @@
         <div id="section-core" class="bg-cyber-card rounded-xl p-6 border border-neon-magenta/10 space-y-4 scroll-mt-24">
             <h2 class="text-lg font-semibold text-text-primary">Core Settings</h2>
 
-            <!-- Context Size & GPU Layers -->
-            <div class="grid grid-cols-2 gap-4">
+            <!-- Context Size, GPU Layers & Flash Attention -->
+            <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
                 <div>
                     <label asp-for="ViewModel.ContextSize" class="block text-sm font-medium text-text-secondary mb-1"></label>
                     <input asp-for="ViewModel.ContextSize" type="number" min="0" id="context-size-input"
@@ -1226,6 +1288,15 @@
                            placeholder="auto"
                            class="@inpCls" />
                 </div>
+                <div>
+                    <label asp-for="ViewModel.FlashAttention" class="block text-sm font-medium text-text-secondary mb-1"></label>
+                    <select asp-for="ViewModel.FlashAttention" id="flash-attention-select" class="@selCls">
+                        <option value="">— default (auto) —</option>
+                        <option value="on">on</option>
+                        <option value="off">off</option>
+                        <option value="auto">auto</option>
+                    </select>
+                </div>
             </div>
 
             <!-- VRAM Estimate -->
@@ -1236,63 +1307,6 @@
                 </div>
                 <div id="vram-breakdown" class="text-xs text-text-secondary space-y-0.5"></div>
                 <p id="vram-caveat" class="text-xs text-text-secondary italic pt-1"></p>
-            </div>
-
-            <!-- KV Cache Types -->
-            <div class="grid grid-cols-2 gap-4">
-                <div>
-                    <label asp-for="ViewModel.CacheTypeK" class="block text-sm font-medium text-text-secondary mb-1"></label>
-                    <select asp-for="ViewModel.CacheTypeK" id="cache-type-k-select" class="@selCls">
-                        <option value="">— default (f16) —</option>
-                        @foreach (var v in new[] { "f32", "f16", "bf16", "q8_0", "q4_0", "q4_1", "iq4_nl", "q5_0", "q5_1" })
-                        {
-                            <option value="@v">@v</option>
-                        }
-                    </select>
-                </div>
-                <div>
-                    <label asp-for="ViewModel.CacheTypeV" class="block text-sm font-medium text-text-secondary mb-1"></label>
-                    <select asp-for="ViewModel.CacheTypeV" id="cache-type-v-select" class="@selCls">
-                        <option value="">— default (f16) —</option>
-                        @foreach (var v in new[] { "f32", "f16", "bf16", "q8_0", "q4_0", "q4_1", "iq4_nl", "q5_0", "q5_1" })
-                        {
-                            <option value="@v">@v</option>
-                        }
-                    </select>
-                </div>
-            </div>
-
-            <!-- Flash Attention & Jinja -->
-            <div class="grid grid-cols-2 gap-4">
-                <div>
-                    <label asp-for="ViewModel.FlashAttention" class="block text-sm font-medium text-text-secondary mb-1"></label>
-                    <select asp-for="ViewModel.FlashAttention" id="flash-attention-select" class="@selCls">
-                        <option value="">— default (auto) —</option>
-                        <option value="on">on</option>
-                        <option value="off">off</option>
-                        <option value="auto">auto</option>
-                    </select>
-                </div>
-                <div>
-                    <label asp-for="ViewModel.Jinja" class="block text-sm font-medium text-text-secondary mb-1"></label>
-                    <select asp-for="ViewModel.Jinja" class="@selCls">
-                        <option value="">— default (enabled) —</option>
-                        <option value="True">enabled</option>
-                        <option value="False">disabled</option>
-                    </select>
-                </div>
-            </div>
-
-            <!-- Spec Type -->
-            <div>
-                <label asp-for="ViewModel.SpecType" class="block text-sm font-medium text-text-secondary mb-1"></label>
-                <label class="flex items-center gap-2 mb-2 text-sm text-text-secondary">
-                    <input type="checkbox" id="mtp-checkbox" class="rounded border-gray-600/30 bg-cyber-bg-dark text-neon-magenta focus:ring-neon-magenta/30" />
-                    Enable MTP (multi-token prediction)
-                </label>
-                <p class="text-xs text-text-secondary mb-2">Uses the model's built-in draft head for self-speculative decoding — no separate draft model file needed. Sets Spec Type to <code>draft-mtp</code> and Draft N Max (below) to 3.</p>
-                <input asp-for="ViewModel.SpecType" id="spec-type-input" placeholder="none, ngram-simple, draft-eagle3, ..."
-                       class="@inpCls" />
             </div>
         </div>
 
@@ -1350,7 +1364,7 @@
         </div>
 
         <!-- ==================== ADVANCED: Generation ==================== -->
-        <details id="section-generation" class="bg-cyber-card rounded-xl border border-gray-600/20 group scroll-mt-24">
+        <details id="section-generation" class="preset-advanced-section @(showAdvancedInitially ? "" : "hidden") bg-cyber-card rounded-xl border border-gray-600/20 group scroll-mt-24">
             <summary class="cursor-pointer px-6 py-4 text-lg font-semibold text-text-primary hover:text-neon-magenta transition-colors [&::-webkit-details-marker]:hidden flex items-center gap-2">
                 <svg class="w-5 h-5 group-open:rotate-90 transition-transform" aria-hidden="true" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7" /></svg>
                 Advanced: Generation
@@ -1402,7 +1416,7 @@
         </details>
 
         <!-- ==================== ADVANCED: GPU/Device ==================== -->
-        <details id="section-gpu" class="bg-cyber-card rounded-xl border border-gray-600/20 group scroll-mt-24">
+        <details id="section-gpu" class="preset-advanced-section @(showAdvancedInitially ? "" : "hidden") bg-cyber-card rounded-xl border border-gray-600/20 group scroll-mt-24">
             <summary class="cursor-pointer px-6 py-4 text-lg font-semibold text-text-primary hover:text-neon-magenta transition-colors [&::-webkit-details-marker]:hidden flex items-center gap-2">
                 <svg class="w-5 h-5 group-open:rotate-90 transition-transform" aria-hidden="true" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7" /></svg>
                 Advanced: GPU / Device
@@ -1491,12 +1505,35 @@
         </details>
 
         <!-- ==================== ADVANCED: Memory ==================== -->
-        <details id="section-memory" class="bg-cyber-card rounded-xl border border-gray-600/20 group scroll-mt-24">
+        <details id="section-memory" class="preset-advanced-section @(showAdvancedInitially ? "" : "hidden") bg-cyber-card rounded-xl border border-gray-600/20 group scroll-mt-24">
             <summary class="cursor-pointer px-6 py-4 text-lg font-semibold text-text-primary hover:text-neon-magenta transition-colors [&::-webkit-details-marker]:hidden flex items-center gap-2">
                 <svg class="w-5 h-5 group-open:rotate-90 transition-transform" aria-hidden="true" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7" /></svg>
                 Advanced: Memory
             </summary>
             <div class="px-6 pb-6 space-y-4">
+                <!-- KV Cache Types -->
+                <div class="grid grid-cols-2 gap-4">
+                    <div>
+                        <label asp-for="ViewModel.CacheTypeK" class="block text-sm font-medium text-text-secondary mb-1"></label>
+                        <select asp-for="ViewModel.CacheTypeK" id="cache-type-k-select" class="@selCls">
+                            <option value="">— default (f16) —</option>
+                            @foreach (var v in new[] { "f32", "f16", "bf16", "q8_0", "q4_0", "q4_1", "iq4_nl", "q5_0", "q5_1" })
+                            {
+                                <option value="@v">@v</option>
+                            }
+                        </select>
+                    </div>
+                    <div>
+                        <label asp-for="ViewModel.CacheTypeV" class="block text-sm font-medium text-text-secondary mb-1"></label>
+                        <select asp-for="ViewModel.CacheTypeV" id="cache-type-v-select" class="@selCls">
+                            <option value="">— default (f16) —</option>
+                            @foreach (var v in new[] { "f32", "f16", "bf16", "q8_0", "q4_0", "q4_1", "iq4_nl", "q5_0", "q5_1" })
+                            {
+                                <option value="@v">@v</option>
+                            }
+                        </select>
+                    </div>
+                </div>
                 <div class="grid grid-cols-2 gap-4">
                     <div>
                         <label asp-for="ViewModel.LoadMode" class="block text-sm font-medium text-text-secondary mb-1"></label>
@@ -1519,7 +1556,7 @@
         </details>
 
         <!-- ==================== ADVANCED: RoPE Scaling ==================== -->
-        <details id="section-rope" class="bg-cyber-card rounded-xl border border-gray-600/20 group scroll-mt-24">
+        <details id="section-rope" class="preset-advanced-section @(showAdvancedInitially ? "" : "hidden") bg-cyber-card rounded-xl border border-gray-600/20 group scroll-mt-24">
             <summary class="cursor-pointer px-6 py-4 text-lg font-semibold text-text-primary hover:text-neon-magenta transition-colors [&::-webkit-details-marker]:hidden flex items-center gap-2">
                 <svg class="w-5 h-5 group-open:rotate-90 transition-transform" aria-hidden="true" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7" /></svg>
                 Advanced: RoPE Scaling
@@ -1576,7 +1613,7 @@
         </details>
 
         <!-- ==================== ADVANCED: Sampling (Extended) ==================== -->
-        <details id="section-sampling-ext" class="bg-cyber-card rounded-xl border border-gray-600/20 group scroll-mt-24">
+        <details id="section-sampling-ext" class="preset-advanced-section @(showAdvancedInitially ? "" : "hidden") bg-cyber-card rounded-xl border border-gray-600/20 group scroll-mt-24">
             <summary class="cursor-pointer px-6 py-4 text-lg font-semibold text-text-primary hover:text-neon-magenta transition-colors [&::-webkit-details-marker]:hidden flex items-center gap-2">
                 <svg class="w-5 h-5 group-open:rotate-90 transition-transform" aria-hidden="true" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7" /></svg>
                 Advanced: Sampling (Extended)
@@ -1687,12 +1724,23 @@
         </details>
 
         <!-- ==================== ADVANCED: Speculative Decoding ==================== -->
-        <details id="section-speculative" class="bg-cyber-card rounded-xl border border-gray-600/20 group scroll-mt-24">
+        <details id="section-speculative" class="preset-advanced-section @(showAdvancedInitially ? "" : "hidden") bg-cyber-card rounded-xl border border-gray-600/20 group scroll-mt-24">
             <summary class="cursor-pointer px-6 py-4 text-lg font-semibold text-text-primary hover:text-neon-magenta transition-colors [&::-webkit-details-marker]:hidden flex items-center gap-2">
                 <svg class="w-5 h-5 group-open:rotate-90 transition-transform" aria-hidden="true" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7" /></svg>
                 Advanced: Speculative Decoding
             </summary>
             <div class="px-6 pb-6 space-y-4">
+                <!-- Spec Type -->
+                <div>
+                    <label asp-for="ViewModel.SpecType" class="block text-sm font-medium text-text-secondary mb-1"></label>
+                    <label class="flex items-center gap-2 mb-2 text-sm text-text-secondary">
+                        <input type="checkbox" id="mtp-checkbox" class="rounded border-gray-600/30 bg-cyber-bg-dark text-neon-magenta focus:ring-neon-magenta/30" />
+                        Enable MTP (multi-token prediction)
+                    </label>
+                    <p class="text-xs text-text-secondary mb-2">Uses the model's built-in draft head for self-speculative decoding — no separate draft model file needed. Sets Spec Type to <code>draft-mtp</code> and Draft N Max (below) to 3.</p>
+                    <input asp-for="ViewModel.SpecType" id="spec-type-input" placeholder="none, ngram-simple, draft-eagle3, ..."
+                           class="@inpCls" />
+                </div>
                 <div>
                     <label asp-for="ViewModel.SpecDraftModelId" class="block text-sm font-medium text-text-secondary mb-1">Draft Model</label>
                     <select asp-for="ViewModel.SpecDraftModelId" id="spec-draft-model-select" class="@selCls">
@@ -1779,7 +1827,7 @@
         </details>
 
         <!-- ==================== ADVANCED: Server ==================== -->
-        <details id="section-server" class="bg-cyber-card rounded-xl border border-gray-600/20 group scroll-mt-24">
+        <details id="section-server" class="preset-advanced-section @(showAdvancedInitially ? "" : "hidden") bg-cyber-card rounded-xl border border-gray-600/20 group scroll-mt-24">
             <summary class="cursor-pointer px-6 py-4 text-lg font-semibold text-text-primary hover:text-neon-magenta transition-colors [&::-webkit-details-marker]:hidden flex items-center gap-2">
                 <svg class="w-5 h-5 group-open:rotate-90 transition-transform" aria-hidden="true" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7" /></svg>
                 Advanced: Server
@@ -1862,7 +1910,7 @@
         </details>
 
         <!-- ==================== ADVANCED: Reasoning ==================== -->
-        <details id="section-reasoning" class="bg-cyber-card rounded-xl border border-gray-600/20 group scroll-mt-24">
+        <details id="section-reasoning" class="preset-advanced-section @(showAdvancedInitially ? "" : "hidden") bg-cyber-card rounded-xl border border-gray-600/20 group scroll-mt-24">
             <summary class="cursor-pointer px-6 py-4 text-lg font-semibold text-text-primary hover:text-neon-magenta transition-colors [&::-webkit-details-marker]:hidden flex items-center gap-2">
                 <svg class="w-5 h-5 group-open:rotate-90 transition-transform" aria-hidden="true" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7" /></svg>
                 Advanced: Reasoning
@@ -1923,7 +1971,7 @@
         </details>
 
         <!-- ==================== ADVANCED: Multimodal ==================== -->
-        <details id="section-multimodal" class="bg-cyber-card rounded-xl border border-gray-600/20 group scroll-mt-24">
+        <details id="section-multimodal" class="preset-advanced-section @(showAdvancedInitially ? "" : "hidden") bg-cyber-card rounded-xl border border-gray-600/20 group scroll-mt-24">
             <summary class="cursor-pointer px-6 py-4 text-lg font-semibold text-text-primary hover:text-neon-magenta transition-colors [&::-webkit-details-marker]:hidden flex items-center gap-2">
                 <svg class="w-5 h-5 group-open:rotate-90 transition-transform" aria-hidden="true" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7" /></svg>
                 Advanced: Multimodal
@@ -2014,7 +2062,7 @@
         </details>
 
         <!-- ==================== ADVANCED: LoRA ==================== -->
-        <details id="section-lora" class="bg-cyber-card rounded-xl border border-gray-600/20 group scroll-mt-24">
+        <details id="section-lora" class="preset-advanced-section @(showAdvancedInitially ? "" : "hidden") bg-cyber-card rounded-xl border border-gray-600/20 group scroll-mt-24">
             <summary class="cursor-pointer px-6 py-4 text-lg font-semibold text-text-primary hover:text-neon-magenta transition-colors [&::-webkit-details-marker]:hidden flex items-center gap-2">
                 <svg class="w-5 h-5 group-open:rotate-90 transition-transform" aria-hidden="true" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7" /></svg>
                 Advanced: LoRA &amp; Control Vectors
@@ -2062,7 +2110,7 @@
         </details>
 
         <!-- ==================== ADVANCED: Server Behavior & Endpoints ==================== -->
-        <details id="section-behavior" class="bg-cyber-card rounded-xl border border-gray-600/20 group scroll-mt-24">
+        <details id="section-behavior" class="preset-advanced-section @(showAdvancedInitially ? "" : "hidden") bg-cyber-card rounded-xl border border-gray-600/20 group scroll-mt-24">
             <summary class="cursor-pointer px-6 py-4 text-lg font-semibold text-text-primary hover:text-neon-magenta transition-colors [&::-webkit-details-marker]:hidden flex items-center gap-2">
                 <svg class="w-5 h-5 group-open:rotate-90 transition-transform" aria-hidden="true" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7" /></svg>
                 Advanced: Server Behavior &amp; Endpoints
@@ -2263,7 +2311,7 @@
         </details>
 
         <!-- ==================== ADVANCED: Security & CORS ==================== -->
-        <details id="section-security" class="bg-cyber-card rounded-xl border border-gray-600/20 group scroll-mt-24">
+        <details id="section-security" class="preset-advanced-section @(showAdvancedInitially ? "" : "hidden") bg-cyber-card rounded-xl border border-gray-600/20 group scroll-mt-24">
             <summary class="cursor-pointer px-6 py-4 text-lg font-semibold text-text-primary hover:text-neon-magenta transition-colors [&::-webkit-details-marker]:hidden flex items-center gap-2">
                 <svg class="w-5 h-5 group-open:rotate-90 transition-transform" aria-hidden="true" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7" /></svg>
                 Advanced: Security &amp; CORS
@@ -2311,7 +2359,7 @@
         </details>
 
         <!-- ==================== ADVANCED: Logging ==================== -->
-        <details id="section-logging" class="bg-cyber-card rounded-xl border border-gray-600/20 group scroll-mt-24">
+        <details id="section-logging" class="preset-advanced-section @(showAdvancedInitially ? "" : "hidden") bg-cyber-card rounded-xl border border-gray-600/20 group scroll-mt-24">
             <summary class="cursor-pointer px-6 py-4 text-lg font-semibold text-text-primary hover:text-neon-magenta transition-colors [&::-webkit-details-marker]:hidden flex items-center gap-2">
                 <svg class="w-5 h-5 group-open:rotate-90 transition-transform" aria-hidden="true" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7" /></svg>
                 Advanced: Logging
@@ -2380,12 +2428,21 @@
         </details>
 
         <!-- ==================== ADVANCED: Chat Template ==================== -->
-        <details id="section-chat-template" class="bg-cyber-card rounded-xl border border-gray-600/20 group scroll-mt-24">
+        <details id="section-chat-template" class="preset-advanced-section @(showAdvancedInitially ? "" : "hidden") bg-cyber-card rounded-xl border border-gray-600/20 group scroll-mt-24">
             <summary class="cursor-pointer px-6 py-4 text-lg font-semibold text-text-primary hover:text-neon-magenta transition-colors [&::-webkit-details-marker]:hidden flex items-center gap-2">
                 <svg class="w-5 h-5 group-open:rotate-90 transition-transform" aria-hidden="true" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7" /></svg>
                 Advanced: Chat Template
             </summary>
             <div class="px-6 pb-6 space-y-4">
+                <div>
+                    <label asp-for="ViewModel.Jinja" class="block text-sm font-medium text-text-secondary mb-1"></label>
+                    <select asp-for="ViewModel.Jinja" class="@selCls">
+                        <option value="">— default (enabled) —</option>
+                        <option value="True">enabled</option>
+                        <option value="False">disabled</option>
+                    </select>
+                    <p class="text-xs text-text-secondary mt-1">Use the model's embedded Jinja chat template instead of llama.cpp's built-in templates.</p>
+                </div>
                 <div>
                     <label asp-for="ViewModel.ChatTemplate" class="block text-sm font-medium text-text-secondary mb-1"></label>
                     <input asp-for="ViewModel.ChatTemplate" placeholder="chatml, deepseek, llama3, ..."
