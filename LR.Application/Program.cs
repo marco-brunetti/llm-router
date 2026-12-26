@@ -24,13 +24,6 @@ using LR.Application.Agents;
 CultureInfo.DefaultThreadCurrentCulture = CultureInfo.InvariantCulture;
 CultureInfo.DefaultThreadCurrentUICulture = CultureInfo.InvariantCulture;
 
-// Launched from a staged release by AppUpdateService to swap in the new files and restart the
-// service — runs instead of the web host.
-if (OperatingSystem.IsWindows() && args.Length > 0 && args[0] == UpdateApplyCommand.Flag)
-{
-    return UpdateApplyCommand.Run(args);
-}
-
 // `--migrate-only` prepares a database (schema + the AgentSettings row) and exits without
 // binding a port or reconciling wrappers. It is used by the site installer's database phase.
 // Strip it before the host builder parses the command line (a bare `--flag` has no value pair).
@@ -47,7 +40,7 @@ var builder = WebApplication.CreateBuilder(args);
 // otherwise default to C:\Windows\System32) and swaps in a service-aware lifetime.
 builder.Host.UseWindowsService(options =>
 {
-    options.ServiceName = AppUpdateService.DefaultServiceName;
+    options.ServiceName = "LLMRouter";
 });
 
 if (OperatingSystem.IsWindows())
@@ -256,14 +249,10 @@ builder.Services.AddHostedService<LR.Application.Services.ModelTransferLogServic
 builder.Services.AddHostedService<LR.Application.Services.IdleUnloadService>();
 builder.Services.AddHostedService<LR.Application.Services.ServerDrainService>();
 
-// Router-wide SYCL keep-alive for headless Intel GPUs on Windows (opt-in, from the Devices page).
-// Singleton + hosted so the Devices page can read its status and trigger a re-check.
+// Router-wide SYCL keep-alive for headless Intel GPUs on Windows (opt-in via settings).
 builder.Services.AddSingleton<ISyclKeepAliveSettingsService, SyclKeepAliveSettingsService>();
 builder.Services.AddSingleton<LR.Application.Services.SyclKeepAliveService>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<LR.Application.Services.SyclKeepAliveService>());
-
-// Self-update from the router's GitHub releases (Singleton — holds check/download state)
-builder.Services.AddSingleton<AppUpdateService>();
 
 // --- Remote agents (LR.Agent on other machines: backends, engines and models there) ---
 // The connection manager holds every live agent WebSocket and is also the remote wrapper

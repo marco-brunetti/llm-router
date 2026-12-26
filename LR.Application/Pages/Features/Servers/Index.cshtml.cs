@@ -5,27 +5,20 @@ using Microsoft.AspNetCore.Mvc.RazorPages;
 
 namespace LR.Application.Pages.Features.Servers;
 
+/// <summary>
+/// The server list lives on the Dashboard now. This route only keeps the POST helpers the
+/// Dashboard card actions call (start command preview, delete) and redirects GETs to "/".
+/// </summary>
 public class ServersListModel : PageModel
 {
     private readonly IServerManager _serverManager;
-    private readonly LR.Core.Data.LRDbContext _context;
 
-    public IReadOnlyList<Core.Models.ServerInstance> Servers { get; set; } = new List<Core.Models.ServerInstance>();
-
-    /// <summary>Names of the remote agents servers run on, by agent id.</summary>
-    public Dictionary<Guid, string> AgentNames { get; set; } = new();
-
-    public ServersListModel(IServerManager serverManager, LR.Core.Data.LRDbContext context)
+    public ServersListModel(IServerManager serverManager)
     {
         _serverManager = serverManager;
-        _context = context;
     }
 
-    public void OnGet()
-    {
-        Servers = _serverManager.GetAllInstances();
-        AgentNames = _context.RemoteAgents.Select(a => new { a.Id, a.Name }).ToDictionary(a => a.Id, a => a.Name);
-    }
+    public IActionResult OnGet() => Redirect("/");
 
     [BindProperty(SupportsGet = true)]
     public Guid? InstanceId { get; set; }
@@ -59,4 +52,3 @@ public class ServersListModel : PageModel
         return new OkResult();
     }
 }
-

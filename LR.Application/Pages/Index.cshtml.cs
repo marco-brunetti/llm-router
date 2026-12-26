@@ -23,6 +23,9 @@ public class DashboardModel : PageModel
 
     public IReadOnlyList<ServerInstance> Servers { get; set; } = new List<ServerInstance>();
 
+    /// <summary>Names of the remote agents servers run on, by agent id.</summary>
+    public Dictionary<Guid, string> AgentNames { get; set; } = new();
+
     /// <summary>
     /// Name of each server's active preset, keyed by preset ID — <see cref="IServerManager.GetAllInstances"/>
     /// doesn't populate the ActivePreset navigation, so this is fetched separately for display.
@@ -88,6 +91,9 @@ public class DashboardModel : PageModel
     public async Task OnGetAsync()
     {
         Servers = _serverManager.GetAllInstances();
+        AgentNames = await _context.RemoteAgents.AsNoTracking()
+            .Select(a => new { a.Id, a.Name })
+            .ToDictionaryAsync(a => a.Id, a => a.Name);
 
         var activePresetIds = Servers
             .Where(s => s.ActivePresetId.HasValue)

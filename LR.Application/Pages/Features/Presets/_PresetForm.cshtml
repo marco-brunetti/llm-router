@@ -51,7 +51,7 @@
                     key = p.SettingKey,
                     label = p.Label,
                     sourceRepo = p.SourceRepo,
-                    sourceUrl = LR.Application.Pages.Features.Models.ModelsHuggingFaceModel.BrowseRepoUrl(p.SourceRepo, p.SourceFormat),
+                    sourceUrl = LR.Application.Pages.Features.Models.HuggingFaceLinks.RepoUrl(p.SourceRepo, p.SourceFormat),
                     hint = p.Hint,
                 }),
             }),
@@ -413,7 +413,6 @@
                 <div>
                     <div class="flex items-center justify-between gap-2 mb-1">
                         <label for="vllm-saved-recipe" class="block text-sm font-medium text-text-secondary">Start from a saved recipe</label>
-                        <a href="/Features/Models/Vllm" class="text-xs text-neon-cyan hover:underline" target="_blank" rel="noopener">Manage vLLM models and recipes</a>
                     </div>
                     <select id="vllm-saved-recipe" class="@selCls text-sm">
                         <option value="">Loading saved recipes…</option>

@@ -4,6 +4,8 @@
     ViewData["Title"] = "Dashboard";
 }
 
+<form id="csrf-form" hidden>@Html.AntiForgeryToken()</form>
+
 <!-- Page intro -->
 <div class="flex items-center justify-between mb-6">
     <p class="text-text-secondary">Overview of your inference fleet and traffic.</p>
@@ -170,6 +172,14 @@
                               else if (server.Status == ServerStatus.Reconnecting) { <text>bg-blue-400 animate-pulse</text> }
                               else { <text>bg-gray-500</text> }"></span>
                     <h3 class="text-lg font-semibold text-text-primary truncate" title="@server.Name">@server.Name</h3>
+                    @if (server.AgentId is { } agentId)
+                    {
+                        <a href="/Features/Agents/Detail?id=@agentId" class="text-xs px-2 py-0.5 rounded-full border border-neon-magenta/30 text-neon-magenta bg-neon-magenta/10 hover:bg-neon-magenta/20 shrink-0" title="Runs on this agent">@(Model.AgentNames.GetValueOrDefault(agentId) ?? "agent")</a>
+                    }
+                    @if (!server.IsEnabled)
+                    {
+                        <span class="text-xs px-2 py-0.5 rounded-full border border-yellow-500/40 text-yellow-400 bg-yellow-500/10 shrink-0" title="@server.DisabledReason">Disabled</span>
+                    }
                     @if (server.LastErrorMessage != null)
                     {
                         <span class="cursor-help text-neon-red shrink-0" tabindex="0" role="img" aria-label="Last error: @(server.LastErrorMessage) at @(server.LastErrorTime?.ToString("yyyy-MM-dd HH:mm:ss")) UTC" title="Last error: @(server.LastErrorMessage)&#10;@(server.LastErrorTime?.ToString("yyyy-MM-dd HH:mm:ss")) UTC">
@@ -270,8 +280,15 @@
             <div id="progress-msg-@server.Id" class="mb-3 text-xs text-yellow-400 hidden"></div>
 
             <!-- Actions -->
-            <div class="flex items-center gap-2">
-                @if (server.Status != ServerStatus.Running)
+            <div class="flex flex-wrap items-center gap-2">
+                @if (!server.IsEnabled)
+                {
+                    <button type="button" onclick="setServerEnabled('@server.Id', true, false)"
+                            class="px-3 py-1.5 rounded-lg bg-neon-green/10 text-neon-green border border-neon-green/20 hover:bg-neon-green/20 transition-all text-xs font-medium">
+                        Enable
+                    </button>
+                }
+                else if (server.Status != ServerStatus.Running)
                 {
                     <button onclick="startServer('@server.Id')" id="btn-start-@server.Id"
                             class="px-3 py-1.5 rounded-lg bg-neon-green/10 text-neon-green border border-neon-green/20 hover:bg-neon-green/20 transition-all text-xs font-medium flex items-center gap-1">
@@ -291,7 +308,15 @@
                 <a href="/Features/Servers/Detail?id=@server.Id" class="px-3 py-1.5 rounded-lg bg-gray-700/30 text-text-primary border border-gray-600/20 hover:bg-gray-700/50 transition-all text-xs font-medium">
                     Details
                 </a>
+                @if (server.IsEnabled)
+                {
+                    <button type="button" onclick="setServerEnabled('@server.Id', false, false)" class="px-2 py-1 text-xs text-yellow-400 hover:text-yellow-300 transition-colors" title="Block new inference; keep the process running">Disable</button>
+                    <button type="button" onclick="setServerEnabled('@server.Id', false, true)" class="px-2 py-1 text-xs text-yellow-400 hover:text-yellow-300 transition-colors" title="Block new inference and stop after in-flight work drains">Disable &amp; stop</button>
+                }
+                <button type="button" onclick="toggleServerCommand('@server.Id')" id="btn-cmd-@server.Id" class="px-2 py-1 text-xs text-text-secondary hover:text-neon-cyan transition-colors" aria-expanded="false" title="Show start command">Command</button>
+                <button type="button" onclick="deleteServer(this)" data-id="@server.Id" data-name="@server.Name" class="px-2 py-1 text-xs text-neon-red hover:text-neon-red/80 transition-colors" title="Delete server">Delete</button>
             </div>
+            <div id="cmd-panel-@server.Id" class="mt-3 hidden"></div>
         </div>
     }
 </div>
@@ -733,6 +758,89 @@
         } catch (err) {
             alert('Error stopping server: ' + err.message);
         }
+    };
+
+    window.setServerEnabled = async function(instanceId, enabled, stop) {
+        let reason = '';
+        if (!enabled) {
+            reason = prompt('Reason (optional):', stop ? 'Keeping the GPU free' : '') || '';
+            if (stop && !confirm('Block new inference and stop this server after in-flight work drains?')) return;
+        }
+        try {
+            const response = await fetch('/Features/Servers/Actions', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+                body: new URLSearchParams({
+                    InstanceId: instanceId,
+                    Command: enabled ? 'Enable' : (stop ? 'DisableStop' : 'Disable'),
+                    Reason: reason
+                })
+            });
+            const result = await response.json();
+            if (result.success) location.reload();
+            else alert(result.message);
+        } catch (err) {
+            alert('Error updating server: ' + err.message);
+        }
+    };
+
+    window.deleteServer = async function(btn) {
+        const id = btn.dataset.id, name = btn.dataset.name;
+        if (!confirm(`Delete server "${name}"? Its presets, logs and stats are deleted too. This cannot be undone.`)) return;
+        const token = document.querySelector('#csrf-form input[name="__RequestVerificationToken"]')?.value || '';
+        try {
+            const resp = await fetch('/Features/Servers/Index?handler=Delete&instanceId=' + id, {
+                method: 'POST',
+                headers: { 'RequestVerificationToken': token }
+            });
+            if (resp.ok) location.reload();
+            else alert('Delete failed: ' + (await resp.text() || resp.status));
+        } catch (e) {
+            alert('Delete failed: ' + e.message);
+        }
+    };
+
+    function escapeHtml(str) {
+        const div = document.createElement('div');
+        div.textContent = str;
+        return div.innerHTML;
+    }
+
+    window.toggleServerCommand = async function(instanceId) {
+        const panel = document.getElementById('cmd-panel-' + instanceId);
+        const btn = document.getElementById('btn-cmd-' + instanceId);
+        if (!panel) return;
+        const opening = panel.classList.contains('hidden');
+        panel.classList.toggle('hidden', !opening);
+        if (btn) btn.setAttribute('aria-expanded', opening ? 'true' : 'false');
+        if (!opening || panel.dataset.loaded === 'true') return;
+
+        panel.innerHTML = '<p class="text-text-secondary text-xs">Loading…</p>';
+        try {
+            const token = document.querySelector('#csrf-form input[name="__RequestVerificationToken"]')?.value || '';
+            const response = await fetch('/Features/Servers/Index?handler=GetStartCommand&instanceId=' + instanceId, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'RequestVerificationToken': token }
+            });
+            const result = await response.json();
+            if (result.command) {
+                panel.dataset.loaded = 'true';
+                panel.innerHTML = '<p class="text-xs text-text-secondary mb-2">Start command:</p><div class="relative"><pre id="start-cmd-' + instanceId + '" class="bg-cyber-bg-dark rounded-lg p-3 border border-gray-600/30 text-xs font-mono text-text-primary overflow-x-auto whitespace-pre-wrap break-all max-h-48 overflow-y-auto"><code>' + escapeHtml(result.command) + '</code></pre><button type="button" onclick="copyServerCommand(\'' + instanceId + '\')" class="absolute top-2 right-2 px-2 py-1 rounded-md bg-gray-700/50 text-text-secondary hover:text-neon-cyan hover:bg-gray-600/50 transition-all text-xs">Copy</button></div>';
+            } else {
+                panel.innerHTML = '<p class="text-text-secondary text-xs">No active preset configured for this server.</p>';
+            }
+        } catch (e) {
+            panel.innerHTML = '<p class="text-neon-red text-xs">Failed to load command: ' + escapeHtml(e.message) + '</p>';
+        }
+    };
+
+    window.copyServerCommand = function(instanceId) {
+        const el = document.getElementById('start-cmd-' + instanceId);
+        if (!el) return;
+        navigator.clipboard.writeText(el.textContent || '').then(() => {
+            const btn = el.parentElement.querySelector('button');
+            if (btn) { const orig = btn.textContent; btn.textContent = 'Copied!'; setTimeout(() => { btn.textContent = orig; }, 1500); }
+        });
     };
 
     // Connect SignalR on page load

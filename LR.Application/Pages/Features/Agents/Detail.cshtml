@@ -185,7 +185,7 @@
                             var progress = Model.ProgressOf(b.Id);
                             <tr class="border-b border-gray-700/20 align-top">
                                 <td class="py-2">
-                                    <a href="/Features/Engines/Detail?id=@b.Id" class="text-text-primary hover:text-neon-cyan">@b.Name</a>
+                                    <span class="text-text-primary">@b.Name</span>
                                     <div class="text-xs text-text-secondary">@AgentDetailModel.EngineName(b.Engine) · @b.BackendType · @(b.VersionTag ?? "?") · @AgentsIndexModel.FormatBytes(b.SizeBytes)</div>
                                 </td>
                                 <td class="py-2">
@@ -245,7 +245,7 @@
                 </select>
                 <input id="srcRef" placeholder="Git ref (empty = recipe default)" class="@input font-mono" aria-label="Git ref" />
                 <button type="button" onclick="buildSource()" class="px-4 py-2 rounded-lg bg-neon-cyan/10 text-neon-cyan border border-neon-cyan/30 hover:bg-neon-cyan/20 transition-all text-sm font-medium">Compile on @a.Name</button>
-                <p class="text-xs text-gray-500">Needs git, CMake and a compiler toolchain on the agent. Recipes are edited on the <a href="/Features/Engines/Index" class="underline hover:text-neon-cyan">Engines</a> page.</p>
+                <p class="text-xs text-gray-500">Needs git, CMake and a compiler toolchain on the agent.</p>
             </div>
         </div>
     </section>
