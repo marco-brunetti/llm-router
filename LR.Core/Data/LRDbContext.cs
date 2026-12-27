@@ -30,6 +30,7 @@ public class LRDbContext : DbContext
     public DbSet<Models.AgentSettings> AgentSettings => Set<Models.AgentSettings>();
     public DbSet<Models.PendingAgentClaim> PendingAgentClaims => Set<Models.PendingAgentClaim>();
     public DbSet<Models.AgentHandoffCode> AgentHandoffCodes => Set<Models.AgentHandoffCode>();
+    public DbSet<Models.PendingAgentTakeover> PendingAgentTakeovers => Set<Models.PendingAgentTakeover>();
     public DbSet<Models.VllmModel> VllmModels => Set<Models.VllmModel>();
     public DbSet<Models.VllmRecipe> VllmRecipes => Set<Models.VllmRecipe>();
     public DbSet<Models.DiscoveryExclusion> DiscoveryExclusions => Set<Models.DiscoveryExclusion>();
@@ -75,6 +76,11 @@ public class LRDbContext : DbContext
         {
             entity.ToTable("AgentHandoffCodes");
             entity.HasIndex(e => e.CodeHash).IsUnique();
+        });
+        modelBuilder.Entity<Models.PendingAgentTakeover>(entity =>
+        {
+            entity.ToTable("PendingAgentTakeovers");
+            entity.HasIndex(e => e.AgentId);
         });
 
         // ServerInstance configurations

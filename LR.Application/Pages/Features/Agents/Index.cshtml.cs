@@ -27,6 +27,7 @@ public class AgentsIndexModel : PageModel
 
     public List<AgentRow> Agents { get; private set; } = new();
     public List<PendingClaimRow> PendingClaims { get; private set; } = new();
+    public List<PendingTakeoverRow> PendingTakeovers { get; private set; } = new();
     public string RouterUrl { get; private set; } = string.Empty;
     public string RouterName { get; private set; } = string.Empty;
     public string? PublicUrl { get; private set; }
@@ -66,6 +67,20 @@ public class AgentsIndexModel : PageModel
             pending = pending.Where(c => c.ExpiresAt > now).ToList();
         }
         var agentNames = agents.ToDictionary(a => a.Id, a => a.Name);
+        var takeovers = await _context.PendingAgentTakeovers
+            .Where(t => t.Status == PendingAgentTakeoverStatus.Pending)
+            .OrderByDescending(t => t.CreatedAt)
+            .ToListAsync();
+        var expiredTakeovers = takeovers.Where(t => t.ExpiresAt <= now).ToList();
+        if (expiredTakeovers.Count > 0)
+        {
+            foreach (var t in expiredTakeovers) { t.Status = PendingAgentTakeoverStatus.Expired; t.DecidedAt = now; }
+            await _context.SaveChangesAsync();
+            takeovers = takeovers.Where(t => t.ExpiresAt > now).ToList();
+        }
+        PendingTakeovers = takeovers.Select(t => new PendingTakeoverRow(
+            t,
+            agentNames.TryGetValue(t.AgentId, out var name) ? name : "node")).ToList();
         PendingClaims = pending.Select(c =>
         {
             AgentWorkloadSummary? workload = null;
@@ -140,3 +155,4 @@ public sealed record AgentRow(
 }
 
 public sealed record PendingClaimRow(PendingAgentClaim Claim, string NodeName, AgentWorkloadSummary? Workload);
+public sealed record PendingTakeoverRow(PendingAgentTakeover Request, string NodeName);

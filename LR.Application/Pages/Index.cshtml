@@ -364,17 +364,19 @@
             <a id="nodeUnavailableNodeLink" href="/Features/Agents/Index" class="inline-flex items-center gap-1 text-neon-cyan hover:underline">Open node page →</a>
         </div>
         <div id="nodeUnavailableStandby" class="hidden space-y-2">
-            <p><strong id="nodeUnavailableTargetName"></strong> is currently using this node. You can start servers there directly, or move the node back to this main:</p>
-            <ol class="list-decimal list-inside space-y-1 text-text-secondary">
-                <li>Copy the handoff code below.</li>
-                <li>Open <a id="nodeUnavailableTargetLink" href="#" target="_blank" rel="noopener" class="text-neon-cyan hover:underline"></a> → <strong>Nodes</strong> → this node → <strong>Move to another router</strong>, paste the code and confirm.</li>
-                <li>Come back here and approve the <strong>node is busy</strong> prompt on Nodes. The node will reconnect and Start will work.</li>
-            </ol>
-            <div class="flex gap-2">
-                <textarea id="nodeUnavailableCode" readonly rows="3" class="flex-1 rounded-lg border border-gray-600/30 bg-cyber-bg-dark p-2 font-mono text-xs outline-none resize-none" placeholder="Generating handoff code…"></textarea>
-                <button type="button" onclick="copyUnavailableCode(this)" class="px-3 py-2 rounded-lg bg-neon-cyan/10 text-neon-cyan border border-neon-cyan/30 hover:bg-neon-cyan/20 text-xs font-medium">Copy code</button>
+            <p><strong id="nodeUnavailableTargetName"></strong> is currently using this node. You can <a id="nodeUnavailableTargetLink" href="#" target="_blank" rel="noopener" class="text-neon-cyan hover:underline">start servers there directly</a>, or ask it to hand the node back.</p>
+            <p class="text-xs text-text-secondary">
+                A takeover request asks <strong id="nodeUnavailableTargetName2"></strong> to confirm disconnecting this node from that main.
+                After approval it stops running servers/jobs cleanly and reconnects here automatically — no code copying needed.
+            </p>
+            <div class="flex items-center gap-2 flex-wrap">
+                <button type="button" id="nodeUnavailableRequestBtn" onclick="requestNodeTakeover()"
+                        class="px-3 py-2 rounded-lg bg-neon-green/10 text-neon-green border border-neon-green/20 hover:bg-neon-green/20 transition-all text-xs font-medium">
+                    Request node from <span id="nodeUnavailableTargetName3"></span>
+                </button>
+                <a id="nodeUnavailableTargetLink2" href="#" target="_blank" rel="noopener" class="text-xs text-neon-cyan hover:underline">Open target dashboard →</a>
             </div>
-            <p id="nodeUnavailableStatus" class="text-xs text-text-secondary"></p>
+            <p id="nodeUnavailableStatus" class="text-xs text-text-secondary" role="status"></p>
         </div>
         <div id="nodeUnavailableMoving" class="hidden">
             <p>The node is currently moving to another main. Wait for it to come online there, or for the move to settle.</p>
@@ -740,12 +742,17 @@
         return document.querySelector('#csrf-form input[name="__RequestVerificationToken"]')?.value || '';
     }
 
-    window.openNodeUnavailable = async function (btn) {
+    let unavailableContext = null;
+    let unavailablePoll = null;
+
+    window.openNodeUnavailable = function (btn) {
         const modal = document.getElementById('nodeUnavailableModal');
         const state = btn.dataset.nodeState || 'Offline';
         const targetName = btn.dataset.targetName || 'another main';
         const targetUrl = btn.dataset.targetUrl || '';
         const agentId = btn.dataset.agentId || '';
+        unavailableContext = { agentId, targetName, targetUrl, expiresAt: 0 };
+        if (unavailablePoll) { clearInterval(unavailablePoll); unavailablePoll = null; }
         document.getElementById('nodeUnavailableTitle').textContent = btn.dataset.nodeLabel || 'Node unavailable';
         document.getElementById('nodeUnavailableReason').textContent = btn.dataset.nodeReason || '';
         document.getElementById('nodeUnavailableOffline').classList.toggle('hidden', state !== 'Offline');
@@ -753,37 +760,23 @@
         document.getElementById('nodeUnavailableMoving').classList.toggle('hidden', state !== 'Moving');
         document.getElementById('nodeUnavailableNodeLink').href = agentId ? '/Features/Agents/Detail?id=' + agentId : '/Features/Agents/Index';
         document.getElementById('nodeUnavailableDetails').href = agentId ? '/Features/Agents/Detail?id=' + agentId : '/Features/Agents/Index';
-        const targetLink = document.getElementById('nodeUnavailableTargetLink');
-        const targetNameEl = document.getElementById('nodeUnavailableTargetName');
         if (state === 'Standby') {
-            targetNameEl.textContent = targetName;
-            if (targetUrl) {
-                targetLink.href = targetUrl;
-                targetLink.textContent = targetUrl;
-                targetLink.classList.remove('hidden');
-            } else {
-                targetLink.classList.add('hidden');
+            for (const id of ['nodeUnavailableTargetName', 'nodeUnavailableTargetName2', 'nodeUnavailableTargetName3']) {
+                document.getElementById(id).textContent = targetName;
             }
-            const codeBox = document.getElementById('nodeUnavailableCode');
-            const status = document.getElementById('nodeUnavailableStatus');
-            codeBox.value = '';
-            status.textContent = 'Generating a handoff code…';
-            modal.classList.remove('hidden');
-            modal.classList.add('flex');
-            try {
-                const body = new URLSearchParams({ Command: 'createhandoffcode', AgentId: agentId, __RequestVerificationToken: authToken() });
-                const resp = await fetch('/Features/Agents/Actions', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body });
-                const result = await resp.json();
-                if (result.success) {
-                    codeBox.value = result.code;
-                    status.textContent = 'Code expires ' + new Date(result.expiresAt).toLocaleTimeString() + '. Paste it on ' + targetName + ' to move this node back.';
-                } else {
-                    status.textContent = result.message || 'Could not create a handoff code.';
-                }
-            } catch (err) {
-                status.textContent = 'Could not create a handoff code: ' + err.message;
-            }
-            return;
+            const targetBase = (targetUrl || '').replace(/\/+$/, '');
+            const targetAgents = targetBase ? targetBase + '/Features/Agents' : '#';
+            document.getElementById('nodeUnavailableTargetLink').href = targetAgents;
+            document.getElementById('nodeUnavailableTargetLink2').href = targetAgents;
+            document.getElementById('nodeUnavailableTargetLink2').textContent = targetBase
+                ? 'Open ' + targetName + ' dashboard (' + targetBase + ') →'
+                : 'Open target dashboard →';
+            const requestBtn = document.getElementById('nodeUnavailableRequestBtn');
+            requestBtn.disabled = false;
+            requestBtn.classList.remove('opacity-50');
+            requestBtn.querySelector('span').textContent = targetName;
+            requestBtn.firstChild.textContent = 'Request node from ';
+            document.getElementById('nodeUnavailableStatus').textContent = '';
         }
         modal.classList.remove('hidden');
         modal.classList.add('flex');
@@ -793,19 +786,82 @@
         const modal = document.getElementById('nodeUnavailableModal');
         modal.classList.add('hidden');
         modal.classList.remove('flex');
+        if (unavailablePoll) { clearInterval(unavailablePoll); unavailablePoll = null; }
     };
 
-    window.copyUnavailableCode = async function (btn) {
-        const box = document.getElementById('nodeUnavailableCode');
-        const text = (box.value || '').trim();
-        if (!text) return;
-        try { await navigator.clipboard.writeText(text); }
-        catch {
-            box.select(); document.execCommand('copy');
+    window.requestNodeTakeover = async function () {
+        if (!unavailableContext) return;
+        const ctx = unavailableContext;
+        const btn = document.getElementById('nodeUnavailableRequestBtn');
+        const status = document.getElementById('nodeUnavailableStatus');
+        btn.disabled = true;
+        btn.classList.add('opacity-50');
+        btn.firstChild.textContent = 'Sending request… ';
+        btn.querySelector('span').textContent = '';
+        status.textContent = 'Contacting ' + ctx.targetName + '…';
+        if (unavailablePoll) { clearInterval(unavailablePoll); unavailablePoll = null; }
+        try {
+            const body = new URLSearchParams({
+                Command: 'requesttakeover',
+                AgentId: ctx.agentId,
+                __RequestVerificationToken: authToken(),
+            });
+            const resp = await fetch('/Features/Agents/Actions', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+                body,
+            });
+            const result = await resp.json();
+            if (!result.success) {
+                status.textContent = result.message || 'Could not send the takeover request.';
+                btn.disabled = false;
+                btn.classList.remove('opacity-50');
+                btn.firstChild.textContent = 'Request node from ';
+                btn.querySelector('span').textContent = ctx.targetName;
+                return;
+            }
+            ctx.expiresAt = new Date(result.expiresAt).getTime();
+            btn.textContent = 'Request sent';
+            status.textContent = result.message + ' Approve it on ' + (result.targetName || ctx.targetName) + '; this page will reload when the node connects.';
+            const targetBase = (result.targetUrl || ctx.targetUrl || '').replace(/\/+$/, '');
+            if (targetBase) {
+                const href = targetBase + '/Features/Agents';
+                document.getElementById('nodeUnavailableTargetLink').href = href;
+                document.getElementById('nodeUnavailableTargetLink2').href = href;
+                document.getElementById('nodeUnavailableTargetLink2').textContent = 'Open ' + (result.targetName || ctx.targetName) + ' dashboard (' + targetBase + ') →';
+            }
+            unavailablePoll = setInterval(async () => {
+                try {
+                    const healthResp = await fetch('/health', { cache: 'no-store' });
+                    if (healthResp.ok) {
+                        const health = await healthResp.json();
+                        const node = (health.nodes || []).find(n => String(n.id).toLowerCase() === String(ctx.agentId).toLowerCase());
+                        if (node && node.state === 'online') {
+                            clearInterval(unavailablePoll);
+                            unavailablePoll = null;
+                            status.textContent = 'Node connected! Reloading…';
+                            location.reload();
+                            return;
+                        }
+                    }
+                } catch { /* retry */ }
+                if (ctx.expiresAt && Date.now() > ctx.expiresAt) {
+                    clearInterval(unavailablePoll);
+                    unavailablePoll = null;
+                    status.textContent = 'The request expired or was declined. You can try again.';
+                    btn.disabled = false;
+                    btn.classList.remove('opacity-50');
+                    btn.firstChild.textContent = 'Request node from ';
+                    btn.querySelector('span').textContent = ctx.targetName;
+                }
+            }, 2000);
+        } catch (err) {
+            status.textContent = 'Could not send the takeover request: ' + err.message;
+            btn.disabled = false;
+            btn.classList.remove('opacity-50');
+            btn.firstChild.textContent = 'Request node from ';
+            btn.querySelector('span').textContent = ctx.targetName;
         }
-        const label = btn.textContent;
-        btn.textContent = 'Copied';
-        setTimeout(() => btn.textContent = label, 1500);
     };
 
     window.startServer = async function(instanceId) {

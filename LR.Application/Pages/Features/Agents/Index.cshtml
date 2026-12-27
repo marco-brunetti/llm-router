@@ -97,6 +97,41 @@
 
     <!-- Agent list (refreshes itself) -->
     <div id="agentTable" hx-get="/Features/Agents/Index" hx-trigger="every 5s" hx-select="#agentTable" hx-swap="outerHTML">
+        @if (Model.PendingTakeovers.Count > 0)
+        {
+            <div class="space-y-3 mb-5" aria-live="polite">
+                @foreach (var takeover in Model.PendingTakeovers)
+                {
+                    var t = takeover.Request;
+                    <div class="rounded-xl border border-yellow-500/40 bg-yellow-500/10 p-4">
+                        <div class="flex items-start justify-between gap-4 flex-wrap">
+                            <div>
+                                <h3 class="text-base font-semibold text-yellow-200">@t.RequesterName wants to take @takeover.NodeName</h3>
+                                <p class="text-sm text-text-primary mt-1">
+                                    <strong>@takeover.NodeName</strong> is currently connected to <strong>@Model.RouterName</strong>.
+                                    @t.RequesterName requested to disconnect it from @Model.RouterName and move it to
+                                    <span class="font-mono text-xs">@t.RequesterUrl</span>.
+                                </p>
+                                <p class="text-xs text-text-secondary mt-1">
+                                    Approving stops running servers and active jobs, clears GPU load, and moves this node to @t.RequesterName.
+                                    Request expires @Html.Timestamp(t.ExpiresAt, "time").
+                                </p>
+                            </div>
+                            <div class="flex items-center gap-2 flex-wrap">
+                                <button type="button" onclick="decideTakeover('@t.Id', true)"
+                                        class="px-3 py-2 rounded-lg bg-yellow-500/20 text-yellow-100 border border-yellow-400/40 hover:bg-yellow-500/30 transition-all text-xs font-medium">
+                                    Disconnect from @Model.RouterName and connect to @t.RequesterName
+                                </button>
+                                <button type="button" onclick="decideTakeover('@t.Id', false)"
+                                        class="px-3 py-2 rounded-lg bg-gray-700/30 text-text-secondary border border-gray-600/30 hover:bg-gray-700/50 transition-all text-xs font-medium">
+                                    Keep on @Model.RouterName
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                }
+            </div>
+        }
         @if (Model.PendingClaims.Count > 0)
         {
             <div class="space-y-3 mb-5" aria-live="polite">
@@ -272,6 +307,12 @@
     window.decideClaim = async function (claimId, approve) {
         const result = await postAction({ Command: approve ? 'approveclaim' : 'rejectclaim', ClaimId: claimId });
         if (result.success) location.reload(); else alert(result.message || 'Failed.');
+    };
+
+    window.decideTakeover = async function (takeoverId, approve) {
+        const result = await postAction({ Command: approve ? 'approvetakeover' : 'rejecttakeover', TakeoverId: takeoverId });
+        if (result.success) { alert(result.message); location.reload(); }
+        else alert(result.message || 'Failed.');
     };
 
     window.regenerateToken = async function () {

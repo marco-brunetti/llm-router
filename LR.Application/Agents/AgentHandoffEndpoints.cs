@@ -20,6 +20,7 @@ public static class AgentHandoffEndpoints
         app.MapGet(AgentProtocol.ClaimBasePath + "/{id:guid}", PollClaimAsync);
         app.MapPost(AgentProtocol.ClaimBasePath + "/{id:guid}/complete", CompleteClaimAsync);
         app.MapPost(AgentProtocol.DetachNoticePath, DetachNoticeAsync);
+        app.MapPost(AgentProtocol.TakeoverRequestPath, RequestTakeoverAsync);
     }
 
     private static string StateName(PendingAgentClaimStatus status) => status switch
@@ -92,7 +93,8 @@ public static class AgentHandoffEndpoints
         }
 
         var currentRouter = string.IsNullOrWhiteSpace(body.CurrentRouter?.Url) ? null : body.CurrentRouter;
-        var busy = currentRouter is not null;
+        var autoApprove = code?.AutoApprove == true;
+        var busy = currentRouter is not null && !autoApprove;
         var claim = new PendingAgentClaim
         {
             Id = Guid.NewGuid(),
@@ -205,6 +207,63 @@ public static class AgentHandoffEndpoints
             AgentId = agent.Id,
             Secret = secret,
             Name = agent.Name,
+        });
+    }
+
+    private static async Task<IResult> RequestTakeoverAsync(
+        AgentTakeoverRequest body, LRDbContext context, AgentSettingsService settings,
+        AgentConnectionManager connections, CancellationToken ct)
+    {
+        if (body.AgentId == Guid.Empty || string.IsNullOrWhiteSpace(body.HandoffCode)
+            || string.IsNullOrWhiteSpace(body.RequesterUrl) || string.IsNullOrWhiteSpace(body.RequesterName))
+            return Results.BadRequest(new AgentTakeoverRequestResponse { Success = false, Message = "Incomplete takeover request." });
+
+        var payload = AgentHandoffCodec.TryDecode(body.HandoffCode);
+        if (payload is null
+            || !string.Equals(payload.Url.TrimEnd('/'), body.RequesterUrl.TrimEnd('/'), StringComparison.OrdinalIgnoreCase))
+            return Results.BadRequest(new AgentTakeoverRequestResponse { Success = false, Message = "The handoff code does not match the requesting router." });
+
+        var agent = await context.RemoteAgents.AsNoTracking().FirstOrDefaultAsync(a => a.Id == body.AgentId, ct);
+        if (agent is null)
+            return Results.NotFound(new AgentTakeoverRequestResponse { Success = false, Message = "Node not found." });
+        if (connections.GetConnection(agent.Id) is null || !connections.IsAgentOnline(agent.Id))
+            return Results.Conflict(new AgentTakeoverRequestResponse
+            {
+                Success = false,
+                OwnerName = AgentSettingsService.ResolveRouterName(await settings.GetAsync(ct)),
+                Message = $"Node '{agent.Name}' is not connected to this router right now.",
+            });
+
+        var now = DateTime.UtcNow;
+        var stale = await context.PendingAgentTakeovers
+            .Where(t => t.AgentId == agent.Id && t.Status == PendingAgentTakeoverStatus.Pending)
+            .ToListAsync(ct);
+        foreach (var old in stale)
+        {
+            old.Status = PendingAgentTakeoverStatus.Expired;
+            old.DecidedAt = now;
+        }
+        var takeover = new PendingAgentTakeover
+        {
+            Id = Guid.NewGuid(),
+            AgentId = agent.Id,
+            RequesterName = body.RequesterName.Trim(),
+            RequesterUrl = body.RequesterUrl.TrimEnd('/'),
+            HandoffCode = body.HandoffCode.Trim(),
+            Status = PendingAgentTakeoverStatus.Pending,
+            CreatedAt = now,
+            ExpiresAt = now.AddMinutes(2),
+        };
+        context.PendingAgentTakeovers.Add(takeover);
+        await context.SaveChangesAsync(ct);
+
+        return Results.Json(new AgentTakeoverRequestResponse
+        {
+            Success = true,
+            RequestId = takeover.Id,
+            ExpiresAt = takeover.ExpiresAt,
+            OwnerName = AgentSettingsService.ResolveRouterName(await settings.GetAsync(ct)),
+            Message = $"{takeover.RequesterName} requested this node. Confirm the disconnect on this router's Nodes page.",
         });
     }
 

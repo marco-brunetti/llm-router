@@ -65,7 +65,44 @@ public class AgentHandoffCode
 
     public Guid PreferredAgentId { get; set; }
 
+    public bool AutoApprove { get; set; }
+
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
     public DateTime ExpiresAt { get; set; }
     public DateTime? UsedAt { get; set; }
+}
+
+public enum PendingAgentTakeoverStatus
+{
+    Pending = 0,
+    Approved = 1,
+    Rejected = 2,
+    Expired = 3,
+}
+
+/// <summary>
+/// A request from another router to take ownership of a node currently connected here. Shown as
+/// a confirmation on this router's Nodes page; approving sends the stored handoff code to the agent.
+/// </summary>
+public class PendingAgentTakeover
+{
+    [Key]
+    public Guid Id { get; set; } = Guid.NewGuid();
+
+    public Guid AgentId { get; set; }
+
+    [Required, MaxLength(256)]
+    public string RequesterName { get; set; } = string.Empty;
+
+    [Required, MaxLength(512)]
+    public string RequesterUrl { get; set; } = string.Empty;
+
+    [Required, MaxLength(1024)]
+    public string HandoffCode { get; set; } = string.Empty;
+
+    public PendingAgentTakeoverStatus Status { get; set; } = PendingAgentTakeoverStatus.Pending;
+
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+    public DateTime ExpiresAt { get; set; }
+    public DateTime? DecidedAt { get; set; }
 }

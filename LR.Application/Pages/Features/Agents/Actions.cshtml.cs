@@ -1,3 +1,6 @@
+using System.Net.Http.Json;
+using System.Text.Json;
+
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
 using Microsoft.EntityFrameworkCore;
@@ -29,6 +32,7 @@ public class AgentActionsModel : PageModel
     [BindProperty] public Guid AgentId { get; set; }
     [BindProperty] public Guid TargetId { get; set; }
     [BindProperty] public Guid ClaimId { get; set; }
+    [BindProperty] public Guid TakeoverId { get; set; }
     [BindProperty] public string? Value { get; set; }
     [BindProperty] public string? Name { get; set; }
     [BindProperty] public string? HostOverride { get; set; }
@@ -58,6 +62,9 @@ public class AgentActionsModel : PageModel
                 "requestmove" => new { success = true, message = await RequestMoveAsync() },
                 "approveclaim" => await DecideClaimAsync(approve: true),
                 "rejectclaim" => await DecideClaimAsync(approve: false),
+                "requesttakeover" => await RequestTakeoverAsync(),
+                "approvetakeover" => await DecideTakeoverAsync(approve: true),
+                "rejecttakeover" => await DecideTakeoverAsync(approve: false),
                 "setenabled" => await SetEnabledAsync(),
                 "update" => await UpdateAgentAsync(),
                 "restart" => await Ok(() => _connections.SendAsync(AgentId, new LR.Core.Agents.RestartAgentMessage()), "Restart requested."),
@@ -227,6 +234,101 @@ public class AgentActionsModel : PageModel
         var name = AgentSettingsService.ResolveRouterName(await _settings.GetAsync());
         await _connections.NotifyRouterNameAsync(name, HttpContext.RequestAborted);
         return new { success = true, message = "Router name saved." };
+    }
+
+    private async Task<object> RequestTakeoverAsync()
+    {
+        var agent = await _context.RemoteAgents.FindAsync(AgentId)
+            ?? throw new InvalidOperationException("Node not found.");
+        if (_connections.IsAgentOnline(agent.Id))
+            throw new InvalidOperationException("This node is already connected to this router.");
+        if (agent.HandoffCompletedAt is null || string.IsNullOrWhiteSpace(agent.HandoffTargetUrl))
+            throw new InvalidOperationException("This node is not on standby on another main.");
+        if (!Uri.TryCreate(agent.HandoffTargetUrl, UriKind.Absolute, out var targetUri)
+            || (targetUri.Scheme != Uri.UriSchemeHttp && targetUri.Scheme != Uri.UriSchemeHttps))
+            throw new InvalidOperationException("The current owner's address is invalid.");
+        var settings = await _settings.GetAsync();
+        var requesterUrl = AgentSettingsService.ResolveRouterUrl(settings, Request);
+        var requesterName = AgentSettingsService.ResolveRouterName(settings);
+        var code = AgentHandoffCodec.Encode(requesterUrl, requesterName, AgentSecrets.Generate("lrhs_"));
+        var now = DateTime.UtcNow;
+        var handoff = new AgentHandoffCode
+        {
+            CodeHash = AgentSecrets.Hash(code),
+            PreferredAgentId = agent.Id,
+            AutoApprove = true,
+            CreatedAt = now,
+            ExpiresAt = now.AddMinutes(2),
+        };
+        _context.AgentHandoffCodes.Add(handoff);
+        await _context.SaveChangesAsync(HttpContext.RequestAborted);
+        try
+        {
+            using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(15) };
+            var requestUri = new Uri(new Uri(agent.HandoffTargetUrl.TrimEnd('/') + "/"),
+                AgentProtocol.TakeoverRequestPath.TrimStart('/'));
+            using var response = await http.PostAsJsonAsync(requestUri, new AgentTakeoverRequest
+            {
+                AgentId = agent.Id,
+                RequesterName = requesterName,
+                RequesterUrl = requesterUrl,
+                HandoffCode = code,
+            }, AgentProtocol.JsonOptions, HttpContext.RequestAborted);
+            var text = await response.Content.ReadAsStringAsync(HttpContext.RequestAborted);
+            AgentTakeoverRequestResponse? result = null;
+            try { result = JsonSerializer.Deserialize<AgentTakeoverRequestResponse>(text, AgentProtocol.JsonOptions); }
+            catch (JsonException) { }
+            if (!response.IsSuccessStatusCode || result?.Success != true)
+                throw new InvalidOperationException(result?.Message ?? $"The current owner returned HTTP {(int)response.StatusCode}.");
+            return new
+            {
+                success = true,
+                targetName = string.IsNullOrWhiteSpace(result.OwnerName) ? agent.HandoffTargetName : result.OwnerName,
+                targetUrl = agent.HandoffTargetUrl.TrimEnd('/'),
+                expiresAt = result.ExpiresAt,
+                message = $"Request sent to {result.OwnerName ?? agent.HandoffTargetName}. Approve the disconnect there; the node will reconnect here automatically.",
+            };
+        }
+        catch
+        {
+            _context.AgentHandoffCodes.Remove(handoff);
+            await _context.SaveChangesAsync(CancellationToken.None);
+            throw;
+        }
+    }
+
+    private async Task<object> DecideTakeoverAsync(bool approve)
+    {
+        var request = await _context.PendingAgentTakeovers.FindAsync(TakeoverId)
+            ?? throw new InvalidOperationException("Takeover request not found.");
+        if (request.Status != PendingAgentTakeoverStatus.Pending)
+            throw new InvalidOperationException($"This request is already {request.Status.ToString().ToLowerInvariant()}.");
+        if (request.ExpiresAt <= DateTime.UtcNow)
+        {
+            request.Status = PendingAgentTakeoverStatus.Expired;
+            request.DecidedAt = DateTime.UtcNow;
+            await _context.SaveChangesAsync();
+            throw new InvalidOperationException("This request has expired.");
+        }
+        if (!approve)
+        {
+            request.Status = PendingAgentTakeoverStatus.Rejected;
+            request.DecidedAt = DateTime.UtcNow;
+            await _context.SaveChangesAsync();
+            return new { success = true, message = $"Kept the node on this main. {request.RequesterName} was not given access." };
+        }
+
+        var settings = await _settings.GetAsync();
+        await _connections.RequestHandoffAsync(request.AgentId, request.HandoffCode,
+            AgentSettingsService.ResolveRouterName(settings), HttpContext.RequestAborted);
+        request.Status = PendingAgentTakeoverStatus.Approved;
+        request.DecidedAt = DateTime.UtcNow;
+        await _context.SaveChangesAsync();
+        return new
+        {
+            success = true,
+            message = $"Disconnecting the node from this main and moving it to {request.RequesterName}.",
+        };
     }
 
 }

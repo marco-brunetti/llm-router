@@ -25,6 +25,7 @@ public static class AgentProtocol
     public const string ClaimStartPath = "/agent/claims/start";
     public const string ClaimBasePath = "/agent/claims";
     public const string DetachNoticePath = "/agent/detach-notice";
+    public const string TakeoverRequestPath = "/agent/takeover/request";
 
     public const string AgentIdHeader = "X-LR-Agent-Id";
     public const string ProtocolHeader = "X-LR-Agent-Protocol";
@@ -142,6 +143,24 @@ public sealed class AgentClaimPollResponse
 {
     public string State { get; set; } = string.Empty;
     public DateTime ExpiresAt { get; set; }
+    public string? Message { get; set; }
+}
+
+/// <summary>Server-to-server request from a receiving router to the node's current main.</summary>
+public sealed class AgentTakeoverRequest
+{
+    public Guid AgentId { get; set; }
+    public string RequesterName { get; set; } = string.Empty;
+    public string RequesterUrl { get; set; } = string.Empty;
+    public string HandoffCode { get; set; } = string.Empty;
+}
+
+public sealed class AgentTakeoverRequestResponse
+{
+    public bool Success { get; set; }
+    public Guid RequestId { get; set; }
+    public DateTime ExpiresAt { get; set; }
+    public string? OwnerName { get; set; }
     public string? Message { get; set; }
 }
 
