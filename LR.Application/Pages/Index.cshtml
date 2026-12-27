@@ -258,7 +258,11 @@
                 }
                 else if (!nodeAvailable)
                 {
-                    <span class="px-3 py-1.5 rounded-lg bg-yellow-500/10 text-yellow-200 border border-yellow-500/20 text-xs font-medium" title="@nodeState?.ServerReason">@(nodeState?.ServerLabel ?? "Node unavailable")</span>
+                    <button type="button" disabled aria-disabled="true"
+                            class="px-3 py-1.5 rounded-lg bg-neon-green/5 text-neon-green/40 border border-neon-green/10 text-xs font-medium cursor-not-allowed"
+                            title="@nodeState?.ServerReason Open the node to reconnect it or move it here.">
+                        <span>Start</span>
+                    </button>
                 }
                 else if (server.Status != ServerStatus.Running)
                 {
