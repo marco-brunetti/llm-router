@@ -92,6 +92,7 @@ public sealed class AgentWorker : BackgroundService
             MachineId = _config.MachineId,
             Hostname = Environment.MachineName,
             Rid = AgentProtocol.CurrentRid(),
+            PreferredAgentId = _config.PreferredAgentId,
         }, AgentProtocol.JsonOptions, ct);
 
         if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)

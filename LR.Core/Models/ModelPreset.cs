@@ -95,6 +95,22 @@ public class ModelPreset
     /// </summary>
     public Guid? ModelId { get; set; }
 
+    // ==================== MODEL AVAILABILITY ====================
+
+    /// <summary>
+    /// False when a model-availability check found a configured file path unavailable (missing,
+    /// inaccessible, drive/mount not ready, or timed out). A missing model stays unavailable until
+    /// the user rescans the library; it is not auto-restored by periodic checks.
+    /// </summary>
+    public bool IsModelAvailable { get; set; } = true;
+
+    /// <summary>Why the preset was last marked unavailable, or null when available.</summary>
+    [MaxLength(1024)]
+    public string? ModelUnavailableReason { get; set; }
+
+    /// <summary>When the availability of this preset's model path was last checked.</summary>
+    public DateTimeOffset? ModelAvailabilityCheckedAt { get; set; }
+
     /// <summary>
     /// Prompt context size (-c). 0 = loaded from model.
     /// </summary>

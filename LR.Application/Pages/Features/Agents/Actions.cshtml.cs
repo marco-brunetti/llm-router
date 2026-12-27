@@ -55,7 +55,7 @@ public class AgentActionsModel : PageModel
                 "update" => await UpdateAgentAsync(),
                 "restart" => await Ok(() => _connections.SendAsync(AgentId, new LR.Core.Agents.RestartAgentMessage()), "Restart requested."),
                 "delete" => await DeleteAgentAsync(),
-                "reconcile" => await Ok(() => _deployment.ReconcileFilesAsync(AgentId, HttpContext.RequestAborted), "Checked the agent's files."),
+                "reconcile" => await Ok(() => _deployment.ReconcileFilesAsync(AgentId, restoreMissing: true, HttpContext.RequestAborted), "Checked the agent's files."),
 
                 "installengine" => new { success = true, id = await _deployment.StartEngineInstallAsync(AgentId, Engine, Backend, Value, Name), message = "Install started." },
                 "buildengine" => new { success = true, id = await _deployment.StartSourceBuildAsync(AgentId, TargetId, GitRef, Name), message = "Build started." },

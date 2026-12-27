@@ -71,7 +71,7 @@ public class OpenAiHandler : IProtocolHandler
         var instances = (await _serverManager.GetAllInstancesAsync()).Where(i => i.IsEnabled).ToList();
         var byId = instances.ToDictionary(i => i.Id);
         var enabledPresets = _apiKeyContext.FilterAllowed(presets)
-            .Where(p => byId.ContainsKey(p.ServerInstanceId))
+            .Where(p => byId.ContainsKey(p.ServerInstanceId) && p.IsModelAvailable)
             .ToList();
 
         // Replicas of the same model (same preset name on several nodes) are one model to a
@@ -101,7 +101,7 @@ public class OpenAiHandler : IProtocolHandler
     {
         // Chat models only — the capabilities shape (context, tools, vision) is meaningless for image models.
         var instances = (await _serverManager.GetAllInstancesAsync()).Where(i => i.IsEnabled).ToList();
-        var presets = (await _presetManager.GetAllPresetsAsync()).ForChat(instances, _engines);
+        var presets = (await _presetManager.GetAllPresetsAsync()).Where(p => p.IsModelAvailable).ForChat(instances, _engines);
         var instancesById = instances.ToDictionary(i => i.Id);
         var models = _apiKeyContext.FilterAllowed(presets)
             .GroupBy(p => p.Name, StringComparer.Ordinal)

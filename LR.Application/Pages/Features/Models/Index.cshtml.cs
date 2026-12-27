@@ -5,6 +5,8 @@ using LR.Core.Interfaces;
 using LR.Core.Models;
 using LR.Core.Services;
 
+using LR.Application.Services;
+
 namespace LR.Application.Pages.Features.Models;
 
 public class ModelsIndexModel : PageModel
@@ -13,6 +15,7 @@ public class ModelsIndexModel : PageModel
     private readonly IPresetManager _presetManager;
     private readonly IModelLibrarySettingsService _settings;
     private readonly SharedLibraryDiscovery _discovery;
+    private readonly ModelAvailabilityService _availability;
 
     public IReadOnlyList<LocalModel> Models { get; set; } = new List<LocalModel>();
     public IReadOnlyList<ModelGroupViewModel> ModelGroups { get; set; } = new List<ModelGroupViewModel>();
@@ -47,9 +50,10 @@ public class ModelsIndexModel : PageModel
     /// <summary>The result of a "Scan library root" click.</summary>
     public string? ScanMessage { get; set; }
 
-    public ModelsIndexModel(IModelLibrary modelLibrary, IPresetManager presetManager, IModelLibrarySettingsService settings, SharedLibraryDiscovery discovery)
+    public ModelsIndexModel(IModelLibrary modelLibrary, IPresetManager presetManager, IModelLibrarySettingsService settings, SharedLibraryDiscovery discovery, ModelAvailabilityService availability)
     {
         _discovery = discovery;
+        _availability = availability;
         _modelLibrary = modelLibrary;
         _presetManager = presetManager;
         _settings = settings;
@@ -99,9 +103,14 @@ public class ModelsIndexModel : PageModel
         try
         {
             var ct = HttpContext.RequestAborted;
-            var (added, missing, restored) = await _discovery.DiscoverModelsAsync(ct);
-            var linked = await _discovery.LinkHuggingFaceAsync(retryHubLookups: true, ct);
-            ScanMessage = new DiscoveryResult(0, added, linked, missing, restored).Summary();
+            var result = await _discovery.RunAsync(retryHubLookups: true, restoreMissing: true, ct);
+            var availability = await _availability.CheckAllAsync(manual: true, ct);
+            var message = result.Summary();
+            if (availability.PresetsUnavailable > 0)
+                message += $" {availability.PresetsUnavailable} preset(s) still unavailable.";
+            else if (availability.LibraryModelsMissing > 0)
+                message += $" {availability.LibraryModelsMissing} library model(s) still missing.";
+            ScanMessage = message;
         }
         catch (Exception ex)
         {

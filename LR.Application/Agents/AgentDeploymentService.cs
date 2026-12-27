@@ -692,7 +692,7 @@ public sealed class AgentDeploymentService
         {
             await ReattachServersAsync(agentId, hello, ct);
             await SettleInterruptedJobsAsync(agentId, hello, ct);
-            await ReconcileFilesAsync(agentId, ct);
+            await ReconcileFilesAsync(agentId, restoreMissing: false, ct);
         }
         catch (Exception ex)
         {
@@ -778,8 +778,8 @@ public sealed class AgentDeploymentService
         if (changed) await context.SaveChangesAsync(ct);
     }
 
-    /// <summary>Marks the agent's engines/models whose files have vanished as Missing (and back to Ready when they reappear).</summary>
-    public async Task ReconcileFilesAsync(Guid agentId, CancellationToken ct)
+    /// <summary>Marks the agent's engines/models whose files have vanished as Missing. Restores missing entries only on a manual reconcile.</summary>
+    public async Task ReconcileFilesAsync(Guid agentId, bool restoreMissing = false, CancellationToken ct = default)
     {
         using var scope = _scopeFactory.CreateScope();
         var context = scope.ServiceProvider.GetRequiredService<LRDbContext>();
@@ -807,9 +807,17 @@ public sealed class AgentDeploymentService
         foreach (var model in models)
         {
             var present = exists.TryGetValue(model.FilePath, out var s) && s.Exists;
-            model.Status = present ? ModelStatus.Ready : ModelStatus.Missing;
-            model.StatusMessage = present ? null : "File not found on the agent.";
-            if (present) model.LastVerifiedAt = DateTimeOffset.UtcNow;
+            if (!present)
+            {
+                model.Status = ModelStatus.Missing;
+                model.StatusMessage = "File not found on the agent.";
+            }
+            else if (restoreMissing || model.Status != ModelStatus.Missing)
+            {
+                model.Status = ModelStatus.Ready;
+                model.StatusMessage = null;
+                model.LastVerifiedAt = DateTimeOffset.UtcNow;
+            }
         }
         await context.SaveChangesAsync(ct);
     }

@@ -37,6 +37,7 @@ for (int i = 0; i < args.Length - 1; i++)
     if (args[i] == "--router-url") config.RouterUrl = args[i + 1].TrimEnd('/');
     else if (args[i] == "--enrollment-token") config.EnrollmentToken = args[i + 1];
     else if (args[i] == "--data-dir") config.DataDirectory = args[i + 1];
+    else if (args[i] == "--agent-id" && Guid.TryParse(args[i + 1], out var preferredAgentId)) config.PreferredAgentId = preferredAgentId;
 }
 
 // `LR.Agent configure --router-url … --enrollment-token … [--data-dir …]` — used by the install

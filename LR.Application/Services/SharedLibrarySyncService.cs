@@ -44,9 +44,14 @@ public class SharedLibrarySyncService : BackgroundService
         {
             using var scope = _scopeFactory.CreateScope();
             var discovery = scope.ServiceProvider.GetRequiredService<SharedLibraryDiscovery>();
-            var result = await discovery.RunAsync(retryHubLookups: false, ct);
+            var result = await discovery.RunAsync(retryHubLookups: false, ct: ct);
             if (result is { EnginesAdded: > 0 } or { ModelsAdded: > 0 } or { ModelsLinked: > 0 } or { ModelsMissing: > 0 } or { ModelsRestored: > 0 })
                 _logger.LogInformation("Shared library sync: {Summary}", result.Summary());
+            var availability = await scope.ServiceProvider.GetRequiredService<ModelAvailabilityService>().CheckAllAsync(manual: false, ct);
+            if (availability.PresetsUnavailable > 0)
+                _logger.LogWarning("Model availability check: {Count} preset(s) unavailable: {Names}",
+                    availability.PresetsUnavailable,
+                    string.Join(", ", availability.Unavailable.Select(u => u.Name).Take(8)));
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {

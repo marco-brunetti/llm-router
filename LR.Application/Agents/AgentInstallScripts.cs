@@ -29,6 +29,7 @@ set -eu
 
 ROUTER_URL="__ROUTER_URL__"
 TOKEN="${1:-${LR_AGENT_TOKEN:-}}"
+AGENT_ID="${2:-${LR_AGENT_ID:-}}"
 INSTALL_DIR="${LR_AGENT_INSTALL_DIR:-/opt/lr-agent}"
 DATA_DIR="${LR_AGENT_DATA_DIR:-/var/lib/lr-agent}"
 SERVICE=lr-agent
@@ -83,7 +84,11 @@ tar -xzf "$TMP/agent.tar.gz" -C "$TMP/pkg"
 chmod 755 "$INSTALL_DIR/LR.Agent"
 [ -f "$INSTALL_DIR/createdump" ] && chmod 755 "$INSTALL_DIR/createdump"
 
-"$INSTALL_DIR/LR.Agent" configure --config "$INSTALL_DIR/agent.json" --router-url "$ROUTER_URL" --enrollment-token "$TOKEN" --data-dir "$DATA_DIR"
+if [ -n "$AGENT_ID" ]; then
+  "$INSTALL_DIR/LR.Agent" configure --config "$INSTALL_DIR/agent.json" --router-url "$ROUTER_URL" --enrollment-token "$TOKEN" --data-dir "$DATA_DIR" --agent-id "$AGENT_ID"
+else
+  "$INSTALL_DIR/LR.Agent" configure --config "$INSTALL_DIR/agent.json" --router-url "$ROUTER_URL" --enrollment-token "$TOKEN" --data-dir "$DATA_DIR"
+fi
 
 if [ "$HAS_SYSTEMD" -eq 1 ]; then
   cat > "/etc/systemd/system/$SERVICE.service" <<UNIT
@@ -127,6 +132,7 @@ echo "make sure the router can reach them (e.g. 'ufw allow from <router-ip> prot
 #   & ([scriptblock]::Create((irm '__ROUTER_URL__/agent/install.ps1'))) -Token '<enrollment-token>'
 param(
     [Parameter(Mandatory = $true)][string]$Token,
+    [string]$AgentId = '',
     [string]$InstallDir = (Join-Path $env:ProgramFiles 'LR Agent'),
     [string]$DataDir = (Join-Path $env:ProgramData 'LR Agent'),
     # Inbound TCP ports opened in Windows Firewall for backends (the ports assigned to servers).
@@ -178,7 +184,11 @@ try {
 
     $exe = Join-Path $InstallDir 'LR.Agent.exe'
     $config = Join-Path $InstallDir 'agent.json'
-    & $exe configure --config $config --router-url $RouterUrl --enrollment-token $Token --data-dir $DataDir
+    if ($AgentId) {
+        & $exe configure --config $config --router-url $RouterUrl --enrollment-token $Token --data-dir $DataDir --agent-id $AgentId
+    } else {
+        & $exe configure --config $config --router-url $RouterUrl --enrollment-token $Token --data-dir $DataDir
+    }
     if ($LASTEXITCODE -ne 0) { throw "Configuring the agent failed (exit code $LASTEXITCODE)." }
 
     if (-not (Get-Service -Name $ServiceName -ErrorAction SilentlyContinue)) {

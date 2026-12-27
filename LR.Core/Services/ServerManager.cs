@@ -174,6 +174,16 @@ public class ServerManager : IServerManager
                 "Cannot start server without a valid model path. Please set an active preset with a ModelPath first.");
         }
 
+        // A model whose path health found unavailable is not cold-started until rescanned.
+        if (!preset.IsModelAvailable)
+        {
+            var reason = preset.ModelUnavailableReason ?? "model path is unavailable";
+            await LogLifecycleEvent(instance, ServerLogLevel.Warning,
+                $"Model '{preset.Name}' is unavailable on '{instance.Name}': {reason}");
+            throw new ModelUnavailableException(preset.Name,
+                $"Model '{preset.Name}' is unavailable: {reason}");
+        }
+
         // Memory group: stop least-recently-used idle servers sharing this one's device until
         // the new model fits the group's budget. The lock is held until this server is
         // persisted as Starting, so a concurrent start in the same group counts it as loaded.

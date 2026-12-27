@@ -42,12 +42,30 @@ public class RoutingEngine : IRoutingEngine
         // Resolve every preset that answers to the requested model name. Presets on different
         // servers (nodes) with the same name form a replica pool, ordered by the server's
         // Priority (lower wins), then current load, then round-robin.
-        var targetPresets = await ResolveTargetPresetsAsync(request, cancellationToken);
+        var allPresets = await ResolveTargetPresetsAsync(request, cancellationToken);
 
         // A client asked for a model that isn't registered anywhere. Answer 404 instead of
         // silently handing the request to an unrelated server (and possibly starting it).
-        if (targetPresets.Count == 0 && !string.IsNullOrWhiteSpace(request.ModelName))
+        if (allPresets.Count == 0 && !string.IsNullOrWhiteSpace(request.ModelName))
             throw new ModelNotFoundException(request.ModelName!);
+
+        // A known model whose every replica has its model path marked unavailable stays
+        // unavailable (503 with the reason) until the user rescans the library.
+        var targetPresets = allPresets.Where(p => p.IsModelAvailable).ToList();
+        if (allPresets.Count > 0 && targetPresets.Count == 0)
+        {
+            var first = allPresets[0];
+            var reason = allPresets.Select(p => p.ModelUnavailableReason)
+                .FirstOrDefault(r => !string.IsNullOrWhiteSpace(r))
+                ?? "model path is unavailable; scan the model library after restoring it";
+            throw new ModelUnavailableException(request.ModelName ?? first.Name,
+                $"Model '{request.ModelName ?? first.Name}' is unavailable: {reason}");
+        }
+        if (targetPresets.Count != allPresets.Count)
+        {
+            request.CandidatePresetIds.Clear();
+            request.CandidatePresetIds.UnionWith(targetPresets.Select(p => p.Id));
+        }
 
         var targetPreset = targetPresets.FirstOrDefault();
 
@@ -303,6 +321,8 @@ public class RoutingEngine : IRoutingEngine
                 break;
             nextId = fallback.FallbackPresetId;
 
+            if (!fallback.IsModelAvailable)
+                continue;
             if (fallback.ServerInstanceId == primary.ServerInstanceId || !_apiKeyContext.IsModelAllowed(fallback.Id))
                 continue;
 

@@ -74,7 +74,7 @@ public class SharedLibraryDiscovery
     /// Runs a full pass: engines, then models. <paramref name="retryHubLookups"/> asks the Hub again about
     /// files it recently couldn't match (a manual scan); the background pass leaves them for a while.
     /// </summary>
-    public async Task<DiscoveryResult> RunAsync(bool retryHubLookups = false, CancellationToken ct = default)
+    public async Task<DiscoveryResult> RunAsync(bool retryHubLookups = false, bool restoreMissing = false, CancellationToken ct = default)
     {
         await Gate.WaitAsync(ct);
         try
@@ -82,7 +82,7 @@ public class SharedLibraryDiscovery
             await PruneExclusionsAsync(ct);
             var engines = await DiscoverEnginesAsync(ct);
             await _engineManager.ReconcileAsync(ct);
-            var (added, missing, restored) = await DiscoverModelsAsync(ct);
+            var (added, missing, restored) = await DiscoverModelsAsync(ct, restoreMissing);
             var linked = await LinkHuggingFaceAsync(retryHubLookups, ct);
             return new DiscoveryResult(engines, added, linked, missing, restored);
         }
@@ -284,9 +284,11 @@ public class SharedLibraryDiscovery
 
     /// <summary>
     /// Registers model files and checkpoint folders under the library root that aren't in the library yet,
-    /// and flags library entries whose files went away (or came back). Returns (added, missing, restored).
+    /// and flags library entries whose files went away. With <paramref name="restoreMissing"/> true (a
+    /// user-requested rescan), entries whose files are back are restored to Ready; periodic passes
+    /// leave them Missing until the user scans. Returns (added, missing, restored).
     /// </summary>
-    public async Task<(int Added, int Missing, int Restored)> DiscoverModelsAsync(CancellationToken ct = default)
+    public async Task<(int Added, int Missing, int Restored)> DiscoverModelsAsync(CancellationToken ct = default, bool restoreMissing = false)
     {
         int added = 0, missing = 0, restored = 0;
 
@@ -332,6 +334,8 @@ public class SharedLibraryDiscovery
                 : SplitGguf.AllShards(model.FilePath).All(File.Exists);
             if (exists == (model.Status == ModelStatus.Ready))
                 continue;
+            if (exists && !restoreMissing)
+                continue; // sticky unavailable until a manual scan
             try
             {
                 await _library.RefreshMetadataAsync(model.Id);

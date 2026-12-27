@@ -292,16 +292,25 @@ public sealed class SharedLibraryDiscoveryTests : IDisposable
     }
 
     [Fact]
-    public async Task AModelDeletedByAnotherInstance_IsMarkedMissing()
+    public async Task AModelDeletedByAnotherInstance_IsMarkedMissing_AndOnlyManualRestoreBringsItBack()
     {
         var path = ModelFile("org_Model-GGUF/Model-Q4.gguf");
         await _discovery.DiscoverModelsAsync();
 
         File.Delete(path);
         var (_, missing, _) = await _discovery.DiscoverModelsAsync();
-
         Assert.Equal(1, missing);
         Assert.Equal(ModelStatus.Missing, (await _context.LocalModels.SingleAsync()).Status);
+
+        // File returns, periodic discovery leaves it Missing (sticky until a manual scan).
+        File.WriteAllBytes(path, new byte[100]);
+        var (_, _, periodicRestored) = await _discovery.DiscoverModelsAsync();
+        Assert.Equal(0, periodicRestored);
+        Assert.Equal(ModelStatus.Missing, (await _context.LocalModels.SingleAsync()).Status);
+
+        var (_, _, restored) = await _discovery.DiscoverModelsAsync(restoreMissing: true);
+        Assert.Equal(1, restored);
+        Assert.Equal(ModelStatus.Ready, (await _context.LocalModels.SingleAsync()).Status);
     }
 
     [Fact]

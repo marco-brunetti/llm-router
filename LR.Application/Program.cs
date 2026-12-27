@@ -261,6 +261,7 @@ builder.Services.AddSingleton<AgentPackageCatalog>();
 builder.Services.AddSingleton<AgentSettingsService>();
 builder.Services.AddSingleton<AgentConnectionManager>();
 builder.Services.AddSingleton<IRemoteWrapperConnector>(sp => sp.GetRequiredService<AgentConnectionManager>());
+builder.Services.AddSingleton<ModelAvailabilityService>();
 builder.Services.AddSingleton<AgentDeploymentService>();
 
 // Retention cleanup for request logs (runs hourly)
@@ -397,19 +398,23 @@ app.MapHub<LR.Application.Hubs.EngineBuildHub>("/engineBuildHub");
 app.MapHub<LR.Application.Hubs.StatsHub>("/statsHub");
 
 // --- Health endpoint for agents ---
-app.MapGet("/health", async (IServerManager serverManager) =>
+app.MapGet("/health", async (IServerManager serverManager, ModelAvailabilityService availability, HttpContext http) =>
 {
     var instances = (await serverManager.GetAllInstancesAsync()).ToList();
+    var models = await availability.EnsureFreshAsync(TimeSpan.FromSeconds(10), TimeSpan.FromSeconds(3), http.RequestAborted);
+
     // "idle" is the normal resting state (IdleUnloadMinutes stops unused engines), so the
     // status word must not call that unhealthy. A running-but-unhealthy server is an active
     // failure ("unhealthy"); an errored server is "degraded" while other servers can still
-    // serve (or cold-start), and "unhealthy" only when nothing usable is left.
+    // serve (or cold-start), and "unhealthy" only when nothing usable is left. An unavailable
+    // model path also degrades health while the rest of the router remains usable.
     var running = instances.Any(s => s.Status == ServerStatus.Running && s.IsHealthy);
     var activeFailure = instances.Any(s => s.Status == ServerStatus.Running && !s.IsHealthy);
     var errored = instances.Any(s => s.Status == ServerStatus.Error);
     var usable = instances.Any(s => s.IsEnabled
                                     && s.Status != ServerStatus.Error
                                     && !(s.Status == ServerStatus.Running && !s.IsHealthy));
+    var modelsUnavailable = models.PresetsUnavailable > 0 || models.LibraryModelsMissing > 0;
 
     string status;
     if (instances.Count == 0)
@@ -418,6 +423,8 @@ app.MapGet("/health", async (IServerManager serverManager) =>
         status = "unhealthy";
     else if (errored)
         status = usable ? "degraded" : "unhealthy";
+    else if (modelsUnavailable)
+        status = "degraded";
     else if (running)
         status = "healthy";
     else
@@ -428,6 +435,20 @@ app.MapGet("/health", async (IServerManager serverManager) =>
         gateway = "up",
         status,
         ready = running,
+        models = new
+        {
+            presetsAvailable = models.PresetsAvailable,
+            presetsUnavailable = models.PresetsUnavailable,
+            libraryMissing = models.LibraryModelsMissing,
+            checkedAt = models.CheckedAt,
+            unavailable = models.Unavailable.Select(m => new
+            {
+                m.Name,
+                m.Server,
+                m.Path,
+                m.Reason
+            })
+        },
         servers = instances.Select(s => new
         {
             s.Name,

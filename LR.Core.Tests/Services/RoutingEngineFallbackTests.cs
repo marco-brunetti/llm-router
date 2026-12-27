@@ -70,6 +70,22 @@ public class RoutingEngineFallbackTests : IDisposable
     }
 
     [Fact]
+    public async Task UnavailableModel_IsRejectedUntilRescanned()
+    {
+        var s1 = Server("s1", ServerStatus.Running);
+        var a = Preset("a", s1);
+        a.IsModelAvailable = false;
+        a.ModelUnavailableReason = "N:\\models\\a.gguf: Drive or mount point unavailable: N:\\";
+        _context.SaveChanges();
+        Load(s1, a);
+
+        var ex = await Assert.ThrowsAsync<ModelUnavailableException>(() =>
+            Engine().RouteAsync(new RouteRequest { ModelName = "a", PresetId = a.Id }));
+        Assert.Contains("unavailable", ex.Message);
+        Assert.Contains("N:\\", ex.Message);
+    }
+
+    [Fact]
     public async Task PrimaryHealthy_ServesPrimary()
     {
         var s1 = Server("s1", ServerStatus.Running);

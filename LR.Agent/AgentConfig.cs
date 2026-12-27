@@ -28,6 +28,9 @@ public sealed class AgentConfig
     /// <summary>Generated once per install; lets the router recognise a reinstall on the same machine.</summary>
     public string MachineId { get; set; } = Guid.NewGuid().ToString("N");
 
+    /// <summary>Router agent id to enroll into when the router has a pre-seeded node row (self node install).</summary>
+    public Guid? PreferredAgentId { get; set; }
+
     /// <summary>Where engines, models, wrapper state and logs live. Defaults to <c>data</c> next to the executable.</summary>
     public string? DataDirectory { get; set; }
 

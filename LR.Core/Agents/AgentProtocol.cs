@@ -66,6 +66,8 @@ public sealed class AgentEnrollRequest
     public string? MachineId { get; set; }
     public string? Hostname { get; set; }
     public string? Rid { get; set; }
+    /// <summary>Optional router agent id to claim (used by a main host enrolling its own local node).</summary>
+    public Guid? PreferredAgentId { get; set; }
 }
 
 /// <summary>Reply to <see cref="AgentEnrollRequest"/>: the identity the agent stores and connects with from now on.</summary>

@@ -837,6 +837,9 @@ namespace LR.Core.Migrations
                     b.Property<int?>("ImageMinTokens")
                         .HasColumnType("INTEGER");
 
+                    b.Property<bool>("IsModelAvailable")
+                        .HasColumnType("INTEGER");
+
                     b.Property<bool?>("Jinja")
                         .HasColumnType("INTEGER");
 
@@ -947,6 +950,9 @@ namespace LR.Core.Migrations
                         .HasMaxLength(256)
                         .HasColumnType("TEXT");
 
+                    b.Property<DateTimeOffset?>("ModelAvailabilityCheckedAt")
+                        .HasColumnType("TEXT");
+
                     b.Property<Guid?>("ModelId")
                         .HasColumnType("TEXT");
 
@@ -957,6 +963,10 @@ namespace LR.Core.Migrations
 
                     b.Property<string>("ModelTags")
                         .HasMaxLength(512)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ModelUnavailableReason")
+                        .HasMaxLength(1024)
                         .HasColumnType("TEXT");
 
                     b.Property<int?>("MtmdBatchMaxTokens")

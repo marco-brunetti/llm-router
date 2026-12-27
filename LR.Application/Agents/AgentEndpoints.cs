@@ -70,6 +70,17 @@ public static class AgentEndpoints
         if (!string.IsNullOrWhiteSpace(body.MachineId))
             agent = await context.RemoteAgents.FirstOrDefaultAsync(a => a.MachineId == body.MachineId);
 
+        if (agent is null && body.PreferredAgentId is Guid preferred)
+        {
+            var candidate = await context.RemoteAgents.FirstOrDefaultAsync(a => a.Id == preferred);
+            if (candidate is not null &&
+                (string.IsNullOrEmpty(candidate.SecretHash) ||
+                 (!string.IsNullOrWhiteSpace(body.MachineId) && candidate.MachineId == body.MachineId)))
+            {
+                agent = candidate;
+            }
+        }
+
         if (agent is null)
         {
             var baseName = string.IsNullOrWhiteSpace(body.Hostname) ? "agent" : body.Hostname.Trim();
@@ -85,6 +96,7 @@ public static class AgentEndpoints
         }
 
         agent.SecretHash = AgentSecrets.Hash(secret);
+        agent.MachineId = string.IsNullOrWhiteSpace(body.MachineId) ? agent.MachineId : body.MachineId;
         agent.Hostname = body.Hostname ?? agent.Hostname;
         agent.Rid = body.Rid ?? agent.Rid;
         await context.SaveChangesAsync();
