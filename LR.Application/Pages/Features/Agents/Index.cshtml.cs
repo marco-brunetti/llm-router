@@ -26,7 +26,9 @@ public class AgentsIndexModel : PageModel
     }
 
     public List<AgentRow> Agents { get; private set; } = new();
+    public List<PendingClaimRow> PendingClaims { get; private set; } = new();
     public string RouterUrl { get; private set; } = string.Empty;
+    public string RouterName { get; private set; } = string.Empty;
     public string? PublicUrl { get; private set; }
     public string EnrollmentToken { get; private set; } = string.Empty;
     public string? PackageVersion { get; private set; }
@@ -45,11 +47,38 @@ public class AgentsIndexModel : PageModel
         var settings = await _settings.GetAsync();
         PublicUrl = settings.PublicUrl;
         RouterUrl = AgentSettingsService.ResolveRouterUrl(settings, Request);
+        RouterName = AgentSettingsService.ResolveRouterName(settings);
         EnrollmentToken = settings.EnrollmentToken;
         PackageVersion = _packages.LatestVersion;
         Packages = _packages.Availability();
 
         var agents = await _context.RemoteAgents.AsNoTracking().OrderBy(a => a.Name).ToListAsync();
+        var now = DateTime.UtcNow;
+        var pending = await _context.PendingAgentClaims
+            .Where(c => c.Status == PendingAgentClaimStatus.Pending)
+            .OrderByDescending(c => c.CreatedAt)
+            .ToListAsync();
+        var expired = pending.Where(c => c.ExpiresAt <= now).ToList();
+        if (expired.Count > 0)
+        {
+            foreach (var c in expired) c.Status = PendingAgentClaimStatus.Expired;
+            await _context.SaveChangesAsync();
+            pending = pending.Where(c => c.ExpiresAt > now).ToList();
+        }
+        var agentNames = agents.ToDictionary(a => a.Id, a => a.Name);
+        PendingClaims = pending.Select(c =>
+        {
+            AgentWorkloadSummary? workload = null;
+            if (!string.IsNullOrWhiteSpace(c.WorkloadJson))
+            {
+                try { workload = JsonSerializer.Deserialize<AgentWorkloadSummary>(c.WorkloadJson, AgentProtocol.JsonOptions); }
+                catch (JsonException) { }
+            }
+            var nodeName = c.PreferredAgentId is { } id && agentNames.TryGetValue(id, out var name)
+                ? name : c.Hostname ?? "Node";
+            return new PendingClaimRow(c, nodeName, workload);
+        }).ToList();
+
         var serverCounts = await _context.ServerInstances.Where(s => s.AgentId != null)
             .GroupBy(s => s.AgentId!.Value)
             .Select(g => new { g.Key, Total = g.Count(), Running = g.Count(s => s.Status == ServerStatus.Running) })
@@ -63,10 +92,11 @@ public class AgentsIndexModel : PageModel
         {
             var live = _connections.GetConnection(a.Id);
             var info = live?.SystemInfo ?? ParseInfo(a.SystemInfoJson);
+            var state = AgentUiState.From(a, _connections.IsAgentOnline(a.Id));
             serverCounts.TryGetValue(a.Id, out var servers);
             return new AgentRow(
                 a,
-                live is not null,
+                state,
                 live?.Hello?.Version ?? a.Version,
                 info,
                 servers?.Total ?? 0,
@@ -97,11 +127,16 @@ public class AgentsIndexModel : PageModel
 
 public sealed record AgentRow(
     RemoteAgent Agent,
-    bool Online,
+    AgentUiState State,
     string? Version,
     AgentSystemInfo? Info,
     int Servers,
     int RunningServers,
     int Engines,
     int Models,
-    bool Outdated);
+    bool Outdated)
+{
+    public bool Online => State.Available;
+}
+
+public sealed record PendingClaimRow(PendingAgentClaim Claim, string NodeName, AgentWorkloadSummary? Workload);

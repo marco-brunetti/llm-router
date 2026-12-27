@@ -94,6 +94,27 @@ public class RemoteAgent
     [MaxLength(2048)]
     public string? LastError { get; set; }
 
+    // ==================== ROUTER HANDOFF / STANDBY ====================
+    // Set when this node is deliberately moving to another main. While moving/standby the
+    // node is excluded from routing and its servers are shown as node-level states, not errors.
+
+    [MaxLength(256)]
+    public string? HandoffTargetName { get; set; }
+
+    [MaxLength(512)]
+    public string? HandoffTargetUrl { get; set; }
+
+    public DateTime? HandoffStartedAt { get; set; }
+    public DateTime? HandoffCompletedAt { get; set; }
+
+    /// <summary>What the agent reported stopping/cancelling while leaving this router.</summary>
+    [MaxLength(2048)]
+    public string? HandoffSummary { get; set; }
+
+    /// <summary>Transient message shown while a move request is being approved/processed.</summary>
+    [MaxLength(512)]
+    public string? HandoffNote { get; set; }
+
     /// <summary>The host the router connects to for this agent's backends.</summary>
     [NotMapped]
     public string? EffectiveHost => string.IsNullOrWhiteSpace(HostOverride) ? LastRemoteAddress : HostOverride.Trim();
@@ -124,4 +145,8 @@ public class AgentSettings
     /// </summary>
     [MaxLength(512)]
     public string? PublicUrl { get; set; }
+
+    /// <summary>Human-friendly router name shown when another main reports a node as busy on this router.</summary>
+    [MaxLength(256)]
+    public string? RouterDisplayName { get; set; }
 }

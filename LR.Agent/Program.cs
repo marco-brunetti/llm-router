@@ -31,6 +31,11 @@ for (int i = 0; i < args.Length - 1; i++)
     if (args[i] == "--config") configPath = Path.GetFullPath(args[i + 1]);
 
 var config = AgentConfig.Load(configPath);
+var hadConfigFile = File.Exists(configPath);
+var previousRouterUrl = hadConfigFile ? config.RouterUrl.TrimEnd('/') : string.Empty;
+var previousRouterName = hadConfigFile ? config.RouterName : null;
+var previousAgentId = config.AgentId;
+var previousSecret = config.Secret;
 for (int i = 0; i < args.Length - 1; i++)
 {
     // Allow `LR.Agent --router-url … --enrollment-token …` for a quick manual run.
@@ -42,9 +47,25 @@ for (int i = 0; i < args.Length - 1; i++)
 
 // `LR.Agent configure --router-url … --enrollment-token … [--data-dir …]` — used by the install
 // scripts: writes agent.json, keeping an existing install's identity (a reinstall re-enrolls only
-// if the router no longer knows it).
+// if the router no longer knows it). If the router URL changes, remember the old router so the
+// agent can run the busy/approval handoff and clean up local work before switching.
 if (args.Length > 0 && args[0] == "configure")
 {
+    var newUrl = config.RouterUrl.TrimEnd('/');
+    if (!string.IsNullOrWhiteSpace(previousRouterUrl)
+        && !string.Equals(previousRouterUrl, newUrl, StringComparison.OrdinalIgnoreCase)
+        && (previousAgentId is not null || !string.IsNullOrWhiteSpace(previousSecret)))
+    {
+        config.PreviousRouterUrl = previousRouterUrl;
+        config.PreviousRouterName = string.IsNullOrWhiteSpace(previousRouterName)
+            ? (Uri.TryCreate(previousRouterUrl, UriKind.Absolute, out var prevUri) ? prevUri.Host : previousRouterUrl)
+            : previousRouterName;
+    }
+    else if (string.Equals(previousRouterUrl, newUrl, StringComparison.OrdinalIgnoreCase))
+    {
+        config.PreviousRouterUrl = null;
+        config.PreviousRouterName = null;
+    }
     config.Save();
     Console.WriteLine($"Wrote {config.FilePath} (router {config.RouterUrl}, data in {config.ResolvedDataDirectory}).");
     return 0;
@@ -68,6 +89,7 @@ builder.Services.AddSingleton(config);
 builder.Services.AddSingleton<AgentSession>();
 builder.Services.AddSingleton<WrapperRelay>();
 builder.Services.AddSingleton<JobRunner>();
+builder.Services.AddSingleton<AgentOffboardingService>();
 builder.Services.AddSingleton<SelfUpdater>();
 builder.Services.AddHostedService<AgentWorker>();
 

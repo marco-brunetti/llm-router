@@ -42,14 +42,30 @@ public sealed class AgentSettingsService
         var settings = await context.AgentSettings.FirstOrDefaultAsync(s => s.Id == 1, ct);
         if (settings is null)
         {
-            settings = new AgentSettings { Id = 1, EnrollmentToken = AgentSecrets.Generate("lre_") };
+            settings = new AgentSettings
+            {
+                Id = 1,
+                EnrollmentToken = AgentSecrets.Generate("lre_"),
+                RouterDisplayName = DefaultRouterName(),
+            };
             context.AgentSettings.Add(settings);
             await context.SaveChangesAsync(ct);
         }
-        else if (string.IsNullOrEmpty(settings.EnrollmentToken))
+        else
         {
-            settings.EnrollmentToken = AgentSecrets.Generate("lre_");
-            await context.SaveChangesAsync(ct);
+            var changed = false;
+            if (string.IsNullOrEmpty(settings.EnrollmentToken))
+            {
+                settings.EnrollmentToken = AgentSecrets.Generate("lre_");
+                changed = true;
+            }
+            if (string.IsNullOrWhiteSpace(settings.RouterDisplayName))
+            {
+                settings.RouterDisplayName = DefaultRouterName();
+                changed = true;
+            }
+            if (changed)
+                await context.SaveChangesAsync(ct);
         }
         return settings;
     }
@@ -74,6 +90,21 @@ public sealed class AgentSettingsService
         settings.PublicUrl = string.IsNullOrWhiteSpace(url) ? null : url.Trim().TrimEnd('/');
         await context.SaveChangesAsync(ct);
     }
+
+    public async Task SetRouterDisplayNameAsync(string? name, CancellationToken ct = default)
+    {
+        await GetAsync(ct);
+        using var scope = _scopeFactory.CreateScope();
+        var context = scope.ServiceProvider.GetRequiredService<LRDbContext>();
+        var settings = await context.AgentSettings.FirstAsync(s => s.Id == 1, ct);
+        settings.RouterDisplayName = string.IsNullOrWhiteSpace(name) ? DefaultRouterName() : name.Trim();
+        await context.SaveChangesAsync(ct);
+    }
+
+    public static string DefaultRouterName() => $"LLM Router ({Environment.MachineName})";
+
+    public static string ResolveRouterName(AgentSettings settings) =>
+        string.IsNullOrWhiteSpace(settings.RouterDisplayName) ? DefaultRouterName() : settings.RouterDisplayName.Trim();
 
     /// <summary>The URL install commands and scripts point agents at: the configured public URL, else the one the request came in on.</summary>
     public static string ResolveRouterUrl(AgentSettings settings, HttpRequest request) =>

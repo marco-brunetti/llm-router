@@ -53,9 +53,16 @@ public static class WrapperServer
         using var shutdownCts = new CancellationTokenSource();
 
         // Clean up on Ctrl+C/SIGTERM so the state file doesn't linger as a false orphan for the
-        // next router boot to trip over.
-        Console.CancelKeyPress += (_, e) => { e.Cancel = true; shutdownCts.Cancel(); };
-        AppDomain.CurrentDomain.ProcessExit += (_, _) => shutdownCts.Cancel();
+        // next router boot to trip over. Unsubscribe before the CTS is disposed at return.
+        void CancelShutdown()
+        {
+            try { shutdownCts.Cancel(); }
+            catch (ObjectDisposedException) { }
+        }
+        ConsoleCancelEventHandler onCancelKey = (_, e) => { e.Cancel = true; CancelShutdown(); };
+        EventHandler onProcessExit = (_, _) => CancelShutdown();
+        Console.CancelKeyPress += onCancelKey;
+        AppDomain.CurrentDomain.ProcessExit += onProcessExit;
 
         try
         {
@@ -111,6 +118,8 @@ public static class WrapperServer
         }
         finally
         {
+            Console.CancelKeyPress -= onCancelKey;
+            AppDomain.CurrentDomain.ProcessExit -= onProcessExit;
             await host.StopEverythingAsync();
             try { File.Delete(stateFilePath); } catch { /* best effort */ }
         }

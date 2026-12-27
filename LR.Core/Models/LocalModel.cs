@@ -39,7 +39,10 @@ public enum ModelStatus
     Ready = 0,
     Downloading = 1,
     Error = 2,
-    Missing = 3
+    Missing = 3,
+
+    /// <summary>Cancelled because the node was moved to another router (clean offboarding).</summary>
+    Cancelled = 4
 }
 
 /// <summary>

@@ -36,11 +36,14 @@ public class ServerHealthMonitorService : BackgroundService
             {
                 using var scope = _scopeFactory.CreateScope();
                 var serverManager = scope.ServiceProvider.GetRequiredService<IServerManager>();
+                var connector = scope.ServiceProvider.GetService<IRemoteWrapperConnector>();
 
                 var instances = await serverManager.GetAllInstancesAsync();
 
                 foreach (var instance in instances.Where(i => i.Status == Core.Models.ServerStatus.Running))
                 {
+                    if (instance.AgentId is { } agentId && (connector is null || !connector.IsAgentOnline(agentId)))
+                        continue; // node offline/standby/moving: neutral node state, not a server failure
                     try
                     {
                         // Call the real provider health check

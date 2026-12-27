@@ -19,6 +19,13 @@ public sealed class AgentConfig
 
     public string RouterUrl { get; set; } = string.Empty;
 
+    /// <summary>Name of the router currently (or last) connected, sent in its welcome.</summary>
+    public string? RouterName { get; set; }
+
+    /// <summary>When an install command changes the router URL, the old URL/name are kept here until the switch resolves.</summary>
+    public string? PreviousRouterUrl { get; set; }
+    public string? PreviousRouterName { get; set; }
+
     /// <summary>Only present until enrollment succeeds (or when an install script re-adds it to re-enroll).</summary>
     public string? EnrollmentToken { get; set; }
 

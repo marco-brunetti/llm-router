@@ -3,9 +3,13 @@ using System.Net.WebSockets;
 using System.Text;
 using System.Text.Json;
 
+using Microsoft.EntityFrameworkCore;
+
 using LR.Core.Agents;
 using LR.Core.Data;
 using LR.Core.Interfaces;
+using LR.Core.Models;
+using LR.Core.Services;
 using LR.Core.Wrapper;
 
 namespace LR.Application.Agents;
@@ -21,6 +25,8 @@ public sealed class AgentConnectionManager : IRemoteWrapperConnector
     private static readonly TimeSpan AttachTimeout = TimeSpan.FromSeconds(30);
 
     private readonly ConcurrentDictionary<Guid, AgentConnection> _connections = new();
+    private readonly ConcurrentDictionary<Guid, string> _departing = new();
+    private readonly ConcurrentDictionary<Guid, byte> _standby = new();
     private readonly ConcurrentDictionary<Guid, RemoteWrapperTransport> _transports = new();
     private readonly ConcurrentDictionary<Guid, TaskCompletionSource<RemoteWrapperTransport?>> _pendingAttaches = new();
     private readonly ConcurrentDictionary<Guid, TaskCompletionSource<List<AgentPathStatus>>> _pendingPathChecks = new();
@@ -47,10 +53,15 @@ public sealed class AgentConnectionManager : IRemoteWrapperConnector
 
     // ==================== QUERIES ====================
 
-    public bool IsAgentOnline(Guid agentId) => _connections.TryGetValue(agentId, out var c) && c.IsOpen;
+    public bool IsAgentOnline(Guid agentId) =>
+        _connections.TryGetValue(agentId, out var c) && c.IsOpen
+        && !_departing.ContainsKey(agentId) && !_standby.ContainsKey(agentId);
 
     public AgentConnection? GetConnection(Guid agentId) =>
         _connections.TryGetValue(agentId, out var c) && c.IsOpen ? c : null;
+
+    /// <summary>True while the node is deliberately detaching/moving to another router.</summary>
+    public bool IsAgentDeparting(Guid agentId) => _departing.ContainsKey(agentId);
 
     public IReadOnlyList<AgentActivity> GetActivity(Guid agentId)
     {
@@ -305,7 +316,176 @@ public sealed class AgentConnectionManager : IRemoteWrapperConnector
             case AgentLogMessage log:
                 Log(connection.AgentId, log.Level, log.Message);
                 break;
+
+            case AgentHandoffStatusMessage handoff:
+                await OnHandoffStatusAsync(connection.AgentId, handoff, ct);
+                break;
+
+            case AgentDetachingMessage detaching:
+                await BeginDetachingAsync(connection.AgentId, detaching.TargetRouterName, detaching.TargetRouterUrl, ct);
+                break;
+
+            case AgentDetachedMessage detached:
+                await CompleteDetachedAsync(connection.AgentId, detached.TargetRouterName, detached.TargetRouterUrl, detached.Summary, ct);
+                break;
+
+            case AgentDetachAbortedMessage aborted:
+                await AbortDetachingAsync(connection.AgentId, aborted.Reason, ct);
+                break;
         }
+    }
+
+    private async Task OnHandoffStatusAsync(Guid agentId, AgentHandoffStatusMessage status, CancellationToken ct)
+    {
+        var phase = (status.Phase ?? string.Empty).ToLowerInvariant();
+        var level = phase is "failed" or "rejected" or "expired" ? "error" : "info";
+        if (!string.IsNullOrWhiteSpace(status.Message))
+            Log(agentId, level, status.Message);
+        using var scope = _scopeFactory.CreateScope();
+        var context = scope.ServiceProvider.GetRequiredService<LRDbContext>();
+        if (await context.RemoteAgents.FindAsync([agentId], ct) is { } agent)
+        {
+            if (phase is "failed" or "rejected" or "expired")
+            {
+                agent.HandoffNote = null;
+                agent.HandoffTargetName = null;
+                agent.HandoffTargetUrl = null;
+            }
+            else
+            {
+                agent.HandoffNote = status.Message ?? (status.TargetName is { Length: > 0 } ? $"Waiting for approval on {status.TargetName}…" : null);
+                if (phase is "requested" or "busy" or "approved" or "cleaning" or "requesting")
+                {
+                    agent.HandoffTargetName = status.TargetName ?? agent.HandoffTargetName;
+                    agent.HandoffTargetUrl = status.TargetUrl ?? agent.HandoffTargetUrl;
+                }
+            }
+            await context.SaveChangesAsync(ct);
+        }
+    }
+
+    private async Task BeginDetachingAsync(Guid agentId, string targetName, string targetUrl, CancellationToken ct)
+    {
+        _departing[agentId] = targetName;
+        using var scope = _scopeFactory.CreateScope();
+        var context = scope.ServiceProvider.GetRequiredService<LRDbContext>();
+        if (await context.RemoteAgents.FindAsync([agentId], ct) is { } agent)
+        {
+            agent.HandoffTargetName = targetName;
+            agent.HandoffTargetUrl = targetUrl;
+            agent.HandoffStartedAt = DateTime.UtcNow;
+            agent.HandoffCompletedAt = null;
+            agent.HandoffSummary = null;
+            agent.HandoffNote = $"Moving to {targetName}…";
+            await context.SaveChangesAsync(ct);
+        }
+        Log(agentId, "warning", $"Node is moving to {targetName} ({targetUrl}); routing and new work are paused.");
+
+        // Fail queued work for this node's presets immediately. Requests with a loaded replica
+        // of the same model stay queued; the rest answer 503 with a clear reason.
+        try
+        {
+            using var qscope = _scopeFactory.CreateScope();
+            var qcontext = qscope.ServiceProvider.GetRequiredService<LRDbContext>();
+            var queue = _services.GetRequiredService<IRequestQueueService>();
+            var presets = await qcontext.ModelPresets.AsNoTracking()
+                .Where(p => p.ServerInstance != null && p.ServerInstance.AgentId == agentId)
+                .Select(p => p.Id).ToListAsync(ct);
+            var reason = $"Node is moving to {targetName}.";
+            foreach (var presetId in presets)
+            {
+                var alternatives = await StartupFailureNotification.FindUsableAlternativesAsync(qcontext, presetId, ct);
+                queue.FailPendingForPresets([presetId], reason, alternatives);
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "Could not clear queued requests while node {AgentId} moves.", agentId);
+        }
+    }
+
+    private async Task CompleteDetachedAsync(Guid agentId, string targetName, string targetUrl, AgentCleanupSummary summary, CancellationToken ct)
+    {
+        _departing.TryRemove(agentId, out _);
+        _standby[agentId] = 0;
+        var now = DateTime.UtcNow;
+        var summaryText = summary.ToDisplayString();
+        using var scope = _scopeFactory.CreateScope();
+        var context = scope.ServiceProvider.GetRequiredService<LRDbContext>();
+        var agent = await context.RemoteAgents.FindAsync([agentId], ct);
+        if (agent is null) return;
+
+        agent.HandoffTargetName = targetName;
+        agent.HandoffTargetUrl = targetUrl;
+        agent.HandoffStartedAt ??= now;
+        agent.HandoffCompletedAt = now;
+        agent.HandoffSummary = summaryText;
+        agent.HandoffNote = null;
+        // Standby nodes must be re-claimed (handoff code/enrollment) before they can reconnect.
+        agent.SecretHash = string.Empty;
+
+        var servers = await context.ServerInstances.Where(s => s.AgentId == agentId).ToListAsync(ct);
+        foreach (var server in servers)
+        {
+            server.Status = ServerStatus.Idle;
+            server.IsHealthy = false;
+            server.LastErrorMessage = null;
+            server.LastErrorTime = null;
+            server.Url = null;
+            server.RestartCount = 0;
+        }
+
+        var reason = $"Cancelled — node moved to {targetName}.";
+        foreach (var build in await context.EngineBuilds
+                     .Where(b => b.AgentId == agentId && (b.Status == EngineBuildStatus.Pending || b.Status == EngineBuildStatus.Downloading || b.Status == EngineBuildStatus.Building))
+                     .ToListAsync(ct))
+        {
+            build.Status = EngineBuildStatus.Cancelled;
+            build.StatusMessage = reason;
+        }
+        foreach (var model in await context.LocalModels
+                     .Where(m => m.AgentId == agentId && m.Status == ModelStatus.Downloading)
+                     .ToListAsync(ct))
+        {
+            model.Status = ModelStatus.Cancelled;
+            model.StatusMessage = reason;
+            model.UpdatedAt = now;
+        }
+        await context.SaveChangesAsync(ct);
+
+        foreach (var server in servers)
+        {
+            try { _services.GetRequiredService<IServerConcurrencyLimiter>().Clear(server.Id); } catch { }
+            try { _services.GetRequiredService<ILiveSpeedTracker>().Reset(server.Id); } catch { }
+        }
+        Log(agentId, "warning", $"Moved to {targetName} ({targetUrl}): {summaryText}.");
+    }
+
+    private async Task AbortDetachingAsync(Guid agentId, string reason, CancellationToken ct)
+    {
+        _departing.TryRemove(agentId, out _);
+        using var scope = _scopeFactory.CreateScope();
+        var context = scope.ServiceProvider.GetRequiredService<LRDbContext>();
+        if (await context.RemoteAgents.FindAsync([agentId], ct) is { } agent)
+        {
+            agent.HandoffTargetName = null;
+            agent.HandoffTargetUrl = null;
+            agent.HandoffStartedAt = null;
+            agent.HandoffCompletedAt = null;
+            agent.HandoffSummary = null;
+            agent.HandoffNote = null;
+        }
+        var servers = await context.ServerInstances.Where(s => s.AgentId == agentId).ToListAsync(ct);
+        foreach (var server in servers)
+        {
+            server.Status = ServerStatus.Idle;
+            server.IsHealthy = false;
+            server.LastErrorMessage = null;
+            server.LastErrorTime = null;
+            server.Url = null;
+        }
+        await context.SaveChangesAsync(ct);
+        Log(agentId, "error", $"Move aborted: {reason}");
     }
 
     private async Task OnHelloAsync(AgentConnection connection, AgentHelloMessage hello, CancellationToken ct)
@@ -334,14 +514,24 @@ public sealed class AgentConnectionManager : IRemoteWrapperConnector
         agent.LastSeenAt = DateTime.UtcNow;
         agent.LastConnectedAt = DateTime.UtcNow;
         agent.LastError = null;
+        agent.HandoffTargetName = null;
+        agent.HandoffTargetUrl = null;
+        agent.HandoffStartedAt = null;
+        agent.HandoffCompletedAt = null;
+        agent.HandoffSummary = null;
+        agent.HandoffNote = null;
+        _departing.TryRemove(connection.AgentId, out _);
+        _standby.TryRemove(connection.AgentId, out _);
         await context.SaveChangesAsync(ct);
 
         var library = await scope.ServiceProvider.GetRequiredService<IModelLibrarySettingsService>().GetAsync(ct);
         var builds = await scope.ServiceProvider.GetRequiredService<IEngineBuildSettingsService>().GetAsync(ct);
+        var agentSettings = await scope.ServiceProvider.GetRequiredService<AgentSettingsService>().GetAsync(ct);
         await connection.SendAsync(new AgentWelcomeMessage
         {
             AgentId = agent.Id,
             Name = agent.Name,
+            RouterName = AgentSettingsService.ResolveRouterName(agentSettings),
             LatestVersion = _packages.LatestVersion,
             HuggingFaceToken = library.HuggingFaceApiToken,
             GitHubToken = builds.GitHubApiToken,
@@ -401,6 +591,27 @@ public sealed class AgentConnectionManager : IRemoteWrapperConnector
         {
             _logger.LogDebug(ex, "Couldn't record the disconnect of agent {AgentId}.", agentId);
         }
+    }
+
+    /// <summary>Sends a move request to a connected agent; progress comes back as handoff messages.</summary>
+    public async Task RequestHandoffAsync(Guid agentId, string handoffCode, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(handoffCode))
+            throw new InvalidOperationException("Paste a handoff code generated by the receiving router.");
+        var connection = GetConnection(agentId) ?? throw new InvalidOperationException("The agent is offline.");
+        if (connection.Hello?.SupportsHandoff != true)
+            throw new InvalidOperationException("This node runs an older agent that can't switch routers live. Update the agent on the Nodes page first.");
+        if (_departing.ContainsKey(agentId))
+            throw new InvalidOperationException("This node is already moving to another router.");
+        await connection.SendAsync(new AgentHandoffRequestMessage { HandoffCode = handoffCode.Trim() }, ct);
+        Log(agentId, "info", "Move requested — contacting the receiving router.");
+    }
+
+    /// <summary>Applies an HTTP detach notice from an agent that switched while its old connection was down.</summary>
+    public async Task ApplyDetachNoticeAsync(Guid agentId, AgentDetachNoticeRequest notice, CancellationToken ct = default)
+    {
+        await BeginDetachingAsync(agentId, notice.TargetRouterName, notice.TargetRouterUrl, ct);
+        await CompleteDetachedAsync(agentId, notice.TargetRouterName, notice.TargetRouterUrl, notice.Summary, ct);
     }
 
     /// <summary>Drops an agent's live connection (used when it's disabled or deleted).</summary>

@@ -17,6 +17,37 @@ namespace LR.Core.Migrations
 #pragma warning disable 612, 618
             modelBuilder.HasAnnotation("ProductVersion", "10.0.15");
 
+            modelBuilder.Entity("LR.Core.Models.AgentHandoffCode", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("CodeHash")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime>("ExpiresAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("PreferredAgentId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime?>("UsedAt")
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CodeHash")
+                        .IsUnique();
+
+                    b.ToTable("AgentHandoffCodes", (string)null);
+                });
+
             modelBuilder.Entity("LR.Core.Models.AgentSettings", b =>
                 {
                     b.Property<int>("Id")
@@ -29,6 +60,10 @@ namespace LR.Core.Migrations
 
                     b.Property<string>("PublicUrl")
                         .HasMaxLength(512)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("RouterDisplayName")
+                        .HasMaxLength(256)
                         .HasColumnType("TEXT");
 
                     b.HasKey("Id");
@@ -1320,6 +1355,66 @@ namespace LR.Core.Migrations
                     b.ToTable("ModelStatistics", (string)null);
                 });
 
+            modelBuilder.Entity("LR.Core.Models.PendingAgentClaim", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<bool>("CurrentConnectionActive")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("CurrentRouterName")
+                        .HasMaxLength(256)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("CurrentRouterUrl")
+                        .HasMaxLength(512)
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime?>("DecidedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime>("ExpiresAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Hostname")
+                        .HasMaxLength(256)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("MachineId")
+                        .HasMaxLength(128)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("PollTokenHash")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid?>("PreferredAgentId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Rid")
+                        .HasMaxLength(32)
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("Status")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("WorkloadJson")
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("PollTokenHash")
+                        .IsUnique();
+
+                    b.ToTable("PendingAgentClaims", (string)null);
+                });
+
             modelBuilder.Entity("LR.Core.Models.PlaygroundRun", b =>
                 {
                     b.Property<Guid>("Id")
@@ -1452,6 +1547,28 @@ namespace LR.Core.Migrations
 
                     b.Property<string>("EngineRoot")
                         .HasMaxLength(1024)
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime?>("HandoffCompletedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("HandoffNote")
+                        .HasMaxLength(512)
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime?>("HandoffStartedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("HandoffSummary")
+                        .HasMaxLength(2048)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("HandoffTargetName")
+                        .HasMaxLength(256)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("HandoffTargetUrl")
+                        .HasMaxLength(512)
                         .HasColumnType("TEXT");
 
                     b.Property<string>("HostOverride")

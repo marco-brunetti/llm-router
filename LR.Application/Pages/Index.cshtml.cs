@@ -8,6 +8,7 @@ using LR.Core.Data;
 using LR.Core.Interfaces;
 using LR.Core.Models;
 using LR.Core.Services;
+using LR.Application.Agents;
 
 namespace LR.Application.Pages;
 
@@ -20,11 +21,15 @@ public class DashboardModel : PageModel
     private readonly IServerConcurrencyLimiter _concurrencyLimiter;
     private readonly ILiveSpeedTracker _liveSpeeds;
     private readonly GatewaySettings _settings;
+    private readonly AgentConnectionManager _connections;
 
     public IReadOnlyList<ServerInstance> Servers { get; set; } = new List<ServerInstance>();
 
     /// <summary>Names of the remote agents servers run on, by agent id.</summary>
     public Dictionary<Guid, string> AgentNames { get; set; } = new();
+
+    /// <summary>Effective online/offline/moving/standby state per remote agent.</summary>
+    public Dictionary<Guid, AgentUiState> AgentStates { get; set; } = new();
 
     /// <summary>
     /// Name of each server's active preset, keyed by preset ID — <see cref="IServerManager.GetAllInstances"/>
@@ -77,7 +82,8 @@ public class DashboardModel : PageModel
         LRDbContext context,
         IServerConcurrencyLimiter concurrencyLimiter,
         ILiveSpeedTracker liveSpeeds,
-        GatewaySettings settings)
+        GatewaySettings settings,
+        AgentConnectionManager connections)
     {
         _serverManager = serverManager;
         _stats = stats;
@@ -86,14 +92,21 @@ public class DashboardModel : PageModel
         _concurrencyLimiter = concurrencyLimiter;
         _liveSpeeds = liveSpeeds;
         _settings = settings;
+        _connections = connections;
     }
+
+    public bool IsNodeAvailable(Guid? agentId) =>
+        agentId is null || (AgentStates.TryGetValue(agentId.Value, out var state) && state.Available);
+
+    public AgentUiState? NodeState(Guid? agentId) =>
+        agentId is { } id && AgentStates.TryGetValue(id, out var state) ? state : null;
 
     public async Task OnGetAsync()
     {
         Servers = _serverManager.GetAllInstances();
-        AgentNames = await _context.RemoteAgents.AsNoTracking()
-            .Select(a => new { a.Id, a.Name })
-            .ToDictionaryAsync(a => a.Id, a => a.Name);
+        var agents = await _context.RemoteAgents.AsNoTracking().ToListAsync();
+        AgentNames = agents.ToDictionary(a => a.Id, a => a.Name);
+        AgentStates = agents.ToDictionary(a => a.Id, a => AgentUiState.From(a, _connections.IsAgentOnline(a.Id)));
 
         var activePresetIds = Servers
             .Where(s => s.ActivePresetId.HasValue)

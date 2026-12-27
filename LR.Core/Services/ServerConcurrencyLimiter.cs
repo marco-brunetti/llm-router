@@ -62,6 +62,12 @@ public sealed class ServerConcurrencyLimiter : IServerConcurrencyLimiter
 
     public void Touch(Guid serverId) => _lastActivity[serverId] = DateTimeOffset.UtcNow;
 
+    public void Clear(Guid serverId)
+    {
+        lock (_gate) _inFlight.Remove(serverId);
+        _lastActivity.TryRemove(serverId, out _);
+    }
+
     private void Release(Guid serverId)
     {
         Touch(serverId);

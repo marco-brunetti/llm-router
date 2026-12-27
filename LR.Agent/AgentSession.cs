@@ -18,6 +18,7 @@ public sealed class AgentSession
     private readonly object _completionsLock = new();
     private readonly ILogger<AgentSession> _logger;
     private WebSocket? _socket;
+    private CancellationTokenSource? _reconnectCts;
 
     public AgentSession(ILogger<AgentSession> logger) => _logger = logger;
 
@@ -27,9 +28,31 @@ public sealed class AgentSession
     public string? HuggingFaceToken { get; set; }
     public string? GitHubToken { get; set; }
 
-    public void Attach(WebSocket socket) => _socket = socket;
+    public void Attach(WebSocket socket, CancellationTokenSource? reconnectCts = null)
+    {
+        _socket = socket;
+        _reconnectCts = reconnectCts;
+    }
 
-    public void Detach() => _socket = null;
+    public void Detach()
+    {
+        _socket = null;
+        _reconnectCts = null;
+    }
+
+    /// <summary>Closes the receive loop so AgentWorker reconnects (using the current config).</summary>
+    public void RequestReconnect()
+    {
+        try { _reconnectCts?.Cancel(); } catch { /* best effort */ }
+    }
+
+    /// <summary>Forgets old-router tokens/undelivered completions before connecting a new router.</summary>
+    public void ResetForRouterChange()
+    {
+        HuggingFaceToken = null;
+        GitHubToken = null;
+        lock (_completionsLock) _undeliveredCompletions.Clear();
+    }
 
     public async Task<bool> SendAsync(AgentMessage message, CancellationToken ct = default)
     {

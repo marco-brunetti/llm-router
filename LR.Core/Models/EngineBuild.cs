@@ -41,6 +41,9 @@ public enum EngineBuildStatus
     /// Strata clone without its <c>.venv</c>). Not bindable until it's <see cref="Ready"/>.
     /// </summary>
     NeedsSetup = 6,
+
+    /// <summary>Cancelled because the node was moved to another router (clean offboarding).</summary>
+    Cancelled = 7,
 }
 
 /// <summary>

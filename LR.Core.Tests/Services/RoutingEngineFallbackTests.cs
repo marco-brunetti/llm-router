@@ -6,6 +6,7 @@ using LR.Core.Data;
 using LR.Core.Interfaces;
 using LR.Core.Models;
 using LR.Core.Services;
+using LR.Core.Wrapper;
 using LR.Providers;
 
 namespace LR.Core.Tests.Services;
@@ -38,8 +39,8 @@ public class RoutingEngineFallbackTests : IDisposable
         _connection.Dispose();
     }
 
-    private RoutingEngine Engine(IEngineCatalog? engines = null) =>
-        new(_context, _serverManager, new ServerConcurrencyLimiter(), new GatewaySettings(), _keyContext, engines);
+    private RoutingEngine Engine(IEngineCatalog? engines = null, IRemoteWrapperConnector? connector = null) =>
+        new(_context, _serverManager, new ServerConcurrencyLimiter(), new GatewaySettings(), _keyContext, engines, connector);
 
     /// <summary>The real engine catalog — llama.cpp and Strata are text, stable-diffusion.cpp is image.</summary>
     private static IEngineCatalog Catalog() =>
@@ -389,6 +390,93 @@ public class RoutingEngineFallbackTests : IDisposable
 
         Assert.Null(decision);
         Assert.Equal(a2.Id, request.PresetId);
+    }
+
+    [Fact]
+    public async Task ReplicaOnStandbyNode_IsUnavailable_WithNodeStateReason()
+    {
+        var agent = new RemoteAgent
+        {
+            Name = "rtx4070",
+            HandoffTargetName = "Home main",
+            HandoffTargetUrl = "http://192.168.50.1:5053",
+            HandoffStartedAt = DateTime.UtcNow.AddMinutes(-2),
+            HandoffCompletedAt = DateTime.UtcNow.AddMinutes(-1),
+        };
+        _context.RemoteAgents.Add(agent);
+        _context.SaveChanges();
+        var s1 = Server("s1", ServerStatus.Idle, healthy: false);
+        s1.AgentId = agent.Id;
+        _context.SaveChanges();
+        var a = Preset("a", s1);
+        s1.ActivePresetId = a.Id;
+        _context.SaveChanges();
+
+        var ex = await Assert.ThrowsAsync<ModelUnavailableException>(() =>
+            Engine(connector: new FakeConnector()).RouteAsync(new RouteRequest { ModelName = "a", PresetId = a.Id }));
+
+        Assert.Contains("on standby", ex.Message);
+        Assert.Contains("Home main", ex.Message);
+        Assert.DoesNotContain(s1.Id, _serverManager.AutoStarted);
+    }
+
+    [Fact]
+    public async Task ReplicaOnMovingNode_IsUnavailable_WithMovingReason()
+    {
+        var agent = new RemoteAgent
+        {
+            Name = "rtx4070",
+            HandoffTargetName = "Standalone 4070 main",
+            HandoffStartedAt = DateTime.UtcNow,
+        };
+        _context.RemoteAgents.Add(agent);
+        _context.SaveChanges();
+        var s1 = Server("s1", ServerStatus.Running);
+        s1.AgentId = agent.Id;
+        _context.SaveChanges();
+        var a = Preset("a", s1);
+        Load(s1, a);
+        _context.SaveChanges();
+
+        var ex = await Assert.ThrowsAsync<ModelUnavailableException>(() =>
+            Engine(connector: new FakeConnector()).RouteAsync(new RouteRequest { ModelName = "a", PresetId = a.Id }));
+
+        Assert.Contains("moving", ex.Message);
+        Assert.Contains("Standalone 4070 main", ex.Message);
+    }
+
+    [Fact]
+    public async Task UnavailableReplica_IsSkipped_WhenAnotherReplicaNodeIsOnline()
+    {
+        var offlineAgent = new RemoteAgent { Name = "offline", HandoffCompletedAt = DateTime.UtcNow, HandoffStartedAt = DateTime.UtcNow };
+        var onlineAgent = new RemoteAgent { Name = "online" };
+        _context.RemoteAgents.AddRange(offlineAgent, onlineAgent);
+        _context.SaveChanges();
+        var s1 = Server("s1", ServerStatus.Running);
+        s1.AgentId = offlineAgent.Id;
+        var s2 = Server("s2", ServerStatus.Running);
+        s2.AgentId = onlineAgent.Id;
+        _context.SaveChanges();
+        var a1 = Preset("a", s1);
+        var a2 = Preset("a", s2);
+        Load(s1, a1);
+        Load(s2, a2);
+        _context.SaveChanges();
+
+        var request = new RouteRequest { ModelName = "a", PresetId = a1.Id };
+        using var decision = await Engine(connector: new FakeConnector(onlineAgent.Id)).RouteAsync(request);
+
+        Assert.Equal(s2.Id, decision?.Server.Id);
+        Assert.Equal(a2.Id, request.PresetId);
+        Assert.DoesNotContain(a1.Id, request.CandidatePresetIds);
+    }
+
+    private sealed class FakeConnector(params Guid[] online) : IRemoteWrapperConnector
+    {
+        private readonly HashSet<Guid> _online = [.. online];
+        public bool IsAgentOnline(Guid agentId) => _online.Contains(agentId);
+        public Task<IWrapperTransport?> AttachAsync(Guid agentId, Guid instanceId, bool launch, CancellationToken ct) =>
+            Task.FromResult<IWrapperTransport?>(null);
     }
 
     /// <summary>

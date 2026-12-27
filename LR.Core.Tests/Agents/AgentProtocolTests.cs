@@ -146,6 +146,43 @@ public class AgentProtocolTests
     [InlineData("win-x64", "lr-agent-win-x64.zip")]
     public void PackagesAreZipOnWindowsAndTarballsElsewhere(string rid, string expected) =>
         Assert.Equal(expected, AgentProtocol.PackageFileName(rid));
+
+    [Fact]
+    public void HandoffMessagesRoundTrip()
+    {
+        var handoff = Assert.IsType<AgentHandoffRequestMessage>(AgentProtocol.Deserialize(
+            AgentProtocol.Serialize(new AgentHandoffRequestMessage { HandoffCode = "lrh_abc" })));
+        Assert.Equal("lrh_abc", handoff.HandoffCode);
+
+        var detached = Assert.IsType<AgentDetachedMessage>(AgentProtocol.Deserialize(
+            AgentProtocol.Serialize(new AgentDetachedMessage
+            {
+                TargetRouterName = "Home main",
+                TargetRouterUrl = "http://192.168.50.1:5053",
+                Summary = new AgentCleanupSummary { ServersStopped = 2, JobsCancelled = 1 },
+            })));
+        Assert.Equal("Home main", detached.TargetRouterName);
+        Assert.Equal(2, detached.Summary.ServersStopped);
+    }
+
+    [Fact]
+    public void HandoffCodeRoundTripsUrlNameAndSecret()
+    {
+        var code = AgentHandoffCodec.Encode("http://192.168.50.1:5053/", "Home main", "lrhs_secret");
+        var payload = AgentHandoffCodec.TryDecode(code);
+        Assert.NotNull(payload);
+        Assert.Equal("http://192.168.50.1:5053", payload!.Url);
+        Assert.Equal("Home main", payload.Name);
+        Assert.Equal("lrhs_secret", payload.Secret);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("not-a-code")]
+    [InlineData("lrh_bm90LWE=")]
+    public void InvalidHandoffCodesAreRejected(string? code) =>
+        Assert.Null(AgentHandoffCodec.TryDecode(code));
 }
 
 public class WrapperScriptTests

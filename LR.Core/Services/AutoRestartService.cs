@@ -18,23 +18,32 @@ public class AutoRestartService : IAutoRestartService
     private readonly IServerManager _serverManager;
     private readonly IServerLogService _logService;
     private readonly ILogger<AutoRestartService> _logger;
+    private readonly IRemoteWrapperConnector? _connector;
     private readonly ConcurrentDictionary<Guid, bool> _restarting = new();
 
     public AutoRestartService(
         IServiceScopeFactory scopeFactory,
         IServerManager serverManager,
         IServerLogService logService,
-        ILogger<AutoRestartService> logger)
+        ILogger<AutoRestartService> logger,
+        IRemoteWrapperConnector? connector = null)
     {
         _scopeFactory = scopeFactory;
         _serverManager = serverManager;
         _logService = logService;
         _logger = logger;
+        _connector = connector;
     }
 
     /// <inheritdoc />
     public async Task<bool> AttemptRestartAsync(ServerInstance instance)
     {
+        if (instance.AgentId is { } agentId && _connector is not null && !_connector.IsAgentOnline(agentId))
+        {
+            _logger.LogInformation("Skipping auto-restart for {ServerName}: its node is unavailable or moving.", instance.Name);
+            return false;
+        }
+
         // Prevent concurrent restart attempts
         if (!_restarting.TryAdd(instance.Id, true))
         {

@@ -22,6 +22,7 @@ public sealed class WrapperRelay
 
     private readonly ConcurrentDictionary<Guid, Link> _links = new();
     private readonly ConcurrentDictionary<Guid, SemaphoreSlim> _attachLocks = new();
+    private volatile bool _stopping;
     private readonly AgentSession _session;
     private readonly ILogger<WrapperRelay> _logger;
     private readonly string _stateDir;
@@ -58,12 +59,24 @@ public sealed class WrapperRelay
         .Select(l => new AgentWrapperInfo { InstanceId = l.InstanceId, ServerRunning = l.ServerRunning, Port = l.Port })
         .ToList();
 
+    public int WrapperCount => _links.Count;
+
     public async Task AttachAsync(Guid instanceId, bool launch, CancellationToken ct)
     {
         var gate = _attachLocks.GetOrAdd(instanceId, _ => new SemaphoreSlim(1, 1));
         await gate.WaitAsync(ct);
         try
         {
+            if (_stopping)
+            {
+                await _session.SendAsync(new WrapperAttachFailedMessage
+                {
+                    InstanceId = instanceId,
+                    NotRunning = true,
+                    Error = "The agent is stopping servers to switch routers.",
+                }, ct);
+                return;
+            }
             if (_links.TryGetValue(instanceId, out var existing))
             {
                 // Already connected: ask for a fresh hello; the reader turns it into the "attached" reply.
@@ -128,6 +141,112 @@ public sealed class WrapperRelay
         await _session.SendAsync(new WrapperClosedMessage { InstanceId = instanceId }, ct);
     }
 
+    /// <summary>
+    /// Stops every wrapper and managed backend owned by this agent, including wrappers found only
+    /// through state files. Gracefully asks wrappers to stop first, then force-kills survivors.
+    /// Returns (servers stopped, wrappers stopped, processes force-killed).
+    /// </summary>
+    public async Task<(int ServersStopped, int WrappersStopped, int ProcessesForcedKilled)> StopAllAsync(TimeSpan timeout, CancellationToken ct = default)
+    {
+        _stopping = true;
+        var killedPids = new HashSet<int>();
+        try
+        {
+            var links = _links.Values.ToList();
+            var knownWrapperIds = links.Select(l => l.InstanceId).ToHashSet();
+            var serversRunning = links.Count(l => l.ServerRunning);
+            var wrappersStopped = links.Count;
+            foreach (var link in links)
+            {
+                try
+                {
+                    await link.Connection.SendAsync(new StopCommand { StopCompanion = true, ShutdownWrapper = true }, ct);
+                }
+                catch (Exception ex) when (ex is IOException or ObjectDisposedException or InvalidOperationException)
+                {
+                    // Fall through to the force-kill path below.
+                }
+            }
+
+            var deadline = DateTime.UtcNow + timeout;
+            var readers = links.Where(l => l.Reader is not null).Select(l => l.Reader!).ToArray();
+            if (readers.Length > 0)
+            {
+                var remaining = deadline - DateTime.UtcNow;
+                if (remaining > TimeSpan.Zero)
+                {
+                    try { await Task.WhenAll(readers).WaitAsync(remaining, ct); }
+                    catch (TimeoutException) { }
+                    catch (OperationCanceledException) when (!ct.IsCancellationRequested) { }
+                }
+            }
+
+            // Anything still registered after the graceful wait is force-killed.
+            foreach (var link in _links.Values.ToList())
+            {
+                if (link.LastHello?.WrapperPid is { } wpid && KillProcess(wpid))
+                    killedPids.Add(wpid);
+                if (link.LastHello?.ServerPid is { } spid && KillProcess(spid))
+                    killedPids.Add(spid);
+                _links.TryRemove(link.InstanceId, out _);
+                try { link.Cts.Cancel(); } catch { }
+                try { await link.Connection.DisposeAsync(); } catch { }
+            }
+
+            // Wrappers not connected to this process (or missed by recovery) are still found by
+            // their state files and stopped so no backend/GPU process is left behind.
+            if (Directory.Exists(_stateDir))
+            {
+                foreach (var file in Directory.EnumerateFiles(_stateDir, "*.json"))
+                {
+                    WrapperStateFile? state = null;
+                    try { state = JsonSerializer.Deserialize<WrapperStateFile>(await File.ReadAllTextAsync(file, ct)); }
+                    catch { }
+                    if (state is not null && !knownWrapperIds.Contains(state.InstanceId) && WrapperServer.IsAlive(state))
+                    {
+                        if (KillProcess(state.WrapperPid))
+                            killedPids.Add(state.WrapperPid);
+                        wrappersStopped++;
+                        // The wrapper normally owns the server child; kill its process tree.
+                    }
+                    try { File.Delete(file); } catch { }
+                }
+            }
+
+            foreach (var pid in killedPids)
+            {
+                try
+                {
+                    using var proc = Process.GetProcessById(pid);
+                    if (!proc.HasExited)
+                        await proc.WaitForExitAsync(ct).WaitAsync(TimeSpan.FromSeconds(5), ct);
+                }
+                catch { /* gone */ }
+            }
+
+            return (serversRunning, wrappersStopped, killedPids.Count);
+        }
+        finally
+        {
+            _stopping = false;
+        }
+    }
+
+    private static bool KillProcess(int pid)
+    {
+        try
+        {
+            using var proc = Process.GetProcessById(pid);
+            if (proc.HasExited) return false;
+            proc.Kill(entireProcessTree: true);
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
     private async Task<HelloEvent?> TryConnectExistingAsync(Guid instanceId, CancellationToken ct)
     {
         var stateFile = WrapperConventions.GetStateFilePath(_stateDir, instanceId);
@@ -190,7 +309,7 @@ public sealed class WrapperRelay
             return null;
         }
 
-        var link = new Link(instanceId, connection) { ServerRunning = hello.ServerRunning, Port = hello.Port };
+        var link = new Link(instanceId, connection) { ServerRunning = hello.ServerRunning, Port = hello.Port, LastHello = hello };
         if (_links.TryRemove(instanceId, out var previous))
             DropLink(previous);
         _links[instanceId] = link;
@@ -210,6 +329,7 @@ public sealed class WrapperRelay
                 switch (message)
                 {
                     case HelloEvent hello:
+                        link.LastHello = hello;
                         link.ServerRunning = hello.ServerRunning;
                         link.Port = hello.Port;
                         if (link.PendingAttach)
@@ -279,5 +399,6 @@ public sealed class WrapperRelay
         public volatile bool PendingAttach;
         public volatile bool ServerRunning;
         public int? Port { get; set; }
+        public HelloEvent? LastHello { get; set; }
     }
 }

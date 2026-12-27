@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Net.WebSockets;
 using System.Text;
+using System.Text.Json;
 
 using LR.Core.Agents;
 
@@ -10,7 +11,8 @@ namespace LR.Agent;
 /// <summary>
 /// The agent's main loop: enroll if needed, keep a WebSocket to the router open (reconnecting with
 /// backoff), say hello, and dispatch whatever the router sends to the relay, the job runner or the
-/// updater. Backends and jobs keep going while the connection is down.
+/// updater. Backends and jobs keep going while the connection is down, except when the node is
+/// explicitly moved to another router (busy/approval handoff + clean offboarding).
 /// </summary>
 public sealed class AgentWorker : BackgroundService
 {
@@ -18,21 +20,34 @@ public sealed class AgentWorker : BackgroundService
     private readonly AgentSession _session;
     private readonly WrapperRelay _relay;
     private readonly JobRunner _jobs;
+    private readonly AgentOffboardingService _offboarding;
     private readonly SelfUpdater _updater;
     private readonly ILogger<AgentWorker> _logger;
+    private readonly SemaphoreSlim _switchGate = new(1, 1);
+    private CancellationToken _stoppingToken;
+    private bool _skipBackoff;
 
-    public AgentWorker(AgentConfig config, AgentSession session, WrapperRelay relay, JobRunner jobs, SelfUpdater updater, ILogger<AgentWorker> logger)
+    public AgentWorker(
+        AgentConfig config,
+        AgentSession session,
+        WrapperRelay relay,
+        JobRunner jobs,
+        AgentOffboardingService offboarding,
+        SelfUpdater updater,
+        ILogger<AgentWorker> logger)
     {
         _config = config;
         _session = session;
         _relay = relay;
         _jobs = jobs;
+        _offboarding = offboarding;
         _updater = updater;
         _logger = logger;
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
+        _stoppingToken = stoppingToken;
         _logger.LogInformation("LR agent {Version} ({Rid}) starting; router {Url}, data in {DataDir}.",
             AgentInfo.Version, AgentProtocol.CurrentRid(), _config.RouterUrl, _config.ResolvedDataDirectory);
 
@@ -43,6 +58,9 @@ public sealed class AgentWorker : BackgroundService
         {
             try
             {
+                if (HasPendingRouterChange())
+                    await RunPendingRouterChangeAsync(stoppingToken);
+
                 if (!_config.IsEnrolled)
                     await EnrollAsync(stoppingToken);
 
@@ -74,11 +92,23 @@ public sealed class AgentWorker : BackgroundService
                 _session.Detach();
             }
 
+            if (stoppingToken.IsCancellationRequested) break;
+            if (_skipBackoff)
+            {
+                _skipBackoff = false;
+                backoff = TimeSpan.FromSeconds(2);
+                continue;
+            }
             try { await Task.Delay(backoff, stoppingToken); }
             catch (OperationCanceledException) { break; }
             backoff = TimeSpan.FromSeconds(Math.Min(backoff.TotalSeconds * 2, 30));
         }
     }
+
+    private bool HasPendingRouterChange() =>
+        !string.IsNullOrWhiteSpace(_config.PreviousRouterUrl)
+        && !string.IsNullOrWhiteSpace(_config.EnrollmentToken)
+        && !string.IsNullOrWhiteSpace(_config.RouterUrl);
 
     private async Task EnrollAsync(CancellationToken ct)
     {
@@ -104,6 +134,8 @@ public sealed class AgentWorker : BackgroundService
         _config.AgentId = enrolled.AgentId;
         _config.Secret = enrolled.Secret;
         _config.EnrollmentToken = null; // single-purpose: the agent's own secret takes over from here
+        _config.PreviousRouterUrl = null;
+        _config.PreviousRouterName = null;
         _config.Save();
         _logger.LogInformation("Enrolled with the router as '{Name}' ({AgentId}).", enrolled.Name, enrolled.AgentId);
     }
@@ -120,9 +152,10 @@ public sealed class AgentWorker : BackgroundService
         var uri = new UriBuilder(new Uri(new Uri(_config.RouterUrl), AgentProtocol.ConnectPath));
         uri.Scheme = uri.Scheme == Uri.UriSchemeHttps ? "wss" : "ws";
 
+        using var connectionCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         try
         {
-            await socket.ConnectAsync(uri.Uri, ct);
+            await socket.ConnectAsync(uri.Uri, connectionCts.Token);
         }
         catch (WebSocketException) when (socket.HttpStatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.NotFound or HttpStatusCode.Gone)
         {
@@ -138,7 +171,7 @@ public sealed class AgentWorker : BackgroundService
         }
 
         _logger.LogInformation("Connected to the router.");
-        _session.Attach(socket);
+        _session.Attach(socket, connectionCts);
 
         await _session.SendAsync(new AgentHelloMessage
         {
@@ -152,9 +185,9 @@ public sealed class AgentWorker : BackgroundService
             SystemInfo = SystemInfoCollector.Collect(_config.ResolvedDataDirectory),
             Wrappers = _relay.Snapshot(),
             ActiveJobs = _jobs.ActiveJobIds(),
+            SupportsHandoff = true,
         }, ct);
 
-        using var connectionCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         Task? statusLoop = null;
         try
         {
@@ -166,7 +199,7 @@ public sealed class AgentWorker : BackgroundService
                 WebSocketReceiveResult result;
                 do
                 {
-                    result = await socket.ReceiveAsync(buffer, ct);
+                    result = await socket.ReceiveAsync(buffer, connectionCts.Token);
                     if (result.MessageType == WebSocketMessageType.Close)
                     {
                         _logger.LogInformation("Router closed the connection: {Reason}", result.CloseStatusDescription);
@@ -187,20 +220,29 @@ public sealed class AgentWorker : BackgroundService
                 {
                     _session.HuggingFaceToken = welcome.HuggingFaceToken;
                     _session.GitHubToken = welcome.GitHubToken;
-                    _logger.LogInformation("Router welcomed this agent as '{Name}'.", welcome.Name);
+                    if (!string.IsNullOrWhiteSpace(welcome.RouterName) && _config.RouterName != welcome.RouterName)
+                    {
+                        _config.RouterName = welcome.RouterName;
+                        _config.Save();
+                    }
+                    _logger.LogInformation("Router welcomed this agent as '{Name}' ({Router}).", welcome.Name,
+                        string.IsNullOrWhiteSpace(welcome.RouterName) ? _config.RouterUrl : welcome.RouterName);
                     await _session.FlushCompletionsAsync(ct);
                     statusLoop ??= RunStatusLoopAsync(TimeSpan.FromSeconds(Math.Max(5, welcome.StatusIntervalSeconds)), connectionCts.Token);
                     continue;
                 }
 
                 // Wrapper frames are handled inline so each wrapper sees commands in the order the
-                // router sent them. Attaching (which may launch a process) and updating run in the
-                // background — the router only sends a wrapper frames once it has seen it attached.
-                if (parsed is AttachWrapperMessage or UpdateAgentMessage)
+                // router sent them. Attaching, updating and router handoff run in the background.
+                if (parsed is AttachWrapperMessage or UpdateAgentMessage or AgentHandoffRequestMessage)
                     _ = DispatchAsync(parsed, ct);
                 else if (parsed is not null)
                     await DispatchAsync(parsed, ct);
             }
+        }
+        catch (OperationCanceledException) when (connectionCts.IsCancellationRequested && !ct.IsCancellationRequested)
+        {
+            // Reconnect requested after a router handoff/config change.
         }
         finally
         {
@@ -209,7 +251,7 @@ public sealed class AgentWorker : BackgroundService
                 try { await statusLoop; } catch { /* stopping */ }
             _session.Detach();
             if (socket.State == WebSocketState.Open)
-                try { await socket.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, "agent stopping", CancellationToken.None); } catch { }
+                try { await socket.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, "agent reconnecting", CancellationToken.None); } catch { }
         }
     }
 
@@ -245,12 +287,360 @@ public sealed class AgentWorker : BackgroundService
                     await _session.SendAsync(new AgentLogMessage { Message = "Restarting on the router's request." }, ct);
                     _updater.Restart();
                     break;
+                case AgentHandoffRequestMessage handoff:
+                    _ = Task.Run(() => HandleHandoffRequestAsync(handoff.HandoffCode, _stoppingToken), CancellationToken.None);
+                    break;
             }
         }
         catch (Exception ex)
         {
             _logger.LogError(ex, "Handling {Type} failed.", message.GetType().Name);
             await _session.SendAsync(new AgentLogMessage { Level = "error", Message = $"{message.GetType().Name} failed: {ex.Message}" }, ct);
+        }
+    }
+
+    // ==================== HANDOFF / ROUTER SWITCH ====================
+
+    /// <summary>Handoff started from the current router's dashboard (WebSocket still alive).</summary>
+    private async Task HandleHandoffRequestAsync(string handoffCode, CancellationToken ct)
+    {
+        if (!await _switchGate.WaitAsync(0, ct))
+        {
+            await SendStatusAsync("failed", null, null, "Another router move is already in progress.");
+            return;
+        }
+
+        string? targetName = null;
+        string? targetUrl = null;
+        var detachingSent = false;
+        try
+        {
+            var payload = AgentHandoffCodec.TryDecode(handoffCode);
+            if (payload is null)
+            {
+                await SendStatusAsync("failed", null, null, "The handoff code is invalid.");
+                return;
+            }
+            targetUrl = payload.Url.TrimEnd('/');
+            targetName = payload.Name;
+            var oldUrl = _config.RouterUrl.TrimEnd('/');
+            var oldName = string.IsNullOrWhiteSpace(_config.RouterName) ? HostOf(oldUrl) : _config.RouterName!;
+            var oldAgentId = _config.AgentId;
+            var oldSecret = _config.Secret;
+
+            await SendStatusAsync("requesting", targetName, targetUrl, $"Contacting {targetName}…");
+            _logger.LogInformation("Move requested to {Target} ({Url}); contacting target.", targetName, targetUrl);
+            var workload = await _offboarding.SnapshotWorkloadAsync(ct);
+            var start = await StartClaimAsync(targetUrl, new AgentClaimStartRequest
+            {
+                HandoffCode = handoffCode.Trim(),
+                MachineId = _config.MachineId,
+                Hostname = Environment.MachineName,
+                Rid = AgentProtocol.CurrentRid(),
+                PreferredAgentId = _config.PreferredAgentId,
+                CurrentRouter = new AgentRouterInfo { Name = oldName, Url = oldUrl },
+                CurrentConnectionActive = _session.IsConnected,
+                Workload = workload,
+            }, ct);
+
+            targetName = string.IsNullOrWhiteSpace(start.RouterName) ? targetName : start.RouterName!;
+            if (IsRejectedState(start.State))
+            {
+                await SendStatusAsync("failed", targetName, targetUrl, start.Message ?? $"{targetName} rejected the request.");
+                return;
+            }
+
+            if (IsBusyState(start.State))
+            {
+                await SendStatusAsync("busy", targetName, targetUrl,
+                    $"Node is busy on {oldName}. Waiting for approval on {targetName}…");
+                var poll = await WaitForClaimAsync(start, targetUrl, ct);
+                if (!IsApprovedState(poll.State))
+                {
+                    await SendStatusAsync("failed", targetName, targetUrl,
+                        poll.State == "expired" ? $"Approval on {targetName} timed out." : $"{targetName} declined the move.");
+                    return;
+                }
+            }
+
+            await SendStatusAsync("approved", targetName, targetUrl, $"{targetName} approved the move. Preparing to disconnect…");
+            _logger.LogInformation("Move to {Target} approved; completing claim {ClaimId}.", targetName, start.ClaimId);
+            var credentials = await CompleteClaimAsync(start.ClaimId, start.PollToken, targetUrl, ct);
+            if (credentials is null)
+            {
+                await SendStatusAsync("failed", targetName, targetUrl, $"Could not finish enrollment on {targetName}.");
+                return;
+            }
+
+            await SendStatusAsync("cleaning", targetName, targetUrl, $"Stopping local jobs and servers before leaving {oldName}…");
+            await _session.SendAsync(new AgentDetachingMessage
+            {
+                TargetRouterName = targetName,
+                TargetRouterUrl = targetUrl,
+            }, ct);
+            detachingSent = true;
+            await Task.Delay(250, ct);
+
+            _logger.LogInformation("Running clean offboarding before leaving {Old}.", oldName);
+            AgentCleanupSummary summary;
+            try
+            {
+                summary = await _offboarding.OffboardAsync($"Moving node from {oldName} to {targetName}", ct);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Clean offboarding failed; aborting router move.");
+                await _session.SendAsync(new AgentDetachAbortedMessage { Reason = $"Cleanup failed: {ex.Message}" }, CancellationToken.None);
+                await SendStatusAsync("failed", targetName, targetUrl, $"Cleanup failed: {ex.Message}");
+                _jobs.ResumeJobs();
+                return;
+            }
+
+            var sent = await _session.SendAsync(new AgentDetachedMessage
+            {
+                TargetRouterName = targetName,
+                TargetRouterUrl = targetUrl,
+                Summary = summary,
+            }, CancellationToken.None);
+            if (sent)
+                await Task.Delay(250, CancellationToken.None);
+            else
+                await SendDetachNoticeAsync(oldUrl, oldAgentId, oldSecret, targetName, targetUrl, summary, CancellationToken.None);
+
+            ApplyNewRouterConfig(targetUrl, targetName, credentials);
+            _jobs.ResumeJobs();
+            _session.ResetForRouterChange();
+            _skipBackoff = true;
+            _session.RequestReconnect();
+            _logger.LogInformation("Moved node to {Target} ({Url}).", targetName, targetUrl);
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            _logger.LogError(ex, "Router move failed.");
+            await SendStatusAsync("failed", targetName, targetUrl, $"Move failed: {ex.Message}");
+            if (detachingSent)
+                await _session.SendAsync(new AgentDetachAbortedMessage { Reason = ex.Message }, CancellationToken.None);
+            _jobs.ResumeJobs();
+        }
+        finally
+        {
+            _switchGate.Release();
+        }
+    }
+
+    /// <summary>
+    /// Reconnect/install command changed the configured router while the agent process was
+    /// restarted. Contact the new router (busy/approval), clean up old wrappers, notify the old
+    /// router over HTTP, then continue on the new config.
+    /// </summary>
+    private async Task RunPendingRouterChangeAsync(CancellationToken ct)
+    {
+        await _switchGate.WaitAsync(ct);
+        var oldUrl = _config.PreviousRouterUrl!;
+        var oldName = string.IsNullOrWhiteSpace(_config.PreviousRouterName) ? HostOf(oldUrl) : _config.PreviousRouterName!;
+        var targetUrl = _config.RouterUrl.TrimEnd('/');
+        var oldAgentId = _config.AgentId;
+        var oldSecret = _config.Secret;
+        try
+        {
+            var workload = await _offboarding.SnapshotWorkloadAsync(ct);
+            var start = await StartClaimAsync(targetUrl, new AgentClaimStartRequest
+            {
+                EnrollmentToken = _config.EnrollmentToken,
+                MachineId = _config.MachineId,
+                Hostname = Environment.MachineName,
+                Rid = AgentProtocol.CurrentRid(),
+                PreferredAgentId = _config.PreferredAgentId,
+                CurrentRouter = new AgentRouterInfo { Name = oldName, Url = oldUrl },
+                CurrentConnectionActive = false,
+                Workload = workload,
+            }, ct);
+            var targetName = string.IsNullOrWhiteSpace(start.RouterName) ? HostOf(targetUrl) : start.RouterName!;
+            if (IsRejectedState(start.State))
+            {
+                _logger.LogWarning("New router rejected the node: {Message}", start.Message);
+                RollbackPendingRouterChange();
+                return;
+            }
+            if (IsBusyState(start.State))
+            {
+                _logger.LogInformation("Node is busy on {Old}; waiting for approval on {Target}…", oldName, targetName);
+                var poll = await WaitForClaimAsync(start, targetUrl, ct);
+                if (!IsApprovedState(poll.State))
+                {
+                    _logger.LogWarning("Move to {Target} was {State}; staying on {Old}.", targetName, poll.State, oldName);
+                    RollbackPendingRouterChange();
+                    return;
+                }
+            }
+
+            var credentials = await CompleteClaimAsync(start.ClaimId, start.PollToken, targetUrl, ct);
+            if (credentials is null)
+            {
+                RollbackPendingRouterChange();
+                return;
+            }
+
+            _logger.LogInformation("Running clean offboarding before leaving {Old}.", oldName);
+            AgentCleanupSummary summary;
+            try
+            {
+                summary = await _offboarding.OffboardAsync($"Moving node from {oldName} to {targetName}", ct);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Clean offboarding failed; rolling back to {Old}.", oldName);
+                _jobs.ResumeJobs();
+                RollbackPendingRouterChange();
+                return;
+            }
+
+            await SendDetachNoticeAsync(oldUrl, oldAgentId, oldSecret, targetName, targetUrl, summary, CancellationToken.None);
+            ApplyNewRouterConfig(targetUrl, targetName, credentials);
+            _jobs.ResumeJobs();
+            _session.ResetForRouterChange();
+            _logger.LogInformation("Switched node from {Old} to {Target} ({Url}).", oldName, targetName, targetUrl);
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            _logger.LogError(ex, "Router switch while starting failed; staying on {Old}.", oldName);
+            _jobs.ResumeJobs();
+            RollbackPendingRouterChange();
+        }
+        finally
+        {
+            _switchGate.Release();
+        }
+    }
+
+    private void RollbackPendingRouterChange()
+    {
+        if (!string.IsNullOrWhiteSpace(_config.PreviousRouterUrl))
+        {
+            _config.RouterUrl = _config.PreviousRouterUrl!;
+            _config.RouterName = _config.PreviousRouterName;
+        }
+        _config.EnrollmentToken = null;
+        _config.PreviousRouterUrl = null;
+        _config.PreviousRouterName = null;
+        _config.Save();
+    }
+
+    private void ApplyNewRouterConfig(string targetUrl, string targetName, AgentEnrollResponse credentials)
+    {
+        _config.RouterUrl = targetUrl.TrimEnd('/');
+        _config.RouterName = targetName;
+        _config.AgentId = credentials.AgentId;
+        _config.Secret = credentials.Secret;
+        _config.PreferredAgentId = credentials.AgentId;
+        _config.EnrollmentToken = null;
+        _config.PreviousRouterUrl = null;
+        _config.PreviousRouterName = null;
+        _config.Save();
+    }
+
+    private Task<bool> SendStatusAsync(string phase, string? targetName, string? targetUrl, string? message) =>
+        _session.SendAsync(new AgentHandoffStatusMessage
+        {
+            Phase = phase,
+            TargetName = targetName,
+            TargetUrl = targetUrl,
+            Message = message,
+        });
+
+    private static bool IsBusyState(string? state) =>
+        string.Equals(state, "busy", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(state, "pending", StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsApprovedState(string? state) =>
+        string.Equals(state, "approved", StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsRejectedState(string? state) =>
+        string.Equals(state, "rejected", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(state, "expired", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(state, "completed", StringComparison.OrdinalIgnoreCase);
+
+    private static string HostOf(string url) =>
+        Uri.TryCreate(url, UriKind.Absolute, out var uri) ? uri.Host : url;
+
+    private static HttpClient CreateHttp() => new() { Timeout = TimeSpan.FromSeconds(20) };
+
+    private async Task<AgentClaimStartResponse> StartClaimAsync(
+        string targetUrl, AgentClaimStartRequest request, CancellationToken ct)
+    {
+        using var http = CreateHttp();
+        var uri = new Uri(new Uri(targetUrl.TrimEnd('/')), AgentProtocol.ClaimStartPath);
+        using var response = await http.PostAsJsonAsync(uri, request, AgentProtocol.JsonOptions, ct);
+        var text = await response.Content.ReadAsStringAsync(ct);
+        AgentClaimStartResponse? parsed = null;
+        try { parsed = JsonSerializer.Deserialize<AgentClaimStartResponse>(text, AgentProtocol.JsonOptions); }
+        catch (JsonException) { }
+        if (!response.IsSuccessStatusCode)
+            throw new InvalidOperationException(parsed?.Message ?? $"Receiving router returned HTTP {(int)response.StatusCode}.");
+        return parsed ?? throw new InvalidOperationException("Empty claim response from the receiving router.");
+    }
+
+    private async Task<AgentClaimPollResponse> WaitForClaimAsync(
+        AgentClaimStartResponse claim, string targetUrl, CancellationToken ct)
+    {
+        using var http = CreateHttp();
+        var deadline = claim.ExpiresAt.ToUniversalTime();
+        while (DateTime.UtcNow < deadline && !ct.IsCancellationRequested)
+        {
+            await Task.Delay(TimeSpan.FromSeconds(1.5), ct);
+            try
+            {
+                var uri = new Uri(new Uri(targetUrl.TrimEnd('/')),
+                    $"{AgentProtocol.ClaimBasePath}/{claim.ClaimId}?token={Uri.EscapeDataString(claim.PollToken)}");
+                using var response = await http.GetAsync(uri, ct);
+                if (!response.IsSuccessStatusCode) continue;
+                var poll = await response.Content.ReadFromJsonAsync<AgentClaimPollResponse>(AgentProtocol.JsonOptions, ct);
+                if (poll is not null && !IsBusyState(poll.State))
+                    return poll;
+            }
+            catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or JsonException)
+            {
+                _logger.LogDebug(ex, "Claim poll transient failure; retrying.");
+            }
+        }
+        return new AgentClaimPollResponse { State = "expired", ExpiresAt = claim.ExpiresAt };
+    }
+
+    private async Task<AgentEnrollResponse?> CompleteClaimAsync(
+        Guid claimId, string pollToken, string targetUrl, CancellationToken ct)
+    {
+        using var http = CreateHttp();
+        var uri = new Uri(new Uri(targetUrl.TrimEnd('/')),
+            $"{AgentProtocol.ClaimBasePath}/{claimId}/complete?token={Uri.EscapeDataString(pollToken)}");
+        using var response = await http.PostAsync(uri, content: null, ct);
+        if (!response.IsSuccessStatusCode) return null;
+        return await response.Content.ReadFromJsonAsync<AgentEnrollResponse>(AgentProtocol.JsonOptions, ct);
+    }
+
+    private async Task SendDetachNoticeAsync(
+        string oldUrl, Guid? oldAgentId, string? oldSecret,
+        string targetName, string targetUrl, AgentCleanupSummary summary, CancellationToken ct)
+    {
+        if (oldAgentId is not { } agentId || string.IsNullOrWhiteSpace(oldSecret) || string.IsNullOrWhiteSpace(oldUrl))
+            return;
+        try
+        {
+            using var http = CreateHttp();
+            http.DefaultRequestHeaders.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", oldSecret);
+            http.DefaultRequestHeaders.Add(AgentProtocol.AgentIdHeader, agentId.ToString());
+            var uri = new Uri(new Uri(oldUrl.TrimEnd('/')), AgentProtocol.DetachNoticePath);
+            using var response = await http.PostAsJsonAsync(uri, new AgentDetachNoticeRequest
+            {
+                TargetRouterName = targetName,
+                TargetRouterUrl = targetUrl,
+                Summary = summary,
+            }, AgentProtocol.JsonOptions, ct);
+            if (!response.IsSuccessStatusCode)
+                _logger.LogWarning("Old router did not accept detach notice: HTTP {Code}.", (int)response.StatusCode);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Could not send detach notice to old router.");
         }
     }
 

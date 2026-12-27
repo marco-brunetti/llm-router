@@ -1,8 +1,10 @@
 using LR.Core.Interfaces;
+using LR.Application.Agents;
 using LR.Core.Models;
 using LR.Core.Services;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
+using Microsoft.EntityFrameworkCore;
 
 namespace LR.Application.Pages.Features.Servers;
 
@@ -13,6 +15,8 @@ public class ServerDetailModel : PageModel
     private readonly IServerConcurrencyLimiter _concurrencyLimiter;
     private readonly IPresetManager _presetManager;
     private readonly GatewaySettings _settings;
+    private readonly AgentConnectionManager _connections;
+    private readonly LR.Core.Data.LRDbContext _context;
 
     public Core.Models.ServerInstance? Server { get; set; }
     public IReadOnlyList<Core.Models.ServerLog> Logs { get; set; } = new List<Core.Models.ServerLog>();
@@ -43,14 +47,21 @@ public class ServerDetailModel : PageModel
         IServerLogService logService,
         IServerConcurrencyLimiter concurrencyLimiter,
         IPresetManager presetManager,
-        GatewaySettings settings)
+        GatewaySettings settings,
+        AgentConnectionManager connections,
+        LR.Core.Data.LRDbContext context)
     {
         _serverManager = serverManager;
         _logService = logService;
         _concurrencyLimiter = concurrencyLimiter;
         _presetManager = presetManager;
         _settings = settings;
+        _connections = connections;
+        _context = context;
     }
+
+    public AgentUiState? NodeState { get; private set; }
+    public bool NodeAvailable => NodeState is null || NodeState.Available;
 
     public async Task OnGetAsync()
     {
@@ -59,6 +70,12 @@ public class ServerDetailModel : PageModel
 
         if (Server != null)
         {
+            if (Server.AgentId is { } agentId)
+            {
+                var agent = await _context.RemoteAgents.AsNoTracking().FirstOrDefaultAsync(a => a.Id == agentId);
+                if (agent is not null)
+                    NodeState = AgentUiState.From(agent, _connections.IsAgentOnline(agentId));
+            }
             Logs = await _logService.GetLogsAsync(Server.Id, 200);
 
             var provider = _serverManager.GetProvider(Server.Id);

@@ -29,15 +29,20 @@ else
             </div>
             <div>
                 <span class="text-xs text-text-secondary uppercase tracking-wider">Status</span>
-                <p class="flex items-center gap-2 mt-1">
+                <p class="flex items-center gap-2 mt-1" title="@Model.NodeState?.ServerReason">
                     <span aria-hidden="true" class="w-2 h-2 rounded-full
-                        @if (Model.Server.Status == ServerStatus.Running) { <text>bg-neon-green</text> }
+                        @if (!Model.NodeAvailable) { <text>bg-yellow-400</text> }
+                        else if (Model.Server.Status == ServerStatus.Running) { <text>bg-neon-green</text> }
                         else if (Model.Server.Status == ServerStatus.Starting || Model.Server.Status == ServerStatus.Stopping) { <text>bg-yellow-500 animate-pulse</text> }
                         else if (Model.Server.Status == ServerStatus.Reconnecting) { <text>bg-blue-400 animate-pulse</text> }
                         else if (Model.Server.Status == ServerStatus.Error) { <text>bg-neon-red</text> }
                         else { <text>bg-gray-400</text> }"></span>
-                    <span class="text-sm text-text-primary">@Model.Server.Status</span>
+                    <span class="text-sm text-text-primary">@(Model.NodeAvailable ? Model.Server.Status.ToString() : Model.NodeState?.ServerLabel ?? "Node unavailable")</span>
                 </p>
+                @if (!Model.NodeAvailable)
+                {
+                    <p class="text-xs text-yellow-300 mt-1">@Model.NodeState?.ServerReason</p>
+                }
             </div>
             <div>
                 <span class="text-xs text-text-secondary uppercase tracking-wider">Port</span>
@@ -55,7 +60,7 @@ else
             </div>
         </div>
 
-        @if (Model.Server.LastErrorMessage != null)
+        @if (Model.NodeAvailable && Model.Server.LastErrorMessage != null)
         {
             <div class="mt-4 p-3 rounded-lg bg-neon-red/5 border border-neon-red/20">
                 <span class="text-xs text-neon-red uppercase tracking-wider">Last Error</span>

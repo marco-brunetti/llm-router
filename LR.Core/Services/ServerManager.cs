@@ -139,7 +139,15 @@ public class ServerManager : IServerManager
             using var connectorScope = _scopeFactory.CreateScope();
             var connector = connectorScope.ServiceProvider.GetService<IRemoteWrapperConnector>();
             if (connector is null || !connector.IsAgentOnline(agentId))
-                throw new InvalidOperationException($"Agent '{agent.Name}' is offline.");
+            {
+                var target = agent.HandoffTargetName ?? agent.HandoffTargetUrl ?? "another router";
+                var reason = agent.HandoffCompletedAt is not null
+                    ? $"Agent '{agent.Name}' is on standby (moved to {target})."
+                    : agent.HandoffStartedAt is not null
+                        ? $"Agent '{agent.Name}' is moving to {target}."
+                        : $"Agent '{agent.Name}' is offline.";
+                throw new InvalidOperationException(reason);
+            }
             if (string.IsNullOrWhiteSpace(agent.EffectiveHost))
                 throw new InvalidOperationException($"Agent '{agent.Name}' has no address to reach its servers on — set a host on its page.");
         }

@@ -22,6 +22,9 @@ public static class AgentProtocol
     public const string ModelFilePath = "/agent/model-file";
     public const string InstallShPath = "/agent/install.sh";
     public const string InstallPs1Path = "/agent/install.ps1";
+    public const string ClaimStartPath = "/agent/claims/start";
+    public const string ClaimBasePath = "/agent/claims";
+    public const string DetachNoticePath = "/agent/detach-notice";
 
     public const string AgentIdHeader = "X-LR-Agent-Id";
     public const string ProtocolHeader = "X-LR-Agent-Protocol";
@@ -68,6 +71,86 @@ public sealed class AgentEnrollRequest
     public string? Rid { get; set; }
     /// <summary>Optional router agent id to claim (used by a main host enrolling its own local node).</summary>
     public Guid? PreferredAgentId { get; set; }
+}
+
+/// <summary>Current work on a node, shown to the user before approving a takeover.</summary>
+public sealed class AgentWorkloadSummary
+{
+    public int RunningServers { get; set; }
+    public int Wrappers { get; set; }
+    public int ActiveJobs { get; set; }
+    public long? GpuMemoryUsedBytes { get; set; }
+}
+
+/// <summary>Summary of everything stopped/cancelled while cleanly leaving a router.</summary>
+public sealed class AgentCleanupSummary
+{
+    public int ServersStopped { get; set; }
+    public int WrappersStopped { get; set; }
+    public int JobsCancelled { get; set; }
+    public int ProcessesForcedKilled { get; set; }
+    public bool GpuChecked { get; set; }
+    public long? GpuMemoryUsedBeforeMb { get; set; }
+    public long? GpuMemoryUsedAfterMb { get; set; }
+    public DateTime CompletedAtUtc { get; set; } = DateTime.UtcNow;
+
+    public string ToDisplayString()
+    {
+        var gpu = GpuChecked
+            ? GpuMemoryUsedBeforeMb is { } before && GpuMemoryUsedAfterMb is { } after
+                ? $", GPU memory {before} -> {after} MB"
+                : ", GPU memory checked"
+            : "";
+        var forced = ProcessesForcedKilled > 0 ? $", {ProcessesForcedKilled} process(es) force-killed" : "";
+        return $"stopped {ServersStopped} server(s), cancelled {JobsCancelled} job(s), " +
+               $"stopped {WrappersStopped} wrapper(s){forced}{gpu}";
+    }
+}
+
+public sealed class AgentRouterInfo
+{
+    public string? Name { get; set; }
+    public string Url { get; set; } = string.Empty;
+}
+
+/// <summary>Ask the receiving router to take over this node, reporting where it is currently connected.</summary>
+public sealed class AgentClaimStartRequest
+{
+    public string? HandoffCode { get; set; }
+    public string? EnrollmentToken { get; set; }
+    public string? MachineId { get; set; }
+    public string? Hostname { get; set; }
+    public string? Rid { get; set; }
+    public Guid? PreferredAgentId { get; set; }
+    public AgentRouterInfo? CurrentRouter { get; set; }
+    public bool CurrentConnectionActive { get; set; }
+    public AgentWorkloadSummary? Workload { get; set; }
+}
+
+public sealed class AgentClaimStartResponse
+{
+    public Guid ClaimId { get; set; }
+    public string PollToken { get; set; } = string.Empty;
+    public string State { get; set; } = string.Empty;
+    public string? RouterName { get; set; }
+    public AgentRouterInfo? CurrentRouter { get; set; }
+    public DateTime ExpiresAt { get; set; }
+    public string? Message { get; set; }
+}
+
+public sealed class AgentClaimPollResponse
+{
+    public string State { get; set; } = string.Empty;
+    public DateTime ExpiresAt { get; set; }
+    public string? Message { get; set; }
+}
+
+/// <summary>HTTP notice sent to the previous router when the agent switched from a disconnected process.</summary>
+public sealed class AgentDetachNoticeRequest
+{
+    public string TargetRouterName { get; set; } = string.Empty;
+    public string TargetRouterUrl { get; set; } = string.Empty;
+    public AgentCleanupSummary Summary { get; set; } = new();
 }
 
 /// <summary>Reply to <see cref="AgentEnrollRequest"/>: the identity the agent stores and connects with from now on.</summary>
@@ -146,6 +229,10 @@ public sealed class AgentJobResult
 [JsonDerivedType(typeof(JobCompletedMessage), "job-completed")]
 [JsonDerivedType(typeof(AgentPathsReport), "paths-report")]
 [JsonDerivedType(typeof(AgentLogMessage), "log")]
+[JsonDerivedType(typeof(AgentHandoffStatusMessage), "handoff-status")]
+[JsonDerivedType(typeof(AgentDetachingMessage), "agent-detaching")]
+[JsonDerivedType(typeof(AgentDetachedMessage), "agent-detached")]
+[JsonDerivedType(typeof(AgentDetachAbortedMessage), "agent-detach-aborted")]
 // both directions
 [JsonDerivedType(typeof(WrapperFrameMessage), "wrapper-frame")]
 // router -> agent
@@ -160,6 +247,7 @@ public sealed class AgentJobResult
 [JsonDerivedType(typeof(CheckPathsMessage), "check-paths")]
 [JsonDerivedType(typeof(UpdateAgentMessage), "update-agent")]
 [JsonDerivedType(typeof(RestartAgentMessage), "restart-agent")]
+[JsonDerivedType(typeof(AgentHandoffRequestMessage), "handoff-request")]
 public abstract class AgentMessage
 {
 }
@@ -179,6 +267,9 @@ public sealed class AgentHelloMessage : AgentMessage
     public string DataDirectory { get; set; } = string.Empty;
     public AgentSystemInfo SystemInfo { get; set; } = new();
     public List<AgentWrapperInfo> Wrappers { get; set; } = new();
+
+    /// <summary>True for agents that understand busy/approval router handoff and clean offboarding.</summary>
+    public bool SupportsHandoff { get; set; }
 
     /// <summary>Jobs still running from before a reconnect (progress keeps flowing for these).</summary>
     public List<Guid> ActiveJobs { get; set; } = new();
@@ -268,6 +359,9 @@ public sealed class AgentWelcomeMessage : AgentMessage
     /// <summary>Tokens for Hugging Face/GitHub, so downloads on the agent get the router's rate limits and gated-repo access.</summary>
     public string? HuggingFaceToken { get; set; }
     public string? GitHubToken { get; set; }
+
+    /// <summary>Human-friendly name of this router, shown in node busy/standby messages.</summary>
+    public string RouterName { get; set; } = string.Empty;
 
     /// <summary>How often to send <see cref="AgentStatusMessage"/>.</summary>
     public int StatusIntervalSeconds { get; set; } = 15;
@@ -365,4 +459,42 @@ public sealed class UpdateAgentMessage : AgentMessage
 /// <summary>Restart the agent process (backends keep running in their wrappers).</summary>
 public sealed class RestartAgentMessage : AgentMessage
 {
+}
+
+/// <summary>Ask the agent to move to another router using a short-lived handoff code.</summary>
+public sealed class AgentHandoffRequestMessage : AgentMessage
+{
+    public string HandoffCode { get; set; } = string.Empty;
+}
+
+// ==================== AGENT -> ROUTER: HANDOFF STATES ====================
+
+/// <summary>Progress of a move request while the agent stays connected to the current router.</summary>
+public sealed class AgentHandoffStatusMessage : AgentMessage
+{
+    public string Phase { get; set; } = string.Empty;
+    public string? TargetName { get; set; }
+    public string? TargetUrl { get; set; }
+    public string? Message { get; set; }
+}
+
+/// <summary>The agent is about to stop jobs/servers and leave this router.</summary>
+public sealed class AgentDetachingMessage : AgentMessage
+{
+    public string TargetRouterName { get; set; } = string.Empty;
+    public string TargetRouterUrl { get; set; } = string.Empty;
+}
+
+/// <summary>The agent finished its clean shutdown and is leaving for <see cref="TargetRouterUrl"/>.</summary>
+public sealed class AgentDetachedMessage : AgentMessage
+{
+    public string TargetRouterName { get; set; } = string.Empty;
+    public string TargetRouterUrl { get; set; } = string.Empty;
+    public AgentCleanupSummary Summary { get; set; } = new();
+}
+
+/// <summary>Cleanup failed before leaving; the current router can resume owning the node.</summary>
+public sealed class AgentDetachAbortedMessage : AgentMessage
+{
+    public string Reason { get; set; } = string.Empty;
 }

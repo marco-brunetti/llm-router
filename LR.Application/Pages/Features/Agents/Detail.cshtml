@@ -1,4 +1,5 @@
 @page
+@using LR.Application.Agents
 @using LR.Application.Pages.Features.Agents
 @using LR.Core.Models
 @model AgentDetailModel
@@ -36,19 +37,31 @@
                 {
                     <span class="@pill bg-gray-700/30 text-text-secondary border-gray-600/30">Disabled</span>
                 }
-                else if (Model.Online)
+                else if (Model.State.State == AgentAvailability.Online)
                 {
                     <span class="@pill bg-neon-green/10 text-neon-green border-neon-green/30">Online</span>
                 }
+                else if (Model.State.State == AgentAvailability.Moving)
+                {
+                    <span class="@pill bg-neon-cyan/10 text-neon-cyan border-neon-cyan/30">@Model.State.Label</span>
+                }
+                else if (Model.State.State == AgentAvailability.Standby)
+                {
+                    <span class="@pill bg-blue-500/10 text-blue-300 border-blue-500/30">@Model.State.Label</span>
+                }
                 else
                 {
-                    <span class="@pill bg-red-500/10 text-neon-red border-red-500/30">Offline</span>
+                    <span class="@pill bg-yellow-500/10 text-yellow-300 border-yellow-500/30">Offline</span>
                 }
                 <span class="text-sm text-text-secondary font-mono">@(a.EffectiveHost ?? "no address yet")</span>
                 <span class="text-sm text-text-secondary">· agent <span class="font-mono">@(a.Version ?? "?")</span></span>
                 @if (outdated)
                 {
                     <span class="@pill border-yellow-500/30 text-yellow-300 bg-yellow-500/10">router ships @Model.PackageVersion</span>
+                }
+                @if (!string.IsNullOrWhiteSpace(a.HandoffNote))
+                {
+                    <span class="@pill border-neon-cyan/30 text-neon-cyan bg-neon-cyan/10">@a.HandoffNote</span>
                 }
             </div>
         </div>
@@ -69,6 +82,117 @@
         </div>
     </div>
 
+    @if (Model.PendingClaim is { } pendingClaim)
+    {
+        var c = pendingClaim.Claim;
+        var other = c.CurrentRouterName ?? c.CurrentRouterUrl ?? "another main";
+        <section class="rounded-xl border border-yellow-500/40 bg-yellow-500/10 p-4" aria-live="polite">
+            <div class="flex items-start justify-between gap-4 flex-wrap">
+                <div>
+                    <h2 class="text-lg font-semibold text-yellow-200">@a.Name is busy</h2>
+                    <p class="text-sm text-text-primary mt-1">
+                        Currently connected to <strong>@other</strong>
+                        @if (!string.IsNullOrWhiteSpace(c.CurrentRouterUrl) && c.CurrentRouterUrl != other)
+                        { <span class="text-text-secondary font-mono text-xs">(@c.CurrentRouterUrl)</span> }.
+                    </p>
+                    <p class="text-xs text-text-secondary mt-1">
+                        Disconnecting it will stop @(pendingClaim.Workload?.RunningServers ?? 0) server(s),
+                        cancel @(pendingClaim.Workload?.ActiveJobs ?? 0) active job(s), and clear GPU load before it connects here.
+                    </p>
+                </div>
+                <div class="flex items-center gap-2 flex-wrap">
+                    <button type="button" onclick="decideClaim(true)"
+                            class="@btn bg-yellow-500/20 text-yellow-100 border border-yellow-400/40 hover:bg-yellow-500/30">
+                        Disconnect from @other and connect here
+                    </button>
+                    <button type="button" onclick="decideClaim(false)"
+                            class="@btn bg-gray-700/30 text-text-secondary border border-gray-600/30 hover:bg-gray-700/50">
+                        Leave it connected to @other
+                    </button>
+                </div>
+            </div>
+        </section>
+    }
+
+    @if (Model.State.State == AgentAvailability.Moving)
+    {
+        <div class="rounded-xl border border-neon-cyan/30 bg-neon-cyan/5 p-4 text-sm text-text-primary">
+            <p><strong>Moving to @Model.State.TargetLabel…</strong> New work and routing are paused on this router while the node cleans up and moves.</p>
+            @if (!string.IsNullOrWhiteSpace(Model.State.Note)) { <p class="text-xs text-text-secondary mt-1">@Model.State.Note</p> }
+        </div>
+    }
+    @if (!Model.Online && Model.State.State != AgentAvailability.Moving)
+    {
+        <div class="rounded-xl border border-yellow-500/30 bg-yellow-500/5 p-4 text-sm text-text-primary">
+            @if (Model.State.State == AgentAvailability.Standby)
+            {
+                <p><strong>Standby — moved to @Model.State.TargetLabel.</strong>
+                    @if (Model.State.Since is { } since) { <span class="text-text-secondary">since @Html.Timestamp(since, "datetime").</span> }
+                </p>
+                @if (!string.IsNullOrWhiteSpace(Model.State.Summary))
+                {
+                    <p class="text-xs text-text-secondary mt-1">Last cleanup: @Model.State.Summary</p>
+                }
+            }
+            else
+            {
+                <p><strong>This node is offline.</strong> It may be stopped, unreachable, or connected to another main.</p>
+            }
+            @if (!string.IsNullOrWhiteSpace(Model.State.Note))
+            {
+                <p class="text-xs text-yellow-300 mt-1">@Model.State.Note</p>
+            }
+            <p class="text-xs text-text-secondary mt-2">Run one of these on the node to bring the existing identity back to <strong>@Model.RouterName</strong>:</p>
+            <div class="mt-2 space-y-2">
+                <div>
+                    <div class="flex items-center justify-between text-xs text-text-secondary mb-1">
+                        <span>Windows (elevated PowerShell)</span>
+                        <button type="button" onclick="copyText('reconnectWin', this)" class="px-2 py-1 rounded-md bg-neon-cyan/10 text-neon-cyan hover:bg-neon-cyan/20">Copy</button>
+                    </div>
+                    <pre id="reconnectWin" class="bg-cyber-bg-dark border border-gray-600/30 rounded-lg p-3 text-xs text-neon-green font-mono whitespace-pre-wrap break-all">@Model.WindowsReconnectCommand</pre>
+                </div>
+                <div>
+                    <div class="flex items-center justify-between text-xs text-text-secondary mb-1">
+                        <span>Linux (as root)</span>
+                        <button type="button" onclick="copyText('reconnectLinux', this)" class="px-2 py-1 rounded-md bg-neon-cyan/10 text-neon-cyan hover:bg-neon-cyan/20">Copy</button>
+                    </div>
+                    <pre id="reconnectLinux" class="bg-cyber-bg-dark border border-gray-600/30 rounded-lg p-3 text-xs text-neon-green font-mono whitespace-pre-wrap break-all">@Model.LinuxReconnectCommand</pre>
+                </div>
+            </div>
+        </div>
+    }
+
+    <section class="bg-cyber-card rounded-xl border border-gray-700/30 p-5 space-y-3" aria-labelledby="ownership-heading">
+        <h2 id="ownership-heading" class="text-lg font-semibold text-text-primary">Router ownership</h2>
+        @if (Model.Online && Model.CanMove)
+        {
+            <p class="text-sm text-text-secondary">Move this node to another router. Generate a handoff code on the receiving router (Nodes → this node → Move this node here), then paste it here.</p>
+            <div class="flex gap-2 flex-wrap">
+                <input id="moveCode" placeholder="Paste handoff code lrh_…" class="flex-1 min-w-[16rem] px-3 py-2 rounded-lg bg-cyber-bg-dark border border-gray-600/30 text-text-primary focus:border-neon-cyan outline-none font-mono text-xs" />
+                <button type="button" onclick="requestMove()" class="@btn bg-neon-magenta/10 text-neon-magenta border border-neon-magenta/30 hover:bg-neon-magenta/20">Move to another router…</button>
+            </div>
+            <p class="text-xs text-gray-500">Moving stops running servers and cancels active jobs on this node before it connects to the receiving router. The receiving router must approve the move.</p>
+        }
+        else if (Model.Online)
+        {
+            <p class="text-sm text-yellow-300">This node runs an older agent that can't switch routers live. Update the agent from the Nodes page first.</p>
+        }
+        else if (Model.State.State != AgentAvailability.Moving)
+        {
+            <p class="text-sm text-text-secondary">Generate a short-lived code for this node to paste into <strong>Move to another router</strong> on the main currently connected to it.</p>
+            <button type="button" onclick="createHandoffCode()" class="@btn bg-neon-cyan/10 text-neon-cyan border border-neon-cyan/30 hover:bg-neon-cyan/20">Move this node here…</button>
+            <div id="handoffResult" class="hidden rounded-lg border border-gray-700/40 bg-cyber-bg-dark p-3 space-y-2">
+                <p id="handoffResultNote" class="text-xs text-text-secondary"></p>
+                <textarea id="handoffCodeOutput" readonly rows="3" class="w-full bg-transparent text-text-primary font-mono text-xs outline-none resize-none"></textarea>
+                <button type="button" onclick="copyText('handoffCodeOutput', this)" class="px-3 py-1.5 rounded-md bg-neon-cyan/10 text-neon-cyan hover:bg-neon-cyan/20 text-xs font-medium">Copy code</button>
+            </div>
+        }
+        else
+        {
+            <p class="text-sm text-text-secondary">This node is currently moving to @Model.State.TargetLabel. Wait for it to come online there or for the move to settle.</p>
+        }
+    </section>
+
     <div class="grid lg:grid-cols-2 gap-6">
         <!-- Machine -->
         <section id="liveInfo" class="bg-cyber-card rounded-xl border border-gray-700/30 p-5" aria-labelledby="machine-heading">
@@ -83,6 +207,15 @@
                     else if (a.LastSeenAt is { } seen) { <text>last seen </text>@Html.Timestamp(seen, "datetime") }
                     else { <text>never</text> }
                 </dd>
+                @if (Model.State.State is AgentAvailability.Moving or AgentAvailability.Standby)
+                {
+                    <dt class="text-text-secondary">Handoff</dt>
+                    <dd class="col-span-2 text-text-primary">
+                        @(Model.State.State == AgentAvailability.Standby ? "Moved" : "Moving") to @Model.State.TargetLabel
+                        @if (Model.State.Since is { } handoffAt) { <text> · </text>@Html.Timestamp(handoffAt, "datetime") }
+                        @if (!string.IsNullOrWhiteSpace(Model.State.Summary)) { <div class="text-xs text-text-secondary mt-1">@Model.State.Summary</div> }
+                    </dd>
+                }
                 @if (Model.Info is { } info)
                 {
                     <dt class="text-text-secondary">CPU</dt><dd class="col-span-2 text-text-primary">@info.ProcessorCount cores@(info.CpuPercent is { } cpu ? $" · {cpu:0}% busy" : "")</dd>
@@ -154,7 +287,16 @@
                             <tr class="border-b border-gray-700/20">
                                 <td class="py-2"><a href="/Features/Servers/Detail?id=@s.Id" class="text-text-primary hover:text-neon-cyan">@s.Name</a></td>
                                 <td class="py-2 text-text-secondary">@AgentDetailModel.EngineName(s.Engine)</td>
-                                <td class="py-2"><span class="@pill @StatusClass(s.Status.ToString())">@s.Status@(s.Status == ServerStatus.Running && !s.IsHealthy ? " (unhealthy)" : "")</span></td>
+                                <td class="py-2">
+                                    @if (!Model.Online)
+                                    {
+                                        <span class="@pill bg-yellow-500/10 text-yellow-300 border-yellow-500/30">@(Model.State.ServerLabel ?? "Node offline")</span>
+                                    }
+                                    else
+                                    {
+                                        <span class="@pill @StatusClass(s.Status.ToString())">@s.Status@(s.Status == ServerStatus.Running && !s.IsHealthy ? " (unhealthy)" : "")</span>
+                                    }
+                                </td>
                                 <td class="py-2 text-text-secondary font-mono text-xs">@($"http://{a.EffectiveHost}:{s.Port}")</td>
                             </tr>
                         }
@@ -309,6 +451,43 @@
         const result = await post({ Command: 'delete' });
         if (result.success) { alert(result.message); location.href = '/Features/Agents/Index'; }
         else alert(result.message);
+    };
+
+    window.copyText = async function (id, button) {
+        const el = document.getElementById(id);
+        const text = (el.value ?? el.textContent ?? '').trim();
+        try { await navigator.clipboard.writeText(text); }
+        catch {
+            const area = document.createElement('textarea');
+            area.value = text; document.body.appendChild(area); area.select();
+            document.execCommand('copy'); area.remove();
+        }
+        const label = button.textContent;
+        button.textContent = 'Copied';
+        setTimeout(() => button.textContent = label, 1500);
+    };
+
+    window.decideClaim = async function (approve) {
+        const result = await post({ Command: approve ? 'approveclaim' : 'rejectclaim', ClaimId: '@(Model.PendingClaim?.Claim.Id.ToString() ?? "")' });
+        if (result.success) location.reload(); else alert(result.message || 'Failed.');
+    };
+
+    window.createHandoffCode = async function () {
+        const result = await post({ Command: 'createhandoffcode' });
+        if (!result.success) { alert(result.message || 'Failed.'); return; }
+        document.getElementById('handoffResultNote').textContent =
+            `For ${result.routerName} (${result.routerUrl}) · expires ${new Date(result.expiresAt).toLocaleTimeString()}. Paste this into Move to another router on the main currently connected to this node.`;
+        document.getElementById('handoffCodeOutput').value = result.code;
+        document.getElementById('handoffResult').classList.remove('hidden');
+    };
+
+    window.requestMove = async function () {
+        const code = val('moveCode');
+        if (!code) { alert('Paste a handoff code first.'); return; }
+        if (!confirm('Move this node to another router? Running servers and active jobs on this node will be stopped cleanly and the receiving router must approve.')) return;
+        const result = await post({ Command: 'requestmove', Value: code });
+        if (result.success) { alert(result.message); location.reload(); }
+        else alert(result.message || 'Failed.');
     };
 })();
 </script>

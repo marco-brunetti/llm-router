@@ -37,4 +37,7 @@ public interface IServerConcurrencyLimiter
 
     /// <summary>Marks <paramref name="serverId"/> as active now (e.g. when it starts a model).</summary>
     void Touch(Guid serverId);
+
+    /// <summary>Drops all in-flight/activity bookkeeping for a server after its node is offboarded.</summary>
+    void Clear(Guid serverId);
 }

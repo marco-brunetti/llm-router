@@ -9,12 +9,16 @@ namespace LR.Application.Agents;
 public static class AgentInstallScripts
 {
     /// <summary>The one-liner shown on the Agents page for Linux.</summary>
-    public static string LinuxCommand(string routerUrl, string token) =>
-        $"curl -fsSL {routerUrl}/agent/install.sh | sudo sh -s -- {token}";
+    public static string LinuxCommand(string routerUrl, string token, Guid? agentId = null) =>
+        agentId is { } id
+            ? $"curl -fsSL {routerUrl}/agent/install.sh | sudo sh -s -- {token} {id}"
+            : $"curl -fsSL {routerUrl}/agent/install.sh | sudo sh -s -- {token}";
 
     /// <summary>The one-liner shown on the Agents page for Windows (elevated PowerShell).</summary>
-    public static string WindowsCommand(string routerUrl, string token) =>
-        $"& ([scriptblock]::Create((irm '{routerUrl}/agent/install.ps1'))) -Token '{token}'";
+    public static string WindowsCommand(string routerUrl, string token, Guid? agentId = null) =>
+        agentId is { } id
+            ? $"& ([scriptblock]::Create((irm '{routerUrl}/agent/install.ps1'))) -Token '{token}' -AgentId '{id}'"
+            : $"& ([scriptblock]::Create((irm '{routerUrl}/agent/install.ps1'))) -Token '{token}'";
 
     public static string LinuxScript(string routerUrl) => LinuxTemplate.Replace("__ROUTER_URL__", routerUrl).ReplaceLineEndings("\n");
 

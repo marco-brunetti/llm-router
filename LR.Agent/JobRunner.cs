@@ -20,7 +20,15 @@ public sealed class JobRunner
 {
     private static readonly TimeSpan ProgressInterval = TimeSpan.FromMilliseconds(500);
 
-    private readonly ConcurrentDictionary<Guid, CancellationTokenSource> _active = new();
+    private sealed class JobEntry
+    {
+        public JobEntry(CancellationTokenSource cts) => Cts = cts;
+        public CancellationTokenSource Cts { get; }
+        public Task Task { get; set; } = Task.CompletedTask;
+    }
+
+    private readonly ConcurrentDictionary<Guid, JobEntry> _active = new();
+    private volatile bool _accepting = true;
     private readonly AgentConfig _config;
     private readonly AgentSession _session;
     private readonly ILogger<JobRunner> _logger;
@@ -36,16 +44,34 @@ public sealed class JobRunner
 
     public List<Guid> ActiveJobIds() => _active.Keys.ToList();
 
+    public int ActiveJobCount => _active.Count;
+
+    /// <summary>Allows new jobs again after an offboarding attempt is finished/aborted.</summary>
+    public void ResumeJobs() => _accepting = true;
+
     public void Start(AgentJobMessage job)
     {
-        var cts = new CancellationTokenSource();
-        if (!_active.TryAdd(job.JobId, cts))
+        if (!_accepting)
         {
+            _ = _session.SendCompletionAsync(new JobCompletedMessage
+            {
+                JobId = job.JobId,
+                Cancelled = true,
+                Error = "Agent is switching routers; job not started.",
+            });
+            return;
+        }
+
+        var cts = new CancellationTokenSource();
+        var entry = new JobEntry(cts);
+        if (!_active.TryAdd(job.JobId, entry))
+        {
+            cts.Dispose();
             _logger.LogInformation("Job {JobId} is already running; ignoring the duplicate.", job.JobId);
             return;
         }
 
-        _ = Task.Run(async () =>
+        entry.Task = Task.Run(async () =>
         {
             var completion = new JobCompletedMessage { JobId = job.JobId };
             try
@@ -74,7 +100,7 @@ public sealed class JobRunner
             }
             finally
             {
-                _active.TryRemove(job.JobId, out _);
+                _active.TryRemove(new KeyValuePair<Guid, JobEntry>(job.JobId, entry));
             }
             await _session.SendCompletionAsync(completion);
         });
@@ -82,8 +108,36 @@ public sealed class JobRunner
 
     public void Cancel(Guid jobId)
     {
-        if (_active.TryGetValue(jobId, out var cts))
-            cts.Cancel();
+        if (_active.TryGetValue(jobId, out var entry))
+            entry.Cts.Cancel();
+    }
+
+    /// <summary>
+    /// Stops accepting new work, cancels every active job, and waits for them to unwind (bounded).
+    /// Used before the node leaves a router or switches main.
+    /// </summary>
+    public async Task<int> CancelAllAsync(TimeSpan timeout, CancellationToken ct = default)
+    {
+        _accepting = false;
+        var entries = _active.ToArray();
+        foreach (var kv in entries)
+        {
+            try { kv.Value.Cts.Cancel(); } catch (ObjectDisposedException) { }
+        }
+        if (entries.Length == 0) return 0;
+        var tasks = entries.Select(e => e.Value.Task).ToArray();
+        try
+        {
+            await Task.WhenAll(tasks).WaitAsync(timeout, ct);
+        }
+        catch (TimeoutException)
+        {
+            _logger.LogWarning("Timed out waiting for {Count} cancelled job(s) to unwind.", tasks.Count(t => !t.IsCompleted));
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+        }
+        return entries.Length;
     }
 
     // ==================== ENGINES ====================

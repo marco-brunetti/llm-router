@@ -384,6 +384,7 @@ app.MapRazorPages();
 
 // Agent enrollment, WebSocket, packages, model copies and install scripts
 app.MapAgentEndpoints();
+app.MapAgentHandoffEndpoints();
 
 // SignalR hub for server lifecycle events
 app.MapHub<LR.Application.Hubs.ServerHub>("/serverHub");
@@ -398,23 +399,34 @@ app.MapHub<LR.Application.Hubs.EngineBuildHub>("/engineBuildHub");
 app.MapHub<LR.Application.Hubs.StatsHub>("/statsHub");
 
 // --- Health endpoint for agents ---
-app.MapGet("/health", async (IServerManager serverManager, ModelAvailabilityService availability, HttpContext http) =>
+app.MapGet("/health", async (IServerManager serverManager, ModelAvailabilityService availability,
+    LRDbContext context, AgentConnectionManager connections, HttpContext http) =>
 {
     var instances = (await serverManager.GetAllInstancesAsync()).ToList();
     var models = await availability.EnsureFreshAsync(TimeSpan.FromSeconds(10), TimeSpan.FromSeconds(3), http.RequestAborted);
+    var agents = await context.RemoteAgents.AsNoTracking().ToListAsync(http.RequestAborted);
+    var agentStates = agents.ToDictionary(a => a.Id, a => AgentUiState.From(a, connections.IsAgentOnline(a.Id)));
+    bool NodeOnline(ServerInstance s) =>
+        s.AgentId is not { } id || (agentStates.TryGetValue(id, out var state) && state.State == AgentAvailability.Online);
 
     // "idle" is the normal resting state (IdleUnloadMinutes stops unused engines), so the
     // status word must not call that unhealthy. A running-but-unhealthy server is an active
     // failure ("unhealthy"); an errored server is "degraded" while other servers can still
     // serve (or cold-start), and "unhealthy" only when nothing usable is left. An unavailable
-    // model path also degrades health while the rest of the router remains usable.
-    var running = instances.Any(s => s.Status == ServerStatus.Running && s.IsHealthy);
-    var activeFailure = instances.Any(s => s.Status == ServerStatus.Running && !s.IsHealthy);
-    var errored = instances.Any(s => s.Status == ServerStatus.Error);
-    var usable = instances.Any(s => s.IsEnabled
+    // model path or an offline/standby/moving node also degrades health while the rest of the
+    // router remains usable.
+    var running = instances.Any(s => NodeOnline(s) && s.Status == ServerStatus.Running && s.IsHealthy);
+    var activeFailure = instances.Any(s => NodeOnline(s) && s.Status == ServerStatus.Running && !s.IsHealthy);
+    var errored = instances.Any(s => NodeOnline(s) && s.Status == ServerStatus.Error);
+    var usable = instances.Any(s => s.IsEnabled && NodeOnline(s)
                                     && s.Status != ServerStatus.Error
                                     && !(s.Status == ServerStatus.Running && !s.IsHealthy));
     var modelsUnavailable = models.PresetsUnavailable > 0 || models.LibraryModelsMissing > 0;
+    var relevantNodes = agents.Where(a => a.IsEnabled
+        && (a.LastSeenAt is not null || a.HandoffStartedAt is not null || a.HandoffCompletedAt is not null
+            || instances.Any(s => s.AgentId == a.Id))).ToList();
+    var nodesUnavailable = relevantNodes.Where(a => agentStates[a.Id].State != AgentAvailability.Online).ToList();
+    var anyNodeMoving = relevantNodes.Any(a => agentStates[a.Id].State == AgentAvailability.Moving);
 
     string status;
     if (instances.Count == 0)
@@ -423,7 +435,7 @@ app.MapGet("/health", async (IServerManager serverManager, ModelAvailabilityServ
         status = "unhealthy";
     else if (errored)
         status = usable ? "degraded" : "unhealthy";
-    else if (modelsUnavailable)
+    else if (modelsUnavailable || anyNodeMoving || nodesUnavailable.Count > 0)
         status = "degraded";
     else if (running)
         status = "healthy";
@@ -449,11 +461,38 @@ app.MapGet("/health", async (IServerManager serverManager, ModelAvailabilityServ
                 m.Reason
             })
         },
-        servers = instances.Select(s => new
+        nodes = agents.Select(a =>
         {
-            s.Name,
-            s.Status,
-            healthy = s.IsHealthy
+            var state = agentStates[a.Id];
+            return new
+            {
+                id = a.Id,
+                name = a.Name,
+                enabled = a.IsEnabled,
+                state = state.State.ToString().ToLowerInvariant(),
+                label = state.Label,
+                lastSeenAt = a.LastSeenAt,
+                lastRemoteAddress = a.LastRemoteAddress,
+                handoffTargetName = state.TargetName,
+                handoffTargetUrl = state.TargetUrl,
+                handoffSince = state.Since,
+                handoffSummary = state.Summary,
+                handoffNote = state.Note,
+            };
+        }),
+        servers = instances.Select(s =>
+        {
+            var nodeState = s.AgentId is { } aid && agentStates.TryGetValue(aid, out var state)
+                ? state.State.ToString().ToLowerInvariant()
+                : "online";
+            return new
+            {
+                s.Name,
+                s.Status,
+                healthy = s.IsHealthy,
+                agentId = s.AgentId,
+                nodeState,
+            };
         })
     });
 });

@@ -28,6 +28,8 @@ public class LRDbContext : DbContext
     public DbSet<Models.MemoryGroup> MemoryGroups => Set<Models.MemoryGroup>();
     public DbSet<Models.RemoteAgent> RemoteAgents => Set<Models.RemoteAgent>();
     public DbSet<Models.AgentSettings> AgentSettings => Set<Models.AgentSettings>();
+    public DbSet<Models.PendingAgentClaim> PendingAgentClaims => Set<Models.PendingAgentClaim>();
+    public DbSet<Models.AgentHandoffCode> AgentHandoffCodes => Set<Models.AgentHandoffCode>();
     public DbSet<Models.VllmModel> VllmModels => Set<Models.VllmModel>();
     public DbSet<Models.VllmRecipe> VllmRecipes => Set<Models.VllmRecipe>();
     public DbSet<Models.DiscoveryExclusion> DiscoveryExclusions => Set<Models.DiscoveryExclusion>();
@@ -63,6 +65,16 @@ public class LRDbContext : DbContext
         {
             entity.ToTable("AgentSettings");
             entity.Property(e => e.Id).ValueGeneratedNever();
+        });
+        modelBuilder.Entity<Models.PendingAgentClaim>(entity =>
+        {
+            entity.ToTable("PendingAgentClaims");
+            entity.HasIndex(e => e.PollTokenHash).IsUnique();
+        });
+        modelBuilder.Entity<Models.AgentHandoffCode>(entity =>
+        {
+            entity.ToTable("AgentHandoffCodes");
+            entity.HasIndex(e => e.CodeHash).IsUnique();
         });
 
         // ServerInstance configurations

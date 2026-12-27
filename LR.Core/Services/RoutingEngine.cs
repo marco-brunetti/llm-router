@@ -19,6 +19,7 @@ public class RoutingEngine : IRoutingEngine
     private readonly GatewaySettings _settings;
     private readonly IApiKeyRequestContext _apiKeyContext;
     private readonly IEngineCatalog? _engines;
+    private readonly IRemoteWrapperConnector? _remoteConnector;
     private int _roundRobinIndex;
 
     public RoutingEngine(
@@ -27,7 +28,8 @@ public class RoutingEngine : IRoutingEngine
         IServerConcurrencyLimiter concurrencyLimiter,
         GatewaySettings settings,
         IApiKeyRequestContext apiKeyContext,
-        IEngineCatalog? engines = null)
+        IEngineCatalog? engines = null,
+        IRemoteWrapperConnector? remoteConnector = null)
     {
         _context = context;
         _serverManager = serverManager;
@@ -35,6 +37,7 @@ public class RoutingEngine : IRoutingEngine
         _settings = settings;
         _apiKeyContext = apiKeyContext;
         _engines = engines;
+        _remoteConnector = remoteConnector;
     }
 
     public async Task<RouteDecision?> RouteAsync(RouteRequest request, CancellationToken cancellationToken = default)
@@ -67,6 +70,15 @@ public class RoutingEngine : IRoutingEngine
             request.CandidatePresetIds.UnionWith(targetPresets.Select(p => p.Id));
         }
 
+        // Replicas hosted on an offline/standby/moving node can't serve or cold-start. If every
+        // replica is on unavailable nodes, fail fast with the node state instead of queuing.
+        targetPresets = await FilterAvailableNodesAsync(targetPresets, request.ModelName, cancellationToken);
+        if (targetPresets.Count != allPresets.Count)
+        {
+            request.CandidatePresetIds.Clear();
+            request.CandidatePresetIds.UnionWith(targetPresets.Select(p => p.Id));
+        }
+
         var targetPreset = targetPresets.FirstOrDefault();
 
         // A chat request naming an image model (or the reverse) can't be served by any server —
@@ -86,6 +98,8 @@ public class RoutingEngine : IRoutingEngine
 
             var instance = await GetInstanceAsync(rule.TargetServerInstanceId, cancellationToken);
             if (instance is null || ModalityOf(instance) != request.Modality)
+                continue;
+            if (instance.AgentId is { } ruleAgentId && _remoteConnector is not null && !_remoteConnector.IsAgentOnline(ruleAgentId))
                 continue;
 
             // A rule can target a specific replica of the model; otherwise use the preferred one.
@@ -357,6 +371,55 @@ public class RoutingEngine : IRoutingEngine
     /// Resolves every ModelPreset a request targets: an explicit PresetId, else all presets
     /// matching the model name/alias (a replica pool across servers). Empty when nothing matches.
     /// </summary>
+    private async Task<List<ModelPreset>> FilterAvailableNodesAsync(
+        List<ModelPreset> presets, string? requestedModel, CancellationToken ct)
+    {
+        if (presets.Count == 0 || _remoteConnector is null)
+            return presets;
+
+        var serverIds = presets.Select(p => p.ServerInstanceId).Distinct().ToList();
+        var servers = await _context.ServerInstances.AsNoTracking()
+            .Where(s => serverIds.Contains(s.Id))
+            .Select(s => new { s.Id, s.AgentId })
+            .ToDictionaryAsync(s => s.Id, s => s.AgentId, ct);
+        var unavailableAgentIds = new HashSet<Guid>();
+        foreach (var preset in presets)
+        {
+            if (servers.TryGetValue(preset.ServerInstanceId, out var agentId)
+                && agentId is { } id && !_remoteConnector.IsAgentOnline(id))
+                unavailableAgentIds.Add(id);
+        }
+        if (unavailableAgentIds.Count == 0)
+            return presets;
+
+        var agents = await _context.RemoteAgents.AsNoTracking()
+            .Where(a => unavailableAgentIds.Contains(a.Id))
+            .ToDictionaryAsync(a => a.Id, ct);
+        var available = presets.Where(p =>
+            !servers.TryGetValue(p.ServerInstanceId, out var agentId)
+            || agentId is not { } id
+            || _remoteConnector.IsAgentOnline(id)).ToList();
+        if (available.Count > 0)
+            return available;
+
+        // Pick the most relevant reason for the requested model.
+        var firstAgent = agents.Values.FirstOrDefault();
+        var reason = firstAgent switch
+        {
+            null => "its node is offline",
+            { HandoffCompletedAt: not null } =>
+                $"node '{firstAgent.Name}' is on standby (moved to {firstAgent.HandoffTargetName ?? firstAgent.HandoffTargetUrl ?? "another router"})",
+            { HandoffStartedAt: not null } =>
+                $"node '{firstAgent.Name}' is moving to {firstAgent.HandoffTargetName ?? firstAgent.HandoffTargetUrl ?? "another router"}",
+            _ => $"node '{firstAgent.Name}' is offline",
+        };
+        // If there are multiple unavailable nodes, mention the count so the message is accurate.
+        if (agents.Count > 1)
+            reason += $" (and {agents.Count - 1} other unavailable node(s))";
+        var model = string.IsNullOrWhiteSpace(requestedModel) ? presets[0].Name : requestedModel;
+        throw new ModelUnavailableException(model, $"Model '{model}' is unavailable: {reason}.");
+    }
+
     private async Task<List<ModelPreset>> ResolveTargetPresetsAsync(RouteRequest request, CancellationToken cancellationToken)
     {
         if (request.PresetId.HasValue)
