@@ -248,6 +248,7 @@ public sealed class AgentJobResult
 [JsonDerivedType(typeof(UpdateAgentMessage), "update-agent")]
 [JsonDerivedType(typeof(RestartAgentMessage), "restart-agent")]
 [JsonDerivedType(typeof(AgentHandoffRequestMessage), "handoff-request")]
+[JsonDerivedType(typeof(AgentRouterNameMessage), "router-name")]
 public abstract class AgentMessage
 {
 }
@@ -465,6 +466,13 @@ public sealed class RestartAgentMessage : AgentMessage
 public sealed class AgentHandoffRequestMessage : AgentMessage
 {
     public string HandoffCode { get; set; } = string.Empty;
+    public string? CurrentRouterName { get; set; }
+}
+
+/// <summary>Router display name changed; lets connected agents keep their own status accurate.</summary>
+public sealed class AgentRouterNameMessage : AgentMessage
+{
+    public string Name { get; set; } = string.Empty;
 }
 
 // ==================== AGENT -> ROUTER: HANDOFF STATES ====================

@@ -91,10 +91,7 @@
                 <div>
                     <h2 class="text-lg font-semibold text-yellow-200">@a.Name is busy</h2>
                     <p class="text-sm text-text-primary mt-1">
-                        Currently connected to <strong>@other</strong>
-                        @if (!string.IsNullOrWhiteSpace(c.CurrentRouterUrl) && c.CurrentRouterUrl != other)
-                        { <span class="text-text-secondary font-mono text-xs">(@c.CurrentRouterUrl)</span> }.
-                    </p>
+                        Currently connected to <strong>@other</strong>.                    </p>
                     <p class="text-xs text-text-secondary mt-1">
                         Disconnecting it will stop @(pendingClaim.Workload?.RunningServers ?? 0) server(s),
                         cancel @(pendingClaim.Workload?.ActiveJobs ?? 0) active job(s), and clear GPU load before it connects here.

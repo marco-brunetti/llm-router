@@ -288,7 +288,14 @@ public sealed class AgentWorker : BackgroundService
                     _updater.Restart();
                     break;
                 case AgentHandoffRequestMessage handoff:
-                    _ = Task.Run(() => HandleHandoffRequestAsync(handoff.HandoffCode, _stoppingToken), CancellationToken.None);
+                    _ = Task.Run(() => HandleHandoffRequestAsync(handoff.HandoffCode, handoff.CurrentRouterName, _stoppingToken), CancellationToken.None);
+                    break;
+                case AgentRouterNameMessage name:
+                    if (!string.IsNullOrWhiteSpace(name.Name) && _config.RouterName != name.Name)
+                    {
+                        _config.RouterName = name.Name;
+                        _config.Save();
+                    }
                     break;
             }
         }
@@ -302,7 +309,7 @@ public sealed class AgentWorker : BackgroundService
     // ==================== HANDOFF / ROUTER SWITCH ====================
 
     /// <summary>Handoff started from the current router's dashboard (WebSocket still alive).</summary>
-    private async Task HandleHandoffRequestAsync(string handoffCode, CancellationToken ct)
+    private async Task HandleHandoffRequestAsync(string handoffCode, string? currentRouterName, CancellationToken ct)
     {
         if (!await _switchGate.WaitAsync(0, ct))
         {
@@ -324,7 +331,9 @@ public sealed class AgentWorker : BackgroundService
             targetUrl = payload.Url.TrimEnd('/');
             targetName = payload.Name;
             var oldUrl = _config.RouterUrl.TrimEnd('/');
-            var oldName = string.IsNullOrWhiteSpace(_config.RouterName) ? HostOf(oldUrl) : _config.RouterName!;
+            var oldName = !string.IsNullOrWhiteSpace(currentRouterName)
+                ? currentRouterName!
+                : string.IsNullOrWhiteSpace(_config.RouterName) ? HostOf(oldUrl) : _config.RouterName!;
             var oldAgentId = _config.AgentId;
             var oldSecret = _config.Secret;
 
