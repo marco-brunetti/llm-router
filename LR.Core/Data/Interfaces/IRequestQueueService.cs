@@ -43,6 +43,13 @@ public interface IRequestQueueService
         out (RouteRequest Request, TaskCompletionSource<QueueLease> Tcs) item,
         EngineModality modality = EngineModality.Text);
 
+    /// <summary>
+    /// A snapshot of the pending requests, oldest first. Used by the dispatcher to notice a
+    /// queued request targeting a different preset hosted by an idle server, so it can swap
+    /// that server to the requested model instead of letting the request wait for its timeout.
+    /// </summary>
+    IReadOnlyList<RouteRequest> GetPendingRequests();
+
     bool HasPendingRequests { get; }
 
     /// <summary>Current number of requests waiting for a slot.</summary>

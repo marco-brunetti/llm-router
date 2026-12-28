@@ -86,16 +86,47 @@ public class RequestDispatcherService : BackgroundService
 
                     // Drain as many queued requests as the server has free parallel-request slots.
                     int capacity = ResolveLlamaCapacity(server, serverManager, presetManager);
+                    bool dequeued = false;
                     while (_limiter.TryAcquire(server.Id, capacity) is { } lease)
                     {
                         if (_queue.TryDequeueMatching(server.ActivePresetId, out var item, modality))
                         {
                             Admit(server, item.Tcs, lease);
+                            dequeued = true;
                         }
                         else
                         {
                             lease.Dispose();
                             break;
+                        }
+                    }
+
+                    // A request queued for a different preset on this same server (e.g. it
+                    // arrived while the server was still starting the previous preset, or while
+                    // the previous preset was busy) will never match this server's active preset.
+                    // Once the server is idle, swap it to that queued request's preset instead
+                    // of leaving the request to hit the queue timeout.
+                    if (!dequeued && _limiter.InFlight(server.Id) == 0)
+                    {
+                        var targetPresetId = QueuedPresetSwap.FindPresetForServer(
+                            server, modality, _queue.GetPendingRequests(), presetManager.GetById);
+                        if (targetPresetId is Guid targetId && presetManager.GetById(targetId) is { } target)
+                        {
+                            try
+                            {
+                                _logger.LogInformation(
+                                    "Swapping idle server {Server} to queued preset {Preset} ({Model}).",
+                                    server.Name, target.Id, target.Name);
+                                await serverManager.RestartWithPresetAsync(server.Id, target.Id, stoppingToken);
+                            }
+                            catch (Exception ex) when (ex is not OperationCanceledException)
+                            {
+                                _logger.LogWarning(ex,
+                                    "Could not swap server {Server} to queued preset {Preset}.",
+                                    server.Name, target.Name);
+                                _queue.FailPendingForPreset(target.Id,
+                                    $"Server '{server.Name}' could not start queued model '{target.Name}': {ex.Message}");
+                            }
                         }
                     }
                 }

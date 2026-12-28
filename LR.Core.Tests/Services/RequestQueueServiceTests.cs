@@ -68,6 +68,23 @@ public class RequestQueueServiceTests
     }
 
     [Fact]
+    public async Task GetPendingRequests_ReturnsOrderedSnapshot_WithoutRemovingItems()
+    {
+        using var queue = new RequestQueueService(Settings());
+        var first = new RouteRequest { ModelName = "a", PresetId = Guid.NewGuid() };
+        var second = new RouteRequest { ModelName = "b", PresetId = Guid.NewGuid() };
+        _ = queue.EnqueueAsync(first, CancellationToken.None);
+        _ = queue.EnqueueAsync(second, CancellationToken.None);
+
+        var snapshot = queue.GetPendingRequests();
+
+        Assert.Equal([first, second], snapshot);
+        Assert.Equal(2, queue.PendingCount);
+        Assert.True(queue.TryDequeueMatching(second.PresetId, out _));
+        Assert.Equal([first], queue.GetPendingRequests());
+    }
+
+    [Fact]
     public async Task FullQueue_ThrowsQueueFull()
     {
         using var queue = new RequestQueueService(Settings(maxQueue: 1));

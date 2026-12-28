@@ -169,6 +169,12 @@ public sealed class RequestQueueService : IRequestQueueService, IDisposable
         return request.PresetId is null || request.PresetId == activePresetId;
     }
 
+    public IReadOnlyList<RouteRequest> GetPendingRequests()
+    {
+        lock (_gate)
+            return _queue.Select(p => p.Request).ToList();
+    }
+
     public bool HasPendingRequests => PendingCount > 0;
 
     public int PendingCount
