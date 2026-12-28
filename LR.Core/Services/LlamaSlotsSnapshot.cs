@@ -63,7 +63,8 @@ public static class LlamaSlotsSnapshot
                 busySlots++;
 
             // n_prompt_tokens is present even at zero (a fresh request), so record that the field
-            // was seen rather than treating 0 as missing.
+            // was seen rather than treating 0 as missing. Basalt's llama.cpp-compatible /slots
+            // calls the same field prompt_tokens.
             int promptTokens = 0;
             if (slot.TryGetProperty("n_prompt_tokens", out var pt) && pt.TryGetInt32(out var ptv) && ptv >= 0)
             {
@@ -71,21 +72,39 @@ public static class LlamaSlotsSnapshot
                 sawPromptTotal = true;
                 promptTotalSum += ptv;
             }
+            else if (slot.TryGetProperty("prompt_tokens", out var bpt) && bpt.TryGetInt32(out var bptv) && bptv >= 0)
+            {
+                promptTokens = bptv;
+                sawPromptTotal = true;
+                promptTotalSum += bptv;
+            }
 
             // Progress of the current request's prefill. Read even at zero: that is a valid
             // "just started" sample and must not fall through to the Prometheus fallback.
+            // Basalt names the field prefill_done.
             if (slot.TryGetProperty("n_prompt_tokens_processed", out var npp) && npp.TryGetInt32(out var nppv) && nppv >= 0)
             {
                 sawProcessed = true;
                 promptProcessedSum += nppv;
+            }
+            else if (slot.TryGetProperty("prefill_done", out var bpd) && bpd.TryGetInt32(out var bpdv) && bpdv >= 0)
+            {
+                sawProcessed = true;
+                promptProcessedSum += bpdv;
             }
 
             int decoded = 0;
             if (slot.TryGetProperty("next_token", out var nt) && nt.ValueKind == JsonValueKind.Array && nt.GetArrayLength() > 0
                 && nt[0].TryGetProperty("n_decoded", out var nd) && nd.TryGetInt32(out var ndv) && ndv > 0)
                 decoded = ndv;
+            else if (slot.TryGetProperty("generated", out var bgen) && bgen.TryGetInt32(out var bgenv) && bgenv > 0)
+                decoded = bgenv;
 
-            int used = promptTokens + decoded;
+            // Basalt also reports the slot's held context directly (including a cached
+            // conversation while idle); prefer that figure when present.
+            int used = slot.TryGetProperty("ctx_used", out var cu) && cu.TryGetInt32(out var cuv) && cuv >= 0
+                ? cuv
+                : promptTokens + decoded;
             usedSum += used;
             ctxSum += nCtx;
 

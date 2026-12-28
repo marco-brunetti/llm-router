@@ -84,6 +84,9 @@ public static class PresetPreview
         if (engine == ServerEngine.Transformers)
             return BuildTransformers(preset);
 
+        if (engine == ServerEngine.Basalt)
+            return BuildBasalt(preset);
+
         var args = new LlamaCppArgBuilder { Port = 8080 }.Build(preset);
         var commandLine = "llama-server " + string.Join(' ', args.Select(QuoteIfNeeded));
 
@@ -186,6 +189,22 @@ public static class PresetPreview
         }
 
         return new Result("python serve.py " + string.Join(' ', args.Select(QuoteIfNeeded)), args);
+    }
+
+    /// <summary>A Basalt preset: <c>basalt serve</c> over the preset's <c>.basalt</c> pack (the port is assigned at start).</summary>
+    private static Result BuildBasalt(ModelPreset preset)
+    {
+        List<string> args;
+        try
+        {
+            args = BasaltPresetSettings.ServeArgs(preset, "127.0.0.1", 8080);
+        }
+        catch (InvalidOperationException ex)
+        {
+            return new Result(ex.Message, Array.Empty<string>());
+        }
+
+        return new Result("basalt " + string.Join(' ', args.Select(QuoteIfNeeded)), args);
     }
 
     /// <summary>A stable-diffusion.cpp preset: the <c>sd-server</c> launch (the port is assigned at start).</summary>

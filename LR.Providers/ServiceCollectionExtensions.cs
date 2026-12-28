@@ -2,6 +2,7 @@ using Microsoft.Extensions.DependencyInjection;
 
 using LR.Core.Interfaces;
 using LR.Core.Services;
+using LR.Providers.Basalt;
 using LR.Providers.LlamaCpp;
 using LR.Providers.StableDiffusionCpp;
 using LR.Providers.Strata;
@@ -27,6 +28,7 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<IEngineDescriptor, VllmEngineDescriptor>();
         services.AddSingleton<IEngineDescriptor, TensorFoldEngineDescriptor>();
         services.AddSingleton<IEngineDescriptor, TransformersEngineDescriptor>();
+        services.AddSingleton<IEngineDescriptor, BasaltEngineDescriptor>();
 
         services.AddSingleton<IEngineCatalog, EngineCatalog>();
         services.AddSingleton<IBackendProviderFactory, BackendProviderFactory>();

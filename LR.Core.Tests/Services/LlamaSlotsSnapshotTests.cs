@@ -111,4 +111,42 @@ public class LlamaSlotsSnapshotTests
     {
         Assert.Null(LlamaSlotsSnapshot.FromJson(body));
     }
+
+    [Fact]
+    public void FromJson_ReadsBasaltSlotShape()
+    {
+        // Basalt's llama.cpp-compatible /slots: prompt_tokens + generated while a request runs,
+        // prefill_done for prompt progress, and ctx_used for held context (including idle cache).
+        var usage = LlamaSlotsSnapshot.FromJson("""
+            [
+              {"id":0,"n_ctx":162000,"is_processing":true,"state":"decoding","prompt_tokens":1566,
+               "prefill_done":1566,"generated":300,"ctx_used":1866},
+              {"id":1,"n_ctx":162000,"is_processing":false,"state":"idle","prompt_tokens":0,
+               "prefill_done":0,"generated":0,"ctx_used":500}
+            ]
+            """);
+
+        Assert.NotNull(usage);
+        Assert.Equal(2, usage!.TotalSlots);
+        Assert.Equal(1, usage.BusySlots);
+        Assert.Equal(1566 + 300 + 500, usage.UsedTokens);
+        Assert.Equal(162000 * 2, usage.ContextLimit);
+        Assert.Equal(1566, usage.PromptTokensProcessed);
+        Assert.Equal(1566, usage.PromptTokensTotal);
+        Assert.Equal(1866.0 / 162000.0, usage.BusiestSlotUsageRatio!.Value, precision: 6);
+    }
+
+    [Fact]
+    public void FromJson_BasaltPrefillProgress_IsReported()
+    {
+        var usage = LlamaSlotsSnapshot.FromJson("""
+            [{"id":0,"n_ctx":162000,"is_processing":true,"state":"prefill","prompt_tokens":9000,
+              "prefill_done":1234,"generated":0,"ctx_used":1234}]
+            """);
+
+        Assert.NotNull(usage);
+        Assert.Equal(1234, usage!.PromptTokensProcessed);
+        Assert.Equal(9000, usage.PromptTokensTotal);
+        Assert.Equal(1234, usage.UsedTokens);
+    }
 }

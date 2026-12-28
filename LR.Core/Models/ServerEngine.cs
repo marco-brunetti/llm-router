@@ -32,4 +32,11 @@ public enum ServerEngine
     /// <c>trust_remote_code=True</c> (e.g. KLM 1.6). CPU by default; CUDA if the environment has it.
     /// </summary>
     Transformers = 6,
+
+    /// <summary>
+    /// Basalt (basalt / Basalt-Ada fork) — native C++/CUDA MoE engine serving single-file
+    /// <c>.basalt</c> packs (Qwen4 NVFP4/GSQ-RCO, DeepSeek, Inkling, ...) with an OpenAI- and
+    /// Anthropic-compatible HTTP API and llama.cpp-style <c>/props</c>/<c>/slots</c> endpoints.
+    /// </summary>
+    Basalt = 7,
 }

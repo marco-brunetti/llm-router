@@ -9,6 +9,7 @@
     var engineSectionsJson = System.Text.Json.JsonSerializer.Serialize(
         EngineCatalog.All.Select(e => e.PresetFormSection).OfType<string>().Distinct());
     string Strata(string key) => Model.ViewModel.EngineSettings.GetValueOrDefault(key) ?? "";
+    string Basalt(string key) => Model.ViewModel.EngineSettings.GetValueOrDefault(key) ?? "";
     string Sd(string key) => Model.ViewModel.EngineSettings.GetValueOrDefault(key) ?? "";
     bool SdFlag(string key) => bool.TryParse(Sd(key), out var on) && on;
     string Vllm(string key) => Model.ViewModel.EngineSettings.GetValueOrDefault(key) ?? "";
@@ -310,8 +311,9 @@
                         const isVllm = own === 'section-vllm';
                         const isTensorFold = own === 'section-tensorfold';
                         const isTransformers = own === 'section-transformers';
-                        const byModelId = isVllm || isTensorFold || isTransformers;
-                        const hideLibrary = isVllm || isTransformers;
+                        const isBasalt = own === 'section-basalt';
+                        const byModelId = isVllm || isTensorFold || isTransformers || isBasalt;
+                        const hideLibrary = isVllm || isTransformers || isBasalt;
                         const modelSelect = document.getElementById('model-select');
                         const pathInput = document.getElementById('ViewModel_ModelPath');
                         document.getElementById('model-library-field').classList.toggle('hidden', hideLibrary);
@@ -319,6 +321,7 @@
                         pathInput.placeholder = isTransformers ? '/path/to/model-folder (config.json + custom code)'
                             : isVllm ? 'Qwen/Qwen3-8B, or a model folder (filled in by applying a recipe)'
                             : isTensorFold ? 'TensorFold/Qwen3.8-27B-MLX-4bit, owner/name@revision, or a checkpoint folder'
+                            : isBasalt ? 'C:\\path\\to\\model.basalt (single-file Basalt pack)'
                             : '/path/to/model.gguf (overrides the model selected above)';
                         if (hideLibrary && modelSelect.value) { modelSelect.value = ''; modelSelect.dispatchEvent(new Event('change', { bubbles: true })); }
                         if (byModelId && !modelSelect.value) document.getElementById('model-path-details').open = true;
@@ -394,6 +397,136 @@
                     <input id="strata-parallel" name="ViewModel.EngineSettings[@StrataPresetSettings.Parallel]" value="@Strata(StrataPresetSettings.Parallel)"
                            type="number" min="1" placeholder="1" class="@inpCls" />
                     <p class="text-xs text-text-secondary mt-1">Each extra slot leaves fewer experts in VRAM.</p>
+                </div>
+            </div>
+        </div>
+
+        <!-- ==================== BASALT (Basalt servers only) ==================== -->
+        <div id="section-basalt" class="hidden bg-cyber-card rounded-xl p-6 border border-neon-cyan/10 space-y-6 scroll-mt-24">
+            <div class="space-y-1">
+                <h2 class="text-lg font-semibold text-text-primary">Basalt</h2>
+                <p class="text-xs text-text-secondary">
+                    Runs a single-file <span class="font-mono">.basalt</span> pack with <span class="font-mono">basalt serve</span>.
+                    Enter the pack path in <strong>Identity → Advanced: override path manually</strong>; the model library picker is
+                    for GGUF/checkpoint models and is hidden for this engine. Leave engine settings blank for the pack's defaults.
+                </p>
+            </div>
+
+            <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+                <div>
+                    <label asp-for="ViewModel.ContextSize" class="block text-sm font-medium text-text-secondary mb-1">Context window</label>
+                    <input asp-for="ViewModel.ContextSize" type="number" min="1" placeholder="162000" class="@inpCls" />
+                    <p class="text-xs text-text-secondary mt-1">Passed as <span class="font-mono">--max-context</span>.</p>
+                </div>
+                <div>
+                    <label for="basalt-kv" class="block text-sm font-medium text-text-secondary mb-1">KV cache</label>
+                    <select id="basalt-kv" name="ViewModel.EngineSettings[@BasaltPresetSettings.Kv]" class="@selCls">
+                        <option value="" selected="@(string.IsNullOrEmpty(Basalt(BasaltPresetSettings.Kv)))">Engine default (fp16)</option>
+                        <option value="int8" selected="@(Basalt(BasaltPresetSettings.Kv) == "int8")">int8 (recommended)</option>
+                        <option value="nvfp4" selected="@(Basalt(BasaltPresetSettings.Kv) == "nvfp4")">nvfp4</option>
+                        <option value="fp16" selected="@(Basalt(BasaltPresetSettings.Kv) == "fp16")">fp16</option>
+                        <option value="k8v4" selected="@(Basalt(BasaltPresetSettings.Kv) == "k8v4")">k8v4</option>
+                        <option value="k8v5" selected="@(Basalt(BasaltPresetSettings.Kv) == "k8v5")">k8v5</option>
+                    </select>
+                </div>
+                <div>
+                    <label for="basalt-effort" class="block text-sm font-medium text-text-secondary mb-1">Reasoning effort</label>
+                    <select id="basalt-effort" name="ViewModel.EngineSettings[@BasaltPresetSettings.ReasoningEffort]" class="@selCls">
+                        <option value="" selected="@(string.IsNullOrEmpty(Basalt(BasaltPresetSettings.ReasoningEffort)))">Pack / template default</option>
+                        <option value="low" selected="@(Basalt(BasaltPresetSettings.ReasoningEffort) == "low")">low</option>
+                        <option value="medium" selected="@(Basalt(BasaltPresetSettings.ReasoningEffort) == "medium")">medium</option>
+                        <option value="high" selected="@(Basalt(BasaltPresetSettings.ReasoningEffort) == "high")">high</option>
+                        <option value="xhigh" selected="@(Basalt(BasaltPresetSettings.ReasoningEffort) == "xhigh")">xhigh</option>
+                        <option value="max" selected="@(Basalt(BasaltPresetSettings.ReasoningEffort) == "max")">max</option>
+                        <option value="none" selected="@(Basalt(BasaltPresetSettings.ReasoningEffort) == "none")">none (no thinking default)</option>
+                    </select>
+                    <p class="text-xs text-text-secondary mt-1">Default when a request names no effort.</p>
+                </div>
+            </div>
+
+            <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+                <div>
+                    <label asp-for="ViewModel.Temperature" class="block text-sm font-medium text-text-secondary mb-1">Temperature default</label>
+                    <input asp-for="ViewModel.Temperature" type="number" step="any" placeholder="pack default" class="@inpCls" />
+                </div>
+                <div>
+                    <label asp-for="ViewModel.TopP" class="block text-sm font-medium text-text-secondary mb-1">Top-p default</label>
+                    <input asp-for="ViewModel.TopP" type="number" step="any" placeholder="pack default" class="@inpCls" />
+                </div>
+                <div>
+                    <label asp-for="ViewModel.TopK" class="block text-sm font-medium text-text-secondary mb-1">Top-k default</label>
+                    <input asp-for="ViewModel.TopK" type="number" placeholder="pack default" class="@inpCls" />
+                </div>
+            </div>
+
+            <div class="grid grid-cols-1 md:grid-cols-4 gap-4">
+                <div>
+                    <label for="basalt-drafter" class="block text-sm font-medium text-text-secondary mb-1">Drafter</label>
+                    <select id="basalt-drafter" name="ViewModel.EngineSettings[@BasaltPresetSettings.Drafter]" class="@selCls">
+                        <option value="" selected="@(string.IsNullOrEmpty(Basalt(BasaltPresetSettings.Drafter)))">Pack default (DFlash2 if present)</option>
+                        <option value="dflash2" selected="@(Basalt(BasaltPresetSettings.Drafter) == "dflash2")">DFlash2</option>
+                        <option value="mtp" selected="@(Basalt(BasaltPresetSettings.Drafter) == "mtp")">MTP</option>
+                    </select>
+                </div>
+                <div>
+                    <label for="basalt-spec" class="block text-sm font-medium text-text-secondary mb-1">Spec verify window</label>
+                    <input id="basalt-spec" name="ViewModel.EngineSettings[@BasaltPresetSettings.Spec]" value="@Basalt(BasaltPresetSettings.Spec)"
+                           type="number" min="0" placeholder="8 (0 = off)" class="@inpCls" />
+                </div>
+                <div>
+                    <label for="basalt-pleio" class="block text-sm font-medium text-text-secondary mb-1">PLE / n-gram table</label>
+                    <select id="basalt-pleio" name="ViewModel.EngineSettings[@BasaltPresetSettings.PleIo]" class="@selCls">
+                        <option value="" selected="@(string.IsNullOrEmpty(Basalt(BasaltPresetSettings.PleIo)))">Default (direct from SSD)</option>
+                        <option value="direct" selected="@(Basalt(BasaltPresetSettings.PleIo) == "direct")">Direct (SSD)</option>
+                        <option value="ram" selected="@(Basalt(BasaltPresetSettings.PleIo) == "ram")">Locked in RAM</option>
+                    </select>
+                </div>
+                <div>
+                    <label for="basalt-vision" class="block text-sm font-medium text-text-secondary mb-1">Images</label>
+                    <select id="basalt-vision" name="ViewModel.EngineSettings[@BasaltPresetSettings.Vision]" class="@selCls">
+                        <option value="" selected="@(string.IsNullOrEmpty(Basalt(BasaltPresetSettings.Vision)))">Off (default)</option>
+                        <option value="dynamic" selected="@(Basalt(BasaltPresetSettings.Vision) == "dynamic")">Dynamic (inside engine)</option>
+                        <option value="cpu" selected="@(Basalt(BasaltPresetSettings.Vision) == "cpu")">CPU sidecar</option>
+                    </select>
+                </div>
+            </div>
+
+            <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+                <div>
+                    <label for="basalt-gpu" class="block text-sm font-medium text-text-secondary mb-1">GPU</label>
+                    <input id="basalt-gpu" name="ViewModel.EngineSettings[@BasaltPresetSettings.Gpu]" value="@Basalt(BasaltPresetSettings.Gpu)"
+                           type="number" min="0" placeholder="GPU 0" class="@inpCls" />
+                </div>
+                <div>
+                    <label for="basalt-max-running" class="block text-sm font-medium text-text-secondary mb-1">Concurrent requests</label>
+                    <input id="basalt-max-running" name="ViewModel.EngineSettings[@BasaltPresetSettings.MaxRunning]" value="@Basalt(BasaltPresetSettings.MaxRunning)"
+                           type="number" min="1" max="64" placeholder="1" class="@inpCls" />
+                </div>
+                <div>
+                    <label for="basalt-minp" class="block text-sm font-medium text-text-secondary mb-1">Min-p default</label>
+                    <input asp-for="ViewModel.MinP" type="number" step="any" placeholder="pack default" class="@inpCls" />
+                </div>
+            </div>
+
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div>
+                    <label for="basalt-extra" class="block text-sm font-medium text-text-secondary mb-1">Extra arguments</label>
+                    <textarea id="basalt-extra" name="ViewModel.EngineSettings[@BasaltPresetSettings.ExtraArgs]" rows="4" placeholder="--kv-resident 8192" class="@inpCls font-mono text-sm">@Basalt(BasaltPresetSettings.ExtraArgs)</textarea>
+                    <p class="text-xs text-text-secondary mt-1">One token per line; router-owned flags (model, host, port, kv, ...) are rejected.</p>
+                </div>
+                <div>
+                    <label for="basalt-env" class="block text-sm font-medium text-text-secondary mb-1">Environment</label>
+                    <textarea id="basalt-env" name="ViewModel.EngineSettings[@BasaltPresetSettings.Environment]" rows="4" placeholder="NAME=value" class="@inpCls font-mono text-sm">@Basalt(BasaltPresetSettings.Environment)</textarea>
+                </div>
+            </div>
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div>
+                    <label asp-for="ViewModel.PresencePenalty" class="block text-sm font-medium text-text-secondary mb-1">Presence penalty default</label>
+                    <input asp-for="ViewModel.PresencePenalty" type="number" step="any" placeholder="pack default" class="@inpCls" />
+                </div>
+                <div>
+                    <label asp-for="ViewModel.RepeatPenalty" class="block text-sm font-medium text-text-secondary mb-1">Repetition penalty default</label>
+                    <input asp-for="ViewModel.RepeatPenalty" type="number" step="any" placeholder="pack default" class="@inpCls" />
                 </div>
             </div>
         </div>

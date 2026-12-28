@@ -94,6 +94,7 @@ public class AgentDetailModel : PageModel
         ServerEngine.StableDiffusionCpp => "stable-diffusion.cpp",
         ServerEngine.Vllm => "vLLM",
         ServerEngine.TensorFold => "TensorFold",
+        ServerEngine.Basalt => "Basalt",
         _ => engine.ToString(),
     };
 }

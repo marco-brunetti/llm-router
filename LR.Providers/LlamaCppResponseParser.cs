@@ -65,8 +65,8 @@ public static class LlamaCppResponseParser
                 : null;
         }
 
-        // Extract usage data
-        if (root.TryGetProperty("usage", out JsonElement usage))
+        // Extract usage data (some engines include "usage": null on intermediate frames)
+        if (root.TryGetProperty("usage", out JsonElement usage) && usage.ValueKind == JsonValueKind.Object)
         {
             response.PromptTokensProcessed = GetInt32(usage, "prompt_tokens") ?? 0;
             response.GeneratedTokenCount = GetInt32(usage, "completion_tokens") ?? 0;
@@ -98,7 +98,7 @@ public static class LlamaCppResponseParser
         }
 
         // Some llama.cpp versions put timings in usage
-        if (root.TryGetProperty("usage", out JsonElement usageTiming))
+        if (root.TryGetProperty("usage", out JsonElement usageTiming) && usageTiming.ValueKind == JsonValueKind.Object)
         {
             if (response.PromptProcessingMs == 0)
                 response.PromptProcessingMs = GetDouble(usageTiming, "prompt_ms") ?? 0;
@@ -133,7 +133,7 @@ public static class LlamaCppResponseParser
     {
         response.Payload = accumulatedText;
 
-        if (root.TryGetProperty("usage", out JsonElement usage))
+        if (root.TryGetProperty("usage", out JsonElement usage) && usage.ValueKind == JsonValueKind.Object)
         {
             response.PromptTokensProcessed = GetInt32(usage, "prompt_tokens") ?? 0;
             response.GeneratedTokenCount = GetInt32(usage, "completion_tokens") ?? 0;
@@ -225,6 +225,8 @@ public static class LlamaCppResponseParser
 
     private static int? GetInt32(JsonElement element, string propertyName)
     {
+        if (element.ValueKind != JsonValueKind.Object)
+            return null;
         if (element.TryGetProperty(propertyName, out JsonElement value) && value.ValueKind == JsonValueKind.Number)
             return value.GetInt32();
         return null;
@@ -232,6 +234,8 @@ public static class LlamaCppResponseParser
 
     private static double? GetDouble(JsonElement element, string propertyName)
     {
+        if (element.ValueKind != JsonValueKind.Object)
+            return null;
         if (element.TryGetProperty(propertyName, out JsonElement value) && value.ValueKind == JsonValueKind.Number)
             return value.GetDouble();
         return null;
