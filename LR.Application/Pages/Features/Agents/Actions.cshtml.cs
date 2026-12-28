@@ -1,4 +1,5 @@
 using System.Net.Http.Json;
+using System.Text;
 using System.Text.Json;
 
 using Microsoft.AspNetCore.Mvc;
@@ -262,9 +263,10 @@ public class AgentActionsModel : PageModel
         };
         _context.AgentHandoffCodes.Add(handoff);
         await _context.SaveChangesAsync(HttpContext.RequestAborted);
+        string? ownerError = null;
         try
         {
-            using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(15) };
+            using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(4) };
             var requestUri = new Uri(new Uri(agent.HandoffTargetUrl.TrimEnd('/') + "/"),
                 AgentProtocol.TakeoverRequestPath.TrimStart('/'));
             using var response = await http.PostAsJsonAsync(requestUri, new AgentTakeoverRequest
@@ -289,12 +291,67 @@ public class AgentActionsModel : PageModel
                 message = $"Request sent to {result.OwnerName ?? agent.HandoffTargetName}. Approve the disconnect there; the node will reconnect here automatically.",
             };
         }
-        catch
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or InvalidOperationException)
         {
-            _context.AgentHandoffCodes.Remove(handoff);
-            await _context.SaveChangesAsync(CancellationToken.None);
-            throw;
+            ownerError = ex.Message;
         }
+
+        // The current main is unreachable (or could not accept the prompt): ask the node directly
+        // through its authenticated LAN listener, which still has to complete the auto-approved
+        // claim against this receiving router.
+        string? directError = null;
+        try
+        {
+            var directOk = await TryDirectTakeoverAsync(agent, code, HttpContext.RequestAborted);
+            if (directOk)
+            {
+                return new
+                {
+                    success = true,
+                    targetName = agent.HandoffTargetName,
+                    targetUrl = agent.HandoffTargetUrl.TrimEnd('/'),
+                    expiresAt = handoff.ExpiresAt,
+                    message = $"Could not reach {agent.HandoffTargetName} ({ownerError}); sent a direct handoff request to the node. It will reconnect here automatically.",
+                };
+            }
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or InvalidOperationException)
+        {
+            directError = ex.Message;
+        }
+
+        _context.AgentHandoffCodes.Remove(handoff);
+        await _context.SaveChangesAsync(CancellationToken.None);
+        throw new InvalidOperationException(
+            $"Could not reach {agent.HandoffTargetName} ({ownerError}) or the node directly ({directError ?? "direct endpoint unavailable"}). " +
+            "The node needs to have connected to this main once so its direct endpoint token is known.");
+    }
+
+    private static async Task<bool> TryDirectTakeoverAsync(RemoteAgent agent, string handoffCode, CancellationToken ct)
+    {
+        if (agent.DirectPort is not > 0 || string.IsNullOrWhiteSpace(agent.DirectToken))
+            throw new InvalidOperationException("this node has no direct endpoint registered yet");
+        var host = !string.IsNullOrWhiteSpace(agent.HostOverride) ? agent.HostOverride.Trim()
+            : !string.IsNullOrWhiteSpace(agent.LastRemoteAddress) ? agent.LastRemoteAddress.Trim()
+            : null;
+        if (string.IsNullOrWhiteSpace(host))
+            throw new InvalidOperationException("node address is unknown");
+        if (host.Equals("127.0.0.1", StringComparison.Ordinal) || host.Equals("::1", StringComparison.Ordinal))
+            host = agent.Hostname ?? host;
+        var formattedHost = host.Contains(':') && !host.StartsWith('[') ? $"[{host}]" : host;
+        var uri = new Uri($"http://{formattedHost}:{agent.DirectPort}/agent/direct/handoff");
+        using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(8) };
+        using var request = new HttpRequestMessage(HttpMethod.Post, uri);
+        request.Headers.TryAddWithoutValidation(AgentProtocol.DirectTokenHeader, agent.DirectToken);
+        // StringContent computes Content-Length; the agent's minimal LAN listener does not parse chunked bodies.
+        var requestBody = JsonSerializer.Serialize(new AgentDirectHandoffRequest { HandoffCode = handoffCode },
+            AgentProtocol.JsonOptions);
+        request.Content = new StringContent(requestBody, Encoding.UTF8, "application/json");
+        using var response = await http.SendAsync(request, ct);
+        if ((int)response.StatusCode is 200 or 202)
+            return true;
+        var body = await response.Content.ReadAsStringAsync(ct);
+        throw new InvalidOperationException($"direct endpoint returned HTTP {(int)response.StatusCode}: {body}");
     }
 
     private async Task<object> DecideTakeoverAsync(bool approve)

@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Http.Json;
 using System.Net.WebSockets;
@@ -21,10 +22,15 @@ public sealed class AgentWorker : BackgroundService
     private readonly WrapperRelay _relay;
     private readonly JobRunner _jobs;
     private readonly AgentOffboardingService _offboarding;
+    private readonly AgentDirectBridge _directBridge;
     private readonly SelfUpdater _updater;
     private readonly ILogger<AgentWorker> _logger;
     private readonly SemaphoreSlim _switchGate = new(1, 1);
+    private readonly ConcurrentDictionary<Guid, byte> _unloadedByWatchdog = new();
+    private readonly object _offlineLogLock = new();
     private CancellationToken _stoppingToken;
+    private CancellationTokenSource? _backoffCts;
+    private string? _pendingOfflineUnloadLog;
     private bool _skipBackoff;
 
     public AgentWorker(
@@ -33,6 +39,7 @@ public sealed class AgentWorker : BackgroundService
         WrapperRelay relay,
         JobRunner jobs,
         AgentOffboardingService offboarding,
+        AgentDirectBridge directBridge,
         SelfUpdater updater,
         ILogger<AgentWorker> logger)
     {
@@ -41,6 +48,7 @@ public sealed class AgentWorker : BackgroundService
         _relay = relay;
         _jobs = jobs;
         _offboarding = offboarding;
+        _directBridge = directBridge;
         _updater = updater;
         _logger = logger;
     }
@@ -52,6 +60,8 @@ public sealed class AgentWorker : BackgroundService
             AgentInfo.Version, AgentProtocol.CurrentRid(), _config.RouterUrl, _config.ResolvedDataDirectory);
 
         await _relay.RecoverAsync(stoppingToken);
+        _ = RunDisconnectedWatchdogAsync(stoppingToken);
+        _ = ProcessDirectRequestsAsync(stoppingToken);
 
         var backoff = TimeSpan.FromSeconds(2);
         while (!stoppingToken.IsCancellationRequested)
@@ -99,8 +109,24 @@ public sealed class AgentWorker : BackgroundService
                 backoff = TimeSpan.FromSeconds(2);
                 continue;
             }
-            try { await Task.Delay(backoff, stoppingToken); }
-            catch (OperationCanceledException) { break; }
+            using (var delayCts = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken))
+            {
+                _backoffCts = delayCts;
+                try { await Task.Delay(backoff, delayCts.Token); }
+                catch (OperationCanceledException)
+                {
+                    if (stoppingToken.IsCancellationRequested) break;
+                    if (delayCts.IsCancellationRequested)
+                    {
+                        backoff = TimeSpan.FromSeconds(2);
+                        continue;
+                    }
+                }
+                finally
+                {
+                    if (ReferenceEquals(_backoffCts, delayCts)) _backoffCts = null;
+                }
+            }
             backoff = TimeSpan.FromSeconds(Math.Min(backoff.TotalSeconds * 2, 30));
         }
     }
@@ -153,6 +179,7 @@ public sealed class AgentWorker : BackgroundService
         uri.Scheme = uri.Scheme == Uri.UriSchemeHttps ? "wss" : "ws";
 
         using var connectionCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        _session.TrackConnect(connectionCts);
         try
         {
             await socket.ConnectAsync(uri.Uri, connectionCts.Token);
@@ -186,6 +213,10 @@ public sealed class AgentWorker : BackgroundService
             Wrappers = _relay.Snapshot(),
             ActiveJobs = _jobs.ActiveJobIds(),
             SupportsHandoff = true,
+            UnloadedWhileDisconnected = _unloadedByWatchdog.Keys.ToList(),
+            DisconnectedModelUnloadMinutes = _config.DisconnectedModelUnloadMinutes,
+            DirectPort = _config.DirectPort > 0 ? _config.DirectPort : null,
+            DirectToken = _config.DirectToken,
         }, ct);
 
         Task? statusLoop = null;
@@ -227,6 +258,8 @@ public sealed class AgentWorker : BackgroundService
                     }
                     _logger.LogInformation("Router welcomed this agent as '{Name}' ({Router}).", welcome.Name,
                         string.IsNullOrWhiteSpace(welcome.RouterName) ? _config.RouterUrl : welcome.RouterName);
+                    _unloadedByWatchdog.Clear();
+                    await FlushOfflineUnloadLogAsync(ct);
                     await _session.FlushCompletionsAsync(ct);
                     statusLoop ??= RunStatusLoopAsync(TimeSpan.FromSeconds(Math.Max(5, welcome.StatusIntervalSeconds)), connectionCts.Token);
                     continue;
@@ -420,7 +453,7 @@ public sealed class AgentWorker : BackgroundService
             _jobs.ResumeJobs();
             _session.ResetForRouterChange();
             _skipBackoff = true;
-            _session.RequestReconnect();
+            RequestImmediateReconnect();
             _logger.LogInformation("Moved node to {Target} ({Url}).", targetName, targetUrl);
         }
         catch (Exception ex) when (!ct.IsCancellationRequested)
@@ -651,6 +684,106 @@ public sealed class AgentWorker : BackgroundService
         {
             _logger.LogWarning(ex, "Could not send detach notice to old router.");
         }
+    }
+
+    private void RequestImmediateReconnect()
+    {
+        _session.RequestReconnect();
+        try { _backoffCts?.Cancel(); } catch (ObjectDisposedException) { }
+    }
+
+    /// <summary>Processes takeover requests received directly on the LAN while the old main is unreachable.</summary>
+    private async Task ProcessDirectRequestsAsync(CancellationToken ct)
+    {
+        try
+        {
+            await foreach (var code in _directBridge.ReadAllAsync(ct))
+            {
+                _logger.LogInformation("Processing direct router takeover request.");
+                await HandleHandoffRequestAsync(code, null, ct);
+            }
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Direct takeover listener processing stopped unexpectedly.");
+        }
+    }
+
+    /// <summary>
+    /// Locally stops model servers/wrappers when the agent has had no router connection for the
+    /// configured number of minutes. A reconnect cancels the pending unload; model files stay on disk.
+    /// </summary>
+    private async Task RunDisconnectedWatchdogAsync(CancellationToken ct)
+    {
+        DateTimeOffset? disconnectedSince = null;
+        try
+        {
+            while (!ct.IsCancellationRequested)
+            {
+                try
+                {
+                    var timeoutMinutes = _config.DisconnectedModelUnloadMinutes;
+                    var timeout = timeoutMinutes > 0
+                        ? TimeSpan.FromMinutes(timeoutMinutes)
+                        : TimeSpan.Zero;
+                    if (timeout <= TimeSpan.Zero || _session.IsConnected)
+                    {
+                        disconnectedSince = null;
+                    }
+                    else
+                    {
+                        var wrappers = _relay.Snapshot().Where(w => w.ServerRunning).ToList();
+                        if (wrappers.Count == 0)
+                        {
+                            disconnectedSince = null;
+                        }
+                        else
+                        {
+                            disconnectedSince ??= DateTimeOffset.UtcNow;
+                            if (DateTimeOffset.UtcNow - disconnectedSince.Value >= timeout)
+                            {
+                                foreach (var wrapper in wrappers)
+                                    _unloadedByWatchdog[wrapper.InstanceId] = 0;
+                                var summary = await _offboarding.UnloadModelsAsync(
+                                    $"No contact with main for {timeout.TotalMinutes:0.#} minute(s)", ct);
+                                var message = $"Unloaded {wrappers.Count} local model server(s) after {timeout.TotalMinutes:0.#} minute(s) without contact with the main: {summary.ToDisplayString()}";
+                                lock (_offlineLogLock) _pendingOfflineUnloadLog = message;
+                                _logger.LogWarning("{Message}", message);
+                                disconnectedSince = null;
+                            }
+                        }
+                    }
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                {
+                    break;
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogWarning(ex, "Disconnected model unload check failed; continuing.");
+                }
+
+                try { await Task.Delay(TimeSpan.FromSeconds(2), ct); }
+                catch (OperationCanceledException) { break; }
+            }
+        }
+        finally
+        {
+            disconnectedSince = null;
+        }
+    }
+
+    private async Task FlushOfflineUnloadLogAsync(CancellationToken ct)
+    {
+        string? message;
+        lock (_offlineLogLock)
+        {
+            message = _pendingOfflineUnloadLog;
+            _pendingOfflineUnloadLog = null;
+        }
+        if (!string.IsNullOrWhiteSpace(message))
+            await _session.SendAsync(new AgentLogMessage { Level = "warning", Message = message }, ct);
     }
 
     private async Task RunStatusLoopAsync(TimeSpan interval, CancellationToken ct)

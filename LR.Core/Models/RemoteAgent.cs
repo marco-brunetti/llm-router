@@ -115,6 +115,13 @@ public class RemoteAgent
     [MaxLength(512)]
     public string? HandoffNote { get; set; }
 
+    /// <summary>Agent's LAN direct-takeover listener port, learned from hello (null = none).</summary>
+    public int? DirectPort { get; set; }
+
+    /// <summary>Token required by the agent's direct-takeover listener; retained while the node is standby here.</summary>
+    [MaxLength(128)]
+    public string? DirectToken { get; set; }
+
     /// <summary>The host the router connects to for this agent's backends.</summary>
     [NotMapped]
     public string? EffectiveHost => string.IsNullOrWhiteSpace(HostOverride) ? LastRemoteAddress : HostOverride.Trim();

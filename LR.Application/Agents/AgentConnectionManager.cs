@@ -520,6 +520,12 @@ public sealed class AgentConnectionManager : IRemoteWrapperConnector
         agent.HandoffCompletedAt = null;
         agent.HandoffSummary = null;
         agent.HandoffNote = null;
+        if (hello.DirectPort is > 0)
+            agent.DirectPort = hello.DirectPort;
+        else if (hello.DirectPort == 0)
+            agent.DirectPort = null;
+        if (!string.IsNullOrWhiteSpace(hello.DirectToken))
+            agent.DirectToken = hello.DirectToken;
         _departing.TryRemove(connection.AgentId, out _);
         _standby.TryRemove(connection.AgentId, out _);
         await context.SaveChangesAsync(ct);

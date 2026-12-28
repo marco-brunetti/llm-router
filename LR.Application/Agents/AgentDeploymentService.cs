@@ -708,10 +708,28 @@ public sealed class AgentDeploymentService
         var serverManager = scope.ServiceProvider.GetRequiredService<IServerManager>();
         var servers = await context.ServerInstances.AsNoTracking().Where(s => s.AgentId == agentId).ToListAsync(ct);
         var alive = hello.Wrappers.ToDictionary(w => w.InstanceId);
+        var unloadedByWatchdog = hello.UnloadedWhileDisconnected.ToHashSet();
 
         foreach (var server in servers)
         {
             bool hasWrapper = alive.ContainsKey(server.Id);
+            if (!hasWrapper && unloadedByWatchdog.Contains(server.Id))
+            {
+                var tracked = await context.ServerInstances.FirstOrDefaultAsync(s => s.Id == server.Id, ct);
+                var minutes = hello.DisconnectedModelUnloadMinutes > 0 ? hello.DisconnectedModelUnloadMinutes : 5;
+                if (tracked is not null)
+                {
+                    tracked.Status = ServerStatus.Idle;
+                    tracked.IsHealthy = false;
+                    tracked.Url = null;
+                    tracked.LastErrorMessage = $"Unloaded locally after {minutes:0.#} minutes without contact with the main.";
+                    tracked.LastErrorTime = DateTime.UtcNow;
+                    await context.SaveChangesAsync(ct);
+                }
+                _connections.Log(agentId, "warning",
+                    $"Node unloaded server '{server.Name}' locally after losing contact with the main.");
+                continue;
+            }
             bool believedUp = server.Status is ServerStatus.Running or ServerStatus.Starting or ServerStatus.Reconnecting;
             if (!hasWrapper && !believedUp) continue;
             if (server.Status == ServerStatus.Starting) continue; // a start in flight owns its own outcome

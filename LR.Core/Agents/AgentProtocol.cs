@@ -26,6 +26,8 @@ public static class AgentProtocol
     public const string ClaimBasePath = "/agent/claims";
     public const string DetachNoticePath = "/agent/detach-notice";
     public const string TakeoverRequestPath = "/agent/takeover/request";
+    public const string DirectHandoffPath = "/agent/direct/handoff";
+    public const string DirectTokenHeader = "X-LR-Direct-Token";
 
     public const string AgentIdHeader = "X-LR-Agent-Id";
     public const string ProtocolHeader = "X-LR-Agent-Protocol";
@@ -164,6 +166,12 @@ public sealed class AgentTakeoverRequestResponse
     public string? Message { get; set; }
 }
 
+/// <summary>Body of a direct LAN takeover request to the agent (used when the old main is unreachable).</summary>
+public sealed class AgentDirectHandoffRequest
+{
+    public string HandoffCode { get; set; } = string.Empty;
+}
+
 /// <summary>HTTP notice sent to the previous router when the agent switched from a disconnected process.</summary>
 public sealed class AgentDetachNoticeRequest
 {
@@ -290,6 +298,18 @@ public sealed class AgentHelloMessage : AgentMessage
 
     /// <summary>True for agents that understand busy/approval router handoff and clean offboarding.</summary>
     public bool SupportsHandoff { get; set; }
+
+    /// <summary>Servers the local watchdog unloaded after losing contact with the previous main.</summary>
+    public List<Guid> UnloadedWhileDisconnected { get; set; } = new();
+
+    /// <summary>Configured minutes without main contact before the local watchdog unloads models.</summary>
+    public double DisconnectedModelUnloadMinutes { get; set; }
+
+    /// <summary>Port of the agent's direct takeover listener (null/0 = disabled).</summary>
+    public int? DirectPort { get; set; }
+
+    /// <summary>Token a main must present to the agent's direct takeover listener.</summary>
+    public string? DirectToken { get; set; }
 
     /// <summary>Jobs still running from before a reconnect (progress keeps flowing for these).</summary>
     public List<Guid> ActiveJobs { get; set; } = new();

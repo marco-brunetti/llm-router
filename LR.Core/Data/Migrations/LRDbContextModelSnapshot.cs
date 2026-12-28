@@ -1591,6 +1591,13 @@ namespace LR.Core.Migrations
                         .HasMaxLength(1024)
                         .HasColumnType("TEXT");
 
+                    b.Property<int?>("DirectPort")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("DirectToken")
+                        .HasMaxLength(128)
+                        .HasColumnType("TEXT");
+
                     b.Property<string>("EngineRoot")
                         .HasMaxLength(1024)
                         .HasColumnType("TEXT");

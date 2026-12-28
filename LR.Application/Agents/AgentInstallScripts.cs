@@ -211,6 +211,10 @@ try {
         New-NetFirewallRule -Name 'LRAgentBackends' -DisplayName 'LLM Router agent backends' -Direction Inbound `
             -Protocol TCP -LocalPort ($BackendPorts -split ',') -Action Allow | Out-Null
     }
+    if (-not (Get-NetFirewallRule -Name 'LRAgentDirect' -ErrorAction SilentlyContinue)) {
+        New-NetFirewallRule -Name 'LRAgentDirect' -DisplayName 'LLM Router agent direct takeover' -Direction Inbound `
+            -Protocol TCP -LocalPort 5056 -RemoteAddress '192.168.0.0/16' -Action Allow | Out-Null
+    }
 
     Start-Service -Name $ServiceName
     Write-Host "==> Agent service '$ServiceName' is running."

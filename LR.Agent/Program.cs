@@ -1,4 +1,5 @@
 using System.Reflection;
+using System.Security.Cryptography;
 
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -45,6 +46,14 @@ for (int i = 0; i < args.Length - 1; i++)
     else if (args[i] == "--agent-id" && Guid.TryParse(args[i + 1], out var preferredAgentId)) config.PreferredAgentId = preferredAgentId;
 }
 
+var directTokenGenerated = false;
+if (string.IsNullOrWhiteSpace(config.DirectToken))
+{
+    config.DirectToken = "lrd_" + Convert.ToBase64String(RandomNumberGenerator.GetBytes(32))
+        .TrimEnd('=').Replace('+', '-').Replace('/', '_');
+    directTokenGenerated = true;
+}
+
 // `LR.Agent configure --router-url … --enrollment-token … [--data-dir …]` — used by the install
 // scripts: writes agent.json, keeping an existing install's identity (a reinstall re-enrolls only
 // if the router no longer knows it). If the router URL changes, remember the old router so the
@@ -78,6 +87,8 @@ if (string.IsNullOrWhiteSpace(config.RouterUrl))
 }
 
 Directory.CreateDirectory(config.ResolvedDataDirectory);
+if (directTokenGenerated)
+    config.Save();
 SelfUpdater.CleanupLeftovers();
 
 var builder = Host.CreateApplicationBuilder(args);
@@ -90,7 +101,9 @@ builder.Services.AddSingleton<AgentSession>();
 builder.Services.AddSingleton<WrapperRelay>();
 builder.Services.AddSingleton<JobRunner>();
 builder.Services.AddSingleton<AgentOffboardingService>();
+builder.Services.AddSingleton<AgentDirectBridge>();
 builder.Services.AddSingleton<SelfUpdater>();
+builder.Services.AddHostedService<AgentDirectListener>();
 builder.Services.AddHostedService<AgentWorker>();
 
 await builder.Build().RunAsync();

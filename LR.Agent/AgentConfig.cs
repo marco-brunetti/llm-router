@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
@@ -38,6 +39,15 @@ public sealed class AgentConfig
     /// <summary>Router agent id to enroll into when the router has a pre-seeded node row (self node install).</summary>
     public Guid? PreferredAgentId { get; set; }
 
+    /// <summary>Unload local model servers/GPU work after this many minutes without a router connection; 0 disables.</summary>
+    public double DisconnectedModelUnloadMinutes { get; set; } = 5;
+
+    /// <summary>LAN port for direct takeover requests when the current main is unreachable; 0 disables the listener.</summary>
+    public int DirectPort { get; set; } = 5056;
+
+    /// <summary>Bearer token exchanged with mains allowed to send direct takeover requests.</summary>
+    public string? DirectToken { get; set; }
+
     /// <summary>Where engines, models, wrapper state and logs live. Defaults to <c>data</c> next to the executable.</summary>
     public string? DataDirectory { get; set; }
 
@@ -68,6 +78,11 @@ public sealed class AgentConfig
         if (Environment.GetEnvironmentVariable("LR_AGENT_ROUTER_URL") is { Length: > 0 } url) config.RouterUrl = url;
         if (Environment.GetEnvironmentVariable("LR_AGENT_ENROLLMENT_TOKEN") is { Length: > 0 } token) config.EnrollmentToken = token;
         if (Environment.GetEnvironmentVariable("LR_AGENT_DATA_DIR") is { Length: > 0 } dir) config.DataDirectory = dir;
+        if (double.TryParse(Environment.GetEnvironmentVariable("LR_AGENT_DISCONNECTED_UNLOAD_MINUTES"),
+                NumberStyles.Float, CultureInfo.InvariantCulture, out var unloadMinutes) && unloadMinutes >= 0)
+            config.DisconnectedModelUnloadMinutes = unloadMinutes;
+        if (int.TryParse(Environment.GetEnvironmentVariable("LR_AGENT_DIRECT_PORT"), out var directPort) && directPort >= 0)
+            config.DirectPort = directPort;
         return config;
     }
 

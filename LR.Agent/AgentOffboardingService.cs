@@ -70,6 +70,41 @@ public sealed class AgentOffboardingService
         }
     }
 
+    /// <summary>
+    /// Stops local model servers/wrappers and verifies GPU release without cancelling unrelated
+    /// background jobs. Used by the offline watchdog when the main has been unreachable too long.
+    /// </summary>
+    public async Task<AgentCleanupSummary> UnloadModelsAsync(string reason, CancellationToken ct = default)
+    {
+        await _gate.WaitAsync(ct);
+        try
+        {
+            _logger.LogWarning("Unloading local models: {Reason}", reason);
+            var gpuBefore = await ReadGpuUsedMbAsync(ct);
+            var (servers, wrappers, forced) = await _relay.StopAllAsync(TimeSpan.FromSeconds(25), ct);
+            if (gpuBefore is not null)
+                await Task.Delay(TimeSpan.FromMilliseconds(750), ct);
+            var gpuAfter = await ReadGpuUsedMbAsync(CancellationToken.None);
+            var summary = new AgentCleanupSummary
+            {
+                ServersStopped = servers,
+                WrappersStopped = wrappers,
+                JobsCancelled = 0,
+                ProcessesForcedKilled = forced,
+                GpuChecked = gpuBefore is not null || gpuAfter is not null,
+                GpuMemoryUsedBeforeMb = gpuBefore,
+                GpuMemoryUsedAfterMb = gpuAfter,
+                CompletedAtUtc = DateTime.UtcNow,
+            };
+            _logger.LogWarning("Local model unload complete: {Summary}", summary.ToDisplayString());
+            return summary;
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
     /// <summary>Total GPU memory currently used across NVIDIA GPUs, in MB; null when nvidia-smi is unavailable.</summary>
     private static async Task<long?> ReadGpuUsedMbAsync(CancellationToken ct)
     {

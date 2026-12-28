@@ -1,3 +1,5 @@
+using System.Text.Json;
+
 using LR.Core.Agents;
 using LR.Core.Models;
 using LR.Core.Wrapper;
@@ -163,6 +165,34 @@ public class AgentProtocolTests
             })));
         Assert.Equal("Home main", detached.TargetRouterName);
         Assert.Equal(2, detached.Summary.ServersStopped);
+    }
+
+    [Fact]
+    public void HelloAdvertisesDirectEndpointAndWatchdogUnloads()
+    {
+        var unloaded = Guid.NewGuid();
+        var hello = Assert.IsType<AgentHelloMessage>(AgentProtocol.Deserialize(AgentProtocol.Serialize(
+            new AgentHelloMessage
+            {
+                DirectPort = 5056,
+                DirectToken = "lrd_secret",
+                UnloadedWhileDisconnected = [unloaded],
+                DisconnectedModelUnloadMinutes = 5,
+            })));
+        Assert.Equal(5056, hello.DirectPort);
+        Assert.Equal("lrd_secret", hello.DirectToken);
+        Assert.Equal([unloaded], hello.UnloadedWhileDisconnected);
+        Assert.Equal(5, hello.DisconnectedModelUnloadMinutes);
+    }
+
+    [Fact]
+    public void DirectHandoffRequestRoundTrips()
+    {
+        var request = JsonSerializer.Deserialize<AgentDirectHandoffRequest>(
+            JsonSerializer.Serialize(new AgentDirectHandoffRequest { HandoffCode = "lrh_abc" },
+                AgentProtocol.JsonOptions),
+            AgentProtocol.JsonOptions);
+        Assert.Equal("lrh_abc", request?.HandoffCode);
     }
 
     [Fact]

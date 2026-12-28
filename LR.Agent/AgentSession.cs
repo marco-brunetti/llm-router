@@ -28,10 +28,14 @@ public sealed class AgentSession
     public string? HuggingFaceToken { get; set; }
     public string? GitHubToken { get; set; }
 
+    /// <summary>Lets an in-progress ConnectAsync be cancelled when a direct handoff changes the router.</summary>
+    public void TrackConnect(CancellationTokenSource reconnectCts) => _reconnectCts = reconnectCts;
+
     public void Attach(WebSocket socket, CancellationTokenSource? reconnectCts = null)
     {
         _socket = socket;
-        _reconnectCts = reconnectCts;
+        if (reconnectCts is not null)
+            _reconnectCts = reconnectCts;
     }
 
     public void Detach()
