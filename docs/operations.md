@@ -86,6 +86,27 @@ Playground media retention/size are environment variables, not appsettings:
 `LR_PLAYGROUND_MEDIA_RETENTION_DAYS` (default 7) and `LR_PLAYGROUND_MEDIA_MAX_BYTES` (default
 4 GiB). See [playground.md](playground.md).
 
+## Benchmark registry
+
+The **Benchmarks** page (`/Features/Benchmarks/Index`) and **Evaluate** page
+(`/Features/Benchmarks/Evaluate?case=<evaluation-id>&rater=<rater>`) read a file-based registry
+owned by the parent `ai-balancer` repository (`benchmarks/`):
+
+- Discovery: `BenchmarkRegistry:RootPath` in `appsettings.json` → env `LR_BENCHMARK_ROOT` → walk
+  up from the app base directory looking for a directory containing `benchmarks/cases`.
+- Artifact root: `BenchmarkRegistry:ArtifactRoot` → env `LR_BENCHMARK_ARTIFACT_ROOT` →
+  `<benchmark-root>/artifacts`. Promoted Playground media is copied there; samples and ratings are
+  append-only (ratings are `evaluations/<id>/ratings/<rater>.jsonl`).
+- The profile panel on **Presets → Edit** matches profiles by preset name
+  (`GetProfileForPreset`); profiles are canonical files in git, not editable in the dashboard.
+- Workflow: label Playground runs with a quality case/subject (`bench/<case>/<subject>`), click
+  **Promote** on saved media runs in **Playground → History**, then rate blind A/B pairs on the
+  Evaluate page. Win rates use Wilson 95% intervals and Bradley–Terry scores.
+- If the registry directory is missing/unavailable, the pages show an empty/warning state; Preset
+  Edit and Playground History keep working. Registry APIs live under `/api/benchmarks/*` (see
+  [api.md](api.md)). Profiles, cases and performance runs are canonical files in the parent repo;
+  the dashboard only reads them and appends promoted samples/ratings.
+
 Health, metrics, auth and API routes: [api.md](api.md). Engines and preset settings:
 [engines.md](engines.md).
 

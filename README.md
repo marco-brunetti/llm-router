@@ -15,7 +15,7 @@ listener (when `Gateway:RoutingPort` is split from `Gateway:Port`) defaults to p
 
 ```mermaid
 flowchart TB
-    UI["Razor Pages dashboard · 5053<br/>Presets/Models · Playground · Nodes · Monitoring · Settings<br/>/health · /metrics"]
+    UI["Razor Pages dashboard · 5053<br/>Presets/Models · Playground · Nodes · Monitoring · Benchmarks · Settings<br/>/health · /metrics"]
     Gateway["Gateway · 5054<br/>/v1/* · /api/* (Ollama) · /health"]
     Routing["Routing engine<br/>priority · replicas · fallback · queue · memory groups"]
     Services["Server / preset / model-library managers<br/>SQLite (data/lr.db)"]
@@ -81,9 +81,17 @@ The sidebar contains these current pages:
 - **Playground** — unified multimodal workspace with mode tabs driven by the selected preset:
   **Chat** (incl. vision), **Music**, **Speech**, **Transcribe**, **Audio → Audio**, and
   **Image / Video**. Includes uploads, streaming audio playback, generated-media storage/download,
-  Chat benchmark runs and **History**. See [`docs/playground.md`](docs/playground.md).
+  Chat benchmark runs and **History** (with **Promote** for saved media runs). Benchmark case/subject
+  selectors label runs `bench/<case>/<subject>` for promotion into the registry.
+  See [`docs/playground.md`](docs/playground.md).
 - **Monitoring** — **Charts** (prompt/generation throughput, context usage, latency, token
   breakdown) and **Requests** (filterable request log with per-request detail).
+- **Benchmarks** — file-based benchmark registry under the parent repo's `benchmarks/` directory
+  (`BenchmarkRegistry:RootPath` / `LR_BENCHMARK_ROOT`): profile cards (also shown on Presets Edit),
+  quality cases, performance runs, and blind A/B listening evaluations at
+  `/Features/Benchmarks/Evaluate` with ratings and win-rate/Wilson-CI/Bradley–Terry summaries.
+  Empty/error state when the registry directory is unavailable. See [`docs/api.md`](docs/api.md)
+  and [`docs/operations.md`](docs/operations.md).
 - **API Keys** — create model-scoped or all-model keys, enable/disable, regenerate, delete and
   inspect per-key usage.
 - **Settings** — Display preferences (theme/timestamp zone in the browser), Request Logging

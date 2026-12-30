@@ -1,5 +1,6 @@
 using LR.Core.Interfaces;
 using LR.Core.Models;
+using LR.Core.Models.Benchmarks;
 using LR.Core.Services;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
@@ -12,6 +13,7 @@ public class PresetEditModel : PageModel, IPresetFormPageModel
     private readonly IServerManager _serverManager;
     private readonly IModelLibrary _modelLibrary;
     private readonly IChatTemplateVariableExtractor _templateVariableExtractor;
+    private readonly IBenchmarkRegistryService _benchmarkRegistry;
 
     [BindProperty]
     public PresetViewModel ViewModel { get; set; } = new();
@@ -22,12 +24,16 @@ public class PresetEditModel : PageModel, IPresetFormPageModel
     public IReadOnlyList<ModelPreset> FallbackCandidates { get; set; } = new List<ModelPreset>();
     public IReadOnlyList<ChatTemplateVariable> DetectedTemplateVariables { get; set; } = Array.Empty<ChatTemplateVariable>();
 
-    public PresetEditModel(IPresetManager presetManager, IServerManager serverManager, IModelLibrary modelLibrary, IChatTemplateVariableExtractor templateVariableExtractor)
+    /// <summary>Optional benchmark profile matching this preset's name (null when none exists).</summary>
+    public BenchmarkProfileInfo? BenchmarkProfile { get; set; }
+
+    public PresetEditModel(IPresetManager presetManager, IServerManager serverManager, IModelLibrary modelLibrary, IChatTemplateVariableExtractor templateVariableExtractor, IBenchmarkRegistryService benchmarkRegistry)
     {
         _presetManager = presetManager;
         _serverManager = serverManager;
         _modelLibrary = modelLibrary;
         _templateVariableExtractor = templateVariableExtractor;
+        _benchmarkRegistry = benchmarkRegistry;
     }
 
     public async Task<IActionResult> OnGetAsync([FromQuery] Guid Id)
@@ -43,8 +49,23 @@ public class PresetEditModel : PageModel, IPresetFormPageModel
         MmprojCandidates = Models.Where(m => ModelKindClassifier.Classify(m) == ModelType.Projector).ToList();
         PresetViewModelMapper.ToViewModel(preset, ViewModel);
         DetectedTemplateVariables = _templateVariableExtractor.Extract(preset.GgufChatTemplate);
+        BenchmarkProfile = LoadBenchmarkProfile(preset.Name);
 
         return Page();
+    }
+
+    private BenchmarkProfileInfo? LoadBenchmarkProfile(string? presetName)
+    {
+        try
+        {
+            return _benchmarkRegistry.GetProfileForPreset(presetName);
+        }
+        catch
+        {
+            // The registry is file-backed and optional; a broken/unavailable registry must
+            // never block editing a preset.
+            return null;
+        }
     }
 
     /// <summary>
@@ -96,6 +117,7 @@ public class PresetEditModel : PageModel, IPresetFormPageModel
             FallbackCandidates = _presetManager.GetAllPresets().Where(p => p.Id != Id).ToList();
             Models = await _modelLibrary.GetAllAsync();
             MmprojCandidates = Models.Where(m => ModelKindClassifier.Classify(m) == ModelType.Projector).ToList();
+            BenchmarkProfile = LoadBenchmarkProfile(ViewModel.Name);
             return Page();
         }
 

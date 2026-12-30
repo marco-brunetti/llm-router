@@ -1,0 +1,462 @@
+@page
+@using System.Globalization
+@using LR.Core.Models.Benchmarks
+@model LR.Application.Pages.Features.Benchmarks.IndexModel
+@{
+    ViewData["Title"] = "Benchmarks";
+    var overview = Model.Overview;
+}
+@functions {
+    static string FormatMetric(double? value)
+        => value is null ? "—" : value.Value.ToString("0.###", CultureInfo.InvariantCulture);
+
+    static string FormatPct(double? value)
+        => value is null ? "—" : (value.Value * 100).ToString("0.0", CultureInfo.InvariantCulture) + "%";
+
+    static string FormatCi(double? low, double? high)
+        => low is null || high is null ? "—" : $"{FormatPct(low)}–{FormatPct(high)}";
+
+    static string FormatBt(double? value)
+        => value is null ? "—" : value.Value.ToString("0.###", CultureInfo.InvariantCulture);
+}
+
+<div class="max-w-7xl mx-auto px-4 py-2 space-y-8">
+    <div class="flex flex-wrap items-end justify-between gap-3">
+        <div>
+            <h1 class="text-3xl font-bold text-neon-cyan flex items-center gap-3"><span aria-hidden="true">📊</span> Benchmarks</h1>
+            <p class="text-sm text-text-secondary mt-1">File-based benchmark registry: model/preset profiles, quality cases, performance runs and blind listening evaluations.</p>
+        </div>
+        @if (!string.IsNullOrWhiteSpace(overview.RootPath))
+        {
+            <span class="text-xs font-mono text-text-secondary truncate max-w-full" title="Benchmark registry root: @overview.RootPath">root: @overview.RootPath</span>
+        }
+    </div>
+
+    @if (!overview.Available)
+    {
+        <div class="bg-amber-500/10 border border-amber-500/30 rounded-xl p-5 space-y-2" role="alert">
+            <h2 class="text-base font-semibold text-amber-400">Benchmark registry unavailable</h2>
+            <p class="text-sm text-text-secondary">@(overview.Warning ?? "The benchmark registry directory was not found.")</p>
+            <p class="text-xs text-text-secondary">
+                Set <code class="font-mono">BenchmarkRegistry:RootPath</code> or <code class="font-mono">LR_BENCHMARK_ROOT</code>, or run the router from a tree that contains <code class="font-mono">benchmarks/cases</code>.
+            </p>
+        </div>
+    }
+    else
+    {
+        <!-- ==================== PROFILES ==================== -->
+        <section aria-labelledby="profilesHeading" class="space-y-3">
+            <div class="flex items-baseline justify-between gap-3">
+                <h2 id="profilesHeading" class="text-xl font-semibold text-neon-cyan">Profiles <span class="text-sm font-normal text-text-secondary">(@overview.Profiles.Count)</span></h2>
+            </div>
+            @if (overview.Profiles.Count == 0)
+            {
+                <div class="bg-cyber-card rounded-xl border border-gray-700/30 p-5 text-sm text-text-secondary">No benchmark profiles yet.</div>
+            }
+            else
+            {
+                <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                    @foreach (var profile in overview.Profiles)
+                    {
+                        <article class="bg-cyber-card rounded-xl border border-gray-700/30 p-5 space-y-3">
+                            <div class="flex flex-wrap items-start justify-between gap-2">
+                                <div class="min-w-0">
+                                    <h3 class="text-lg font-semibold text-text-primary">@profile.Title</h3>
+                                    <p class="text-xs font-mono text-text-secondary">@profile.Id</p>
+                                </div>
+                                <div class="flex flex-wrap gap-1.5 text-[11px]">
+                                    @if (!string.IsNullOrWhiteSpace(profile.Status))
+                                    {
+                                        <span class="px-2 py-0.5 rounded border border-tint-cyan text-neon-cyan">@profile.Status</span>
+                                    }
+                                    @if (!string.IsNullOrWhiteSpace(profile.License))
+                                    {
+                                        <span class="px-2 py-0.5 rounded border border-gray-700/50 text-text-secondary">License: @profile.License</span>
+                                    }
+                                    @if (!string.IsNullOrWhiteSpace(profile.CommercialUse))
+                                    {
+                                        <span class="px-2 py-0.5 rounded border border-gray-700/50 text-text-secondary">Commercial: @profile.CommercialUse</span>
+                                    }
+                                </div>
+                            </div>
+
+                            @if (!string.IsNullOrWhiteSpace(profile.Summary))
+                            {
+                                <p class="text-sm text-text-secondary">@profile.Summary</p>
+                            }
+
+                            @if (profile.Presets.Count > 0)
+                            {
+                                <div>
+                                    <p class="text-[11px] font-semibold uppercase tracking-wider text-text-secondary mb-1">Presets</p>
+                                    <div class="flex flex-wrap gap-1.5">
+                                        @foreach (var preset in profile.Presets)
+                                        {
+                                            <span class="text-[11px] font-mono px-1.5 py-0.5 rounded bg-gray-800/40 border border-gray-700/40 text-text-primary">@preset</span>
+                                        }
+                                    </div>
+                                </div>
+                            }
+
+                            @if (profile.Models.Count > 0)
+                            {
+                                <div>
+                                    <p class="text-[11px] font-semibold uppercase tracking-wider text-text-secondary mb-1">Models</p>
+                                    <div class="flex flex-wrap gap-1.5">
+                                        @foreach (var modelId in profile.Models)
+                                        {
+                                            <span class="text-[11px] font-mono px-1.5 py-0.5 rounded bg-gray-800/40 border border-gray-700/40 text-text-primary">@modelId</span>
+                                        }
+                                    </div>
+                                </div>
+                            }
+
+                            @if (profile.Engines.Count > 0)
+                            {
+                                <div class="flex flex-wrap items-center gap-1.5 text-[11px]">
+                                    <span class="font-semibold uppercase tracking-wider text-text-secondary">Engines:</span>
+                                    @foreach (var engine in profile.Engines)
+                                    {
+                                        <span class="px-1.5 py-0.5 rounded bg-gray-800/40 border border-gray-700/40 text-text-secondary">@engine</span>
+                                    }
+                                </div>
+                            }
+
+                            @if (profile.RecommendedFor.Count > 0)
+                            {
+                                <div>
+                                    <p class="text-xs font-semibold text-neon-green">Recommended for</p>
+                                    <ul class="list-disc list-inside text-xs text-text-secondary space-y-0.5">
+                                        @foreach (var item in profile.RecommendedFor)
+                                        {
+                                            <li>@item</li>
+                                        }
+                                    </ul>
+                                </div>
+                            }
+
+                            @if (profile.AvoidFor.Count > 0)
+                            {
+                                <div>
+                                    <p class="text-xs font-semibold text-amber-400">Avoid for</p>
+                                    <ul class="list-disc list-inside text-xs text-text-secondary space-y-0.5">
+                                        @foreach (var item in profile.AvoidFor)
+                                        {
+                                            <li>@item</li>
+                                        }
+                                    </ul>
+                                </div>
+                            }
+
+                            @if (profile.KnownIssues.Count > 0)
+                            {
+                                <div>
+                                    <p class="text-xs font-semibold text-neon-red">Known issues</p>
+                                    <ul class="list-disc list-inside text-xs text-text-secondary space-y-0.5">
+                                        @foreach (var item in profile.KnownIssues)
+                                        {
+                                            <li>@item</li>
+                                        }
+                                    </ul>
+                                </div>
+                            }
+
+                            @if (!string.IsNullOrWhiteSpace(profile.Notes))
+                            {
+                                <div>
+                                    <p class="text-xs font-semibold text-text-secondary mb-1">Notes</p>
+                                    <div class="text-xs text-text-secondary whitespace-pre-wrap break-words rounded-lg border border-gray-700/30 bg-gray-800/10 p-2.5">@profile.Notes</div>
+                                </div>
+                            }
+
+                            <div class="flex flex-wrap items-center justify-between gap-2 pt-1">
+                                <div class="flex flex-wrap gap-2">
+                                    @foreach (var evalId in profile.EvaluationIds.Where(id => !string.IsNullOrWhiteSpace(id)))
+                                    {
+                                        <a href="/Features/Benchmarks/Evaluate?case=@Uri.EscapeDataString(evalId)&rater=marco"
+                                           class="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-medium tint-cyan text-neon-cyan border border-tint-cyan hover:tint-cyan-20 transition-colors">
+                                            Start blind listening: @evalId
+                                        </a>
+                                    }
+                                </div>
+                                @if (!string.IsNullOrWhiteSpace(profile.Updated))
+                                {
+                                    <span class="text-[11px] text-text-secondary">Updated @profile.Updated</span>
+                                }
+                            </div>
+                        </article>
+                    }
+                </div>
+            }
+        </section>
+
+        <!-- ==================== CASES ==================== -->
+        <section aria-labelledby="casesHeading" class="space-y-3">
+            <h2 id="casesHeading" class="text-xl font-semibold text-neon-cyan">Cases <span class="text-sm font-normal text-text-secondary">(@overview.Cases.Count)</span></h2>
+            @if (overview.Cases.Count == 0)
+            {
+                <div class="bg-cyber-card rounded-xl border border-gray-700/30 p-5 text-sm text-text-secondary">No benchmark cases found.</div>
+            }
+            else
+            {
+                <div class="grid grid-cols-1 gap-4">
+                    @foreach (var c in overview.Cases)
+                    {
+                        <article class="bg-cyber-card rounded-xl border border-gray-700/30 p-5 space-y-2">
+                            <div class="flex flex-wrap items-start justify-between gap-2">
+                                <div>
+                                    <h3 class="text-base font-semibold text-text-primary">@c.Title</h3>
+                                    <p class="text-xs font-mono text-text-secondary">@c.Id</p>
+                                </div>
+                                <div class="flex flex-wrap gap-1.5 text-[11px]">
+                                    <span class="px-2 py-0.5 rounded border border-tint-cyan text-neon-cyan">@c.Kind</span>
+                                    @if (!string.IsNullOrWhiteSpace(c.Modality))
+                                    {
+                                        <span class="px-2 py-0.5 rounded border border-gray-700/50 text-text-secondary">@c.Modality</span>
+                                    }
+                                    @if (!string.IsNullOrWhiteSpace(c.Task))
+                                    {
+                                        <span class="px-2 py-0.5 rounded border border-gray-700/50 text-text-secondary">@c.Task</span>
+                                    }
+                                </div>
+                            </div>
+                            @if (!string.IsNullOrWhiteSpace(c.Description))
+                            {
+                                <p class="text-sm text-text-secondary">@c.Description</p>
+                            }
+                            @if (c.Subjects.Count > 0)
+                            {
+                                <div>
+                                    <p class="text-[11px] font-semibold uppercase tracking-wider text-text-secondary mb-1">Subjects (@c.Subjects.Count)</p>
+                                    <ul class="space-y-0.5 text-xs text-text-primary">
+                                        @foreach (var s in c.Subjects)
+                                        {
+                                            <li><span class="font-mono text-text-secondary">@s.Id</span> — @s.Label</li>
+                                        }
+                                    </ul>
+                                </div>
+                            }
+                            @if (string.Equals(c.Kind, "quality", StringComparison.OrdinalIgnoreCase))
+                            {
+                                <div>
+                                    <a href="/Features/Benchmarks/Evaluate?case=@Uri.EscapeDataString(c.Id)&rater=marco"
+                                       class="inline-flex items-center gap-1.5 text-xs text-neon-cyan hover:underline">Start blind listening →</a>
+                                </div>
+                            }
+                        </article>
+                    }
+                </div>
+            }
+        </section>
+
+        <!-- ==================== PERFORMANCE RUNS ==================== -->
+        <section aria-labelledby="runsHeading" class="space-y-3">
+            <h2 id="runsHeading" class="text-xl font-semibold text-neon-cyan">Performance runs <span class="text-sm font-normal text-text-secondary">(@overview.Runs.Count)</span></h2>
+            @if (overview.Runs.Count == 0)
+            {
+                <div class="bg-cyber-card rounded-xl border border-gray-700/30 p-5 text-sm text-text-secondary">No performance runs in the benchmark registry.</div>
+            }
+            else
+            {
+                <div class="bg-cyber-card rounded-xl border border-gray-700/30 overflow-hidden">
+                    <div class="overflow-x-auto">
+                        <table class="w-full text-sm">
+                            <thead>
+                                <tr class="border-b border-gray-700/50 bg-gray-800/30">
+                                    <th class="px-3 py-2 text-left text-text-secondary font-medium whitespace-nowrap">Run</th>
+                                    <th class="px-3 py-2 text-left text-text-secondary font-medium whitespace-nowrap">Status</th>
+                                    <th class="px-3 py-2 text-left text-text-secondary font-medium whitespace-nowrap">Case</th>
+                                    <th class="px-3 py-2 text-left text-text-secondary font-medium whitespace-nowrap">Model</th>
+                                    <th class="px-3 py-2 text-left text-text-secondary font-medium whitespace-nowrap">Engine</th>
+                                    <th class="px-3 py-2 text-left text-text-secondary font-medium whitespace-nowrap">Timestamp</th>
+                                    <th class="px-3 py-2 text-right text-text-secondary font-medium whitespace-nowrap">Tests</th>
+                                    <th class="px-3 py-2 text-left text-text-secondary font-medium whitespace-nowrap">Metrics</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                @foreach (var r in overview.Runs)
+                                {
+                                    <tr class="border-b border-gray-700/20 align-top">
+                                        <td class="px-3 py-2 font-mono text-xs text-text-primary break-all" title="@r.RunId">@r.RunId</td>
+                                        <td class="px-3 py-2 whitespace-nowrap">
+                                            <span class="@(string.Equals(r.Status, "completed", StringComparison.OrdinalIgnoreCase) || string.Equals(r.Status, "ok", StringComparison.OrdinalIgnoreCase) || string.Equals(r.Status, "passed", StringComparison.OrdinalIgnoreCase) ? "text-neon-green" : "text-text-secondary")">@r.Status</span>
+                                        </td>
+                                        <td class="px-3 py-2 text-xs text-text-secondary break-all">@r.CaseId</td>
+                                        <td class="px-3 py-2 text-xs text-text-primary break-all">@r.ModelId</td>
+                                        <td class="px-3 py-2 text-xs text-text-secondary whitespace-nowrap">
+                                            @r.Engine
+                                            @if (!string.IsNullOrWhiteSpace(r.EngineVersion))
+                                            {
+                                                <span class="block font-mono text-[11px]">@r.EngineVersion</span>
+                                            }
+                                        </td>
+                                        <td class="px-3 py-2 text-xs text-text-secondary whitespace-nowrap">
+                                            @if (!string.IsNullOrWhiteSpace(r.TimestampUtc) && DateTimeOffset.TryParse(r.TimestampUtc, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var ts))
+                                            {
+                                                @Html.Timestamp(ts, "datetime")
+                                            }
+                                            else if (!string.IsNullOrWhiteSpace(r.TimestampUtc))
+                                            {
+                                                <span class="font-mono">@r.TimestampUtc</span>
+                                            }
+                                            else
+                                            {
+                                                <span>—</span>
+                                            }
+                                        </td>
+                                        <td class="px-3 py-2 text-right font-mono text-text-primary">@r.TestCount</td>
+                                        <td class="px-3 py-2">
+                                            @if (r.Metrics.Count == 0)
+                                            {
+                                                <span class="text-xs text-text-secondary">—</span>
+                                            }
+                                            else
+                                            {
+                                                <div class="space-y-0.5 text-xs font-mono text-text-secondary max-h-40 overflow-y-auto pr-1">
+                                                    @foreach (var m in r.Metrics)
+                                                    {
+                                                        <div><span class="text-text-primary">@m.Test</span> · @m.Metric: <span class="text-neon-cyan">@FormatMetric(m.Value)</span></div>
+                                                    }
+                                                </div>
+                                            }
+                                        </td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            }
+        </section>
+
+        <!-- ==================== EVALUATIONS ==================== -->
+        <section aria-labelledby="evaluationsHeading" class="space-y-3">
+            <h2 id="evaluationsHeading" class="text-xl font-semibold text-neon-cyan">Evaluations <span class="text-sm font-normal text-text-secondary">(@overview.Evaluations.Count)</span></h2>
+            @if (overview.Evaluations.Count == 0)
+            {
+                <div class="bg-cyber-card rounded-xl border border-gray-700/30 p-5 text-sm text-text-secondary">No quality evaluations found.</div>
+            }
+            else
+            {
+                <div class="space-y-4">
+                    @foreach (var ev in overview.Evaluations)
+                    {
+                        var summary = ev.Summary;
+                        var contenders = summary is null
+                            ? new List<string>()
+                            : summary.Criteria.SelectMany(c => c.Contenders).Select(c => c.Preset).Where(p => !string.IsNullOrWhiteSpace(p)).Distinct().ToList();
+                        <article class="bg-cyber-card rounded-xl border border-gray-700/30 p-5 space-y-4">
+                            <div class="flex flex-wrap items-start justify-between gap-3">
+                                <div class="min-w-0">
+                                    <h3 class="text-lg font-semibold text-text-primary">@ev.Title</h3>
+                                    <p class="text-xs font-mono text-text-secondary">@ev.Id</p>
+                                    @if (!string.IsNullOrWhiteSpace(ev.Description))
+                                    {
+                                        <p class="text-sm text-text-secondary mt-1">@ev.Description</p>
+                                    }
+                                </div>
+                                <a href="/Features/Benchmarks/Evaluate?case=@Uri.EscapeDataString(ev.Id)&rater=marco"
+                                   class="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg text-sm font-medium tint-cyan-20 text-neon-cyan border border-neon-cyan hover:tint-cyan-30 transition-colors whitespace-nowrap">
+                                    Start blind listening
+                                </a>
+                            </div>
+
+                            <dl class="flex flex-wrap gap-x-5 gap-y-1 text-xs">
+                                <div class="flex gap-1.5"><dt class="text-text-secondary">Subjects</dt><dd class="font-mono text-text-primary">@ev.SubjectCount</dd></div>
+                                <div class="flex gap-1.5"><dt class="text-text-secondary">Samples</dt><dd class="font-mono text-text-primary">@ev.SampleCount</dd></div>
+                                <div class="flex gap-1.5"><dt class="text-text-secondary">Pairs</dt><dd class="font-mono text-text-primary">@ev.PairCount</dd></div>
+                                <div class="flex gap-1.5"><dt class="text-text-secondary">Ratings</dt><dd class="font-mono text-text-primary">@ev.RatingCount</dd></div>
+                                <div class="flex gap-1.5"><dt class="text-text-secondary">Raters</dt><dd class="font-mono text-text-primary">@ev.RaterCount</dd></div>
+                                @if (!string.IsNullOrWhiteSpace(ev.LastRatingUtc))
+                                {
+                                    <div class="flex gap-1.5 items-baseline">
+                                        <dt class="text-text-secondary">Last rating</dt>
+                                        <dd class="font-mono text-text-primary">
+                                            @if (DateTimeOffset.TryParse(ev.LastRatingUtc, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var lastTs))
+                                            {
+                                                @Html.Timestamp(lastTs, "datetime")
+                                            }
+                                            else
+                                            {
+                                                @ev.LastRatingUtc
+                                            }
+                                        </dd>
+                                    </div>
+                                }
+                            </dl>
+
+                            @if (contenders.Count > 0)
+                            {
+                                <div>
+                                    <p class="text-[11px] font-semibold uppercase tracking-wider text-text-secondary mb-1">Contenders</p>
+                                    <div class="flex flex-wrap gap-1.5">
+                                        @foreach (var preset in contenders)
+                                        {
+                                            <span class="text-[11px] font-mono px-1.5 py-0.5 rounded bg-gray-800/40 border border-gray-700/40 text-text-primary">@preset</span>
+                                        }
+                                    </div>
+                                </div>
+                            }
+
+                            @if (summary is null || summary.Criteria.Count == 0 || summary.RatingCount == 0)
+                            {
+                                <p class="text-xs text-text-secondary">No ratings yet. Promote at least two runs for the same subject and start blind listening.</p>
+                            }
+                            else
+                            {
+                                <div class="space-y-3">
+                                    @foreach (var criterion in summary.Criteria)
+                                    {
+                                        <div class="rounded-lg border border-gray-700/30 overflow-hidden">
+                                            <div class="px-3 py-2 bg-gray-800/30 border-b border-gray-700/30">
+                                                <h4 class="text-sm font-semibold text-text-primary">@criterion.Label <span class="font-mono text-[11px] font-normal text-text-secondary">(@criterion.Id)</span></h4>
+                                            </div>
+                                            @if (criterion.Contenders.Count == 0)
+                                            {
+                                                <p class="px-3 py-2 text-xs text-text-secondary">No ratings recorded for this criterion yet.</p>
+                                            }
+                                            else
+                                            {
+                                                <div class="overflow-x-auto">
+                                                    <table class="w-full text-xs">
+                                                        <thead>
+                                                            <tr class="border-b border-gray-700/30 text-text-secondary">
+                                                                <th class="px-3 py-1.5 text-left font-medium">Contender</th>
+                                                                <th class="px-3 py-1.5 text-right font-medium">Wins</th>
+                                                                <th class="px-3 py-1.5 text-right font-medium">Losses</th>
+                                                                <th class="px-3 py-1.5 text-right font-medium">Ties</th>
+                                                                <th class="px-3 py-1.5 text-right font-medium">Both bad</th>
+                                                                <th class="px-3 py-1.5 text-right font-medium">Win rate</th>
+                                                                <th class="px-3 py-1.5 text-right font-medium">95% CI</th>
+                                                                <th class="px-3 py-1.5 text-right font-medium" title="Bradley–Terry relative strength score">BT</th>
+                                                            </tr>
+                                                        </thead>
+                                                        <tbody>
+                                                            @foreach (var score in criterion.Contenders)
+                                                            {
+                                                                <tr class="border-b border-gray-700/20 last:border-b-0">
+                                                                    <td class="px-3 py-1.5 font-mono text-text-primary break-all">@score.Preset</td>
+                                                                    <td class="px-3 py-1.5 text-right font-mono">@score.Wins</td>
+                                                                    <td class="px-3 py-1.5 text-right font-mono">@score.Losses</td>
+                                                                    <td class="px-3 py-1.5 text-right font-mono">@score.Ties</td>
+                                                                    <td class="px-3 py-1.5 text-right font-mono">@score.BothBad</td>
+                                                                    <td class="px-3 py-1.5 text-right font-mono text-neon-cyan">@FormatPct(score.WinRate)</td>
+                                                                    <td class="px-3 py-1.5 text-right font-mono text-text-secondary">@FormatCi(score.WinRateCiLow, score.WinRateCiHigh)</td>
+                                                                    <td class="px-3 py-1.5 text-right font-mono">@FormatBt(score.BradleyTerry)</td>
+                                                                </tr>
+                                                            }
+                                                        </tbody>
+                                                    </table>
+                                                </div>
+                                            }
+                                        </div>
+                                    }
+                                </div>
+                            }
+                        </article>
+                    }
+                </div>
+            }
+        </section>
+    }
+</div>

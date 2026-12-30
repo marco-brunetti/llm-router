@@ -1,0 +1,752 @@
+@page
+@using LR.Core.Models.Benchmarks
+@model LR.Application.Pages.Features.Benchmarks.EvaluateModel
+@{
+    ViewData["Title"] = Model.SelectedCase is not null ? $"Evaluate — {Model.SelectedCase.Title}" : "Evaluate";
+    var raterQuery = Uri.EscapeDataString(Model.Rater);
+}
+
+<div class="max-w-6xl mx-auto px-4 py-2 space-y-6">
+    <div class="flex flex-wrap items-start justify-between gap-3">
+        <div>
+            <h1 class="text-3xl font-bold text-neon-cyan flex items-center gap-3"><span aria-hidden="true">🎧</span> Blind listening</h1>
+            <p class="text-sm text-text-secondary mt-1">Blind pairwise A/B evaluation: clips are labelled A and B only. Presentation order is randomized per rater and pair; model names stay hidden until you finish.</p>
+        </div>
+        <div class="flex flex-wrap items-end gap-2">
+            <form method="get" action="/Features/Benchmarks/Evaluate" class="flex items-end gap-2">
+                @if (Model.SelectedCase is not null)
+                {
+                    <input type="hidden" name="case" value="@Model.SelectedCase.Id" />
+                }
+                <div>
+                    <label for="evalRater" class="block text-xs font-medium text-text-secondary mb-1">Rater</label>
+                    <input id="evalRater" name="rater" type="text" value="@Model.Rater" maxlength="64"
+                           class="bg-cyber-surface text-text-primary border border-gray-600 rounded-lg px-3 py-1.5 text-sm w-32" />
+                </div>
+                <button type="submit" class="px-3 py-1.5 rounded-lg text-sm border border-gray-600 text-text-secondary hover:text-neon-cyan hover:border-neon-cyan transition-colors">Change</button>
+            </form>
+            <a href="/Features/Benchmarks/Index" class="px-3 py-1.5 rounded-lg text-sm border border-gray-600 text-text-secondary hover:text-neon-cyan hover:border-neon-cyan transition-colors">Benchmarks</a>
+        </div>
+    </div>
+
+    @if (!Model.Available)
+    {
+        <div class="bg-amber-500/10 border border-amber-500/30 rounded-xl p-5 space-y-2" role="alert">
+            <h2 class="text-base font-semibold text-amber-400">Benchmark registry unavailable</h2>
+            <p class="text-sm text-text-secondary">@(Model.Warning ?? "The benchmark registry directory was not found.")</p>
+        </div>
+    }
+    else if (Model.SelectedCase is null)
+    {
+        @if (!string.IsNullOrWhiteSpace(Model.Case))
+        {
+            <div class="bg-amber-500/10 border border-amber-500/30 rounded-xl p-4 text-sm text-amber-400" role="alert">
+                Unknown quality evaluation case <code class="font-mono">@Model.Case</code>. Choose one below.
+            </div>
+        }
+
+        <section aria-labelledby="evalListHeading" class="space-y-3">
+            <h2 id="evalListHeading" class="text-xl font-semibold text-neon-cyan">Choose a quality evaluation</h2>
+            @if (Model.Evaluations.Count == 0 && Model.QualityCases.Count == 0)
+            {
+                <div class="bg-cyber-card rounded-xl border border-gray-700/30 p-5 text-sm text-text-secondary">
+                    No quality benchmark cases found in the registry.
+                </div>
+            }
+            else if (Model.Evaluations.Count > 0)
+            {
+                <div class="grid grid-cols-1 gap-4">
+                    @foreach (var ev in Model.Evaluations)
+                    {
+                        <article class="bg-cyber-card rounded-xl border border-gray-700/30 p-5 space-y-2">
+                            <div class="flex flex-wrap items-start justify-between gap-3">
+                                <div>
+                                    <h3 class="text-base font-semibold text-text-primary">@ev.Title</h3>
+                                    <p class="text-xs font-mono text-text-secondary">@ev.Id</p>
+                                    @if (!string.IsNullOrWhiteSpace(ev.Description))
+                                    {
+                                        <p class="text-sm text-text-secondary mt-1">@ev.Description</p>
+                                    }
+                                </div>
+                                <a href="/Features/Benchmarks/Evaluate?case=@Uri.EscapeDataString(ev.Id)&rater=@raterQuery"
+                                   class="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg text-sm font-medium tint-cyan-20 text-neon-cyan border border-neon-cyan hover:tint-cyan-30 transition-colors whitespace-nowrap">
+                                    Open evaluation
+                                </a>
+                            </div>
+                            <p class="text-xs text-text-secondary">
+                                @ev.SubjectCount subject(s) · @ev.SampleCount sample(s) · @ev.PairCount pair(s) · @ev.RatingCount rating(s) by @ev.RaterCount rater(s)
+                            </p>
+                        </article>
+                    }
+                </div>
+            }
+            else
+            {
+                <div class="grid grid-cols-1 gap-4">
+                    @foreach (var c in Model.QualityCases)
+                    {
+                        <article class="bg-cyber-card rounded-xl border border-gray-700/30 p-5 space-y-2">
+                            <div class="flex flex-wrap items-start justify-between gap-3">
+                                <div>
+                                    <h3 class="text-base font-semibold text-text-primary">@c.Title</h3>
+                                    <p class="text-xs font-mono text-text-secondary">@c.Id</p>
+                                    @if (!string.IsNullOrWhiteSpace(c.Description))
+                                    {
+                                        <p class="text-sm text-text-secondary mt-1">@c.Description</p>
+                                    }
+                                </div>
+                                <a href="/Features/Benchmarks/Evaluate?case=@Uri.EscapeDataString(c.Id)&rater=@raterQuery"
+                                   class="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg text-sm font-medium tint-cyan-20 text-neon-cyan border border-neon-cyan hover:tint-cyan-30 transition-colors whitespace-nowrap">
+                                    Open evaluation
+                                </a>
+                            </div>
+                            <p class="text-xs text-text-secondary">@c.Subjects.Count subject(s)</p>
+                        </article>
+                    }
+                </div>
+            }
+        </section>
+    }
+    else
+    {
+        <div id="evalApp" data-case="@Model.SelectedCase.Id" data-title="@Model.SelectedCase.Title" data-rater="@Model.Rater" class="space-y-4">
+            <div class="bg-cyber-card rounded-xl border border-gray-700/30 p-5 space-y-2">
+                <div class="flex flex-wrap items-start justify-between gap-3">
+                    <div>
+                        <h2 class="text-xl font-semibold text-text-primary">@Model.SelectedCase.Title</h2>
+                        <p class="text-xs font-mono text-text-secondary">@Model.SelectedCase.Id</p>
+                    </div>
+                    <div class="text-right text-xs text-text-secondary">
+                        <div>Rater: <span class="font-mono text-text-primary">@Model.Rater</span></div>
+                        <div id="evalProgress" class="font-mono">Loading…</div>
+                    </div>
+                </div>
+                @if (!string.IsNullOrWhiteSpace(Model.SelectedCase.Description))
+                {
+                    <p class="text-sm text-text-secondary">@Model.SelectedCase.Description</p>
+                }
+                <p class="text-[11px] text-text-secondary">Listen to both clips and rate each criterion. Submit advances to the next unrated pair; ratings are appended and cannot be edited.</p>
+            </div>
+
+            <div id="evalLoading" class="bg-cyber-card rounded-xl border border-gray-700/30 p-6 text-sm text-text-secondary">Loading evaluation pairs…</div>
+            <div id="evalError" class="hidden bg-red-500/10 border border-red-500/30 rounded-xl p-4 text-sm text-red-400" role="alert"></div>
+
+            <div id="evalPairCard" class="hidden space-y-4">
+                <div class="bg-cyber-card rounded-xl border border-gray-700/30 p-5 space-y-4">
+                    <div class="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                            <p class="text-[11px] font-semibold uppercase tracking-wider text-text-secondary">Subject</p>
+                            <h3 id="evalSubject" class="text-lg font-semibold text-text-primary"></h3>
+                        </div>
+                        <button type="button" id="evalNext"
+                                class="px-3 py-1.5 rounded-lg text-sm border border-gray-600 text-text-secondary hover:text-neon-cyan hover:border-neon-cyan transition-colors">
+                            Next unrated
+                        </button>
+                    </div>
+
+                    <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                        <div class="rounded-lg border border-gray-700/40 bg-cyber-surface p-4 space-y-2">
+                            <div class="flex items-center justify-between gap-2">
+                                <h4 class="text-sm font-semibold text-neon-cyan">Audio A</h4>
+                                <span id="evalListenA" class="text-[11px] font-mono text-text-secondary">Listened 0.0 s</span>
+                            </div>
+                            <audio id="evalAudioA" controls preload="metadata" class="w-full"></audio>
+                        </div>
+                        <div class="rounded-lg border border-gray-700/40 bg-cyber-surface p-4 space-y-2">
+                            <div class="flex items-center justify-between gap-2">
+                                <h4 class="text-sm font-semibold text-neon-cyan">Audio B</h4>
+                                <span id="evalListenB" class="text-[11px] font-mono text-text-secondary">Listened 0.0 s</span>
+                            </div>
+                            <audio id="evalAudioB" controls preload="metadata" class="w-full"></audio>
+                        </div>
+                    </div>
+
+                    <div id="evalCriteria" class="space-y-3"></div>
+
+                    <div>
+                        <label for="evalNotes" class="block text-xs font-medium text-text-secondary mb-1">Notes (optional)</label>
+                        <textarea id="evalNotes" rows="3" maxlength="4000"
+                                  class="w-full bg-cyber-surface text-text-primary border border-gray-600 rounded-lg px-3 py-2 text-sm"
+                                  placeholder="Anything notable about the clips, artifacts, or adherence…"></textarea>
+                    </div>
+
+                    <div class="flex flex-wrap items-center gap-3">
+                        <button type="button" id="evalSubmit" disabled
+                                class="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-sm font-medium tint-cyan-20 text-neon-cyan border border-neon-cyan hover:tint-cyan-30 transition-colors disabled:opacity-40 disabled:cursor-not-allowed">
+                            Submit rating
+                        </button>
+                        <span id="evalMsg" class="text-xs text-text-secondary" role="status" aria-live="polite"></span>
+                    </div>
+                </div>
+            </div>
+
+            <div id="evalDone" class="hidden space-y-4">
+                <div class="bg-cyber-card rounded-xl border border-neon-cyan p-5 space-y-2">
+                    <div class="flex flex-wrap items-start justify-between gap-3">
+                        <div>
+                            <h2 id="evalDoneTitle" class="text-lg font-semibold text-neon-cyan">Evaluation complete</h2>
+                            <p id="evalDoneText" class="text-sm text-text-secondary"></p>
+                        </div>
+                        <a href="/Features/Benchmarks/Index" class="px-3 py-1.5 rounded-lg text-sm border border-gray-600 text-text-secondary hover:text-neon-cyan hover:border-neon-cyan transition-colors">Back to Benchmarks</a>
+                    </div>
+                    <div id="evalEmpty" class="hidden text-sm text-text-secondary space-y-2">
+                        <p>No blind pairs are available for this evaluation yet. Promote at least two runs for the same subject using different presets (models), then reload this page:</p>
+                        <ol class="list-decimal list-inside space-y-1 text-xs">
+                            <li>Open the <a href="/Features/Playground/Index" class="text-neon-cyan hover:underline">Playground</a>, choose this benchmark case and a subject in the Benchmark card, and generate a run with saved audio (for example a music generation).</li>
+                            <li>Generate another run for the same subject with a different preset/model.</li>
+                            <li>Open <a href="/Features/Playground/History" class="text-neon-cyan hover:underline">Playground → History</a>, click <strong>Promote</strong> on each saved media run, and choose the same case and subject.</li>
+                            <li>Return here to rate the blind pairs.</li>
+                        </ol>
+                    </div>
+                </div>
+                <div id="evalSummary" class="space-y-3"></div>
+            </div>
+        </div>
+
+        <script>
+        (function () {
+            const app = document.getElementById('evalApp');
+            if (!app) return;
+
+            const caseId = app.dataset.case || '';
+            const rater = app.dataset.rater || 'marco';
+            const $ = id => document.getElementById(id);
+
+            const loadingEl = $('evalLoading');
+            const errorEl = $('evalError');
+            const pairCard = $('evalPairCard');
+            const doneEl = $('evalDone');
+            const progressEl = $('evalProgress');
+            const subjectEl = $('evalSubject');
+            const criteriaEl = $('evalCriteria');
+            const notesEl = $('evalNotes');
+            const audioA = $('evalAudioA');
+            const audioB = $('evalAudioB');
+            const listenAEl = $('evalListenA');
+            const listenBEl = $('evalListenB');
+            const submitBtn = $('evalSubmit');
+            const nextBtn = $('evalNext');
+            const msgEl = $('evalMsg');
+            const doneTitle = $('evalDoneTitle');
+            const doneText = $('evalDoneText');
+            const emptyEl = $('evalEmpty');
+            const summaryEl = $('evalSummary');
+
+            const state = {
+                evaluationId: caseId,
+                rater: rater,
+                protocol: {},
+                criteria: [],
+                pairs: [],
+                rated: new Set(),
+                index: -1,
+                submitting: false,
+                listen: { a: 0, b: 0 },
+                playingSince: { a: null, b: null },
+            };
+
+            function show(el, visible) {
+                if (el) el.classList.toggle('hidden', !visible);
+            }
+
+            function createEl(tag, className, text) {
+                const el = document.createElement(tag);
+                if (className) el.className = className;
+                if (text !== undefined && text !== null) el.textContent = String(text);
+                return el;
+            }
+
+            function setMessage(text, isError) {
+                if (!msgEl) return;
+                msgEl.textContent = text || '';
+                msgEl.classList.toggle('text-neon-red', !!isError);
+                msgEl.classList.toggle('text-text-secondary', !isError);
+            }
+
+            function showError(message) {
+                if (!errorEl) return;
+                errorEl.textContent = message || 'Request failed.';
+                show(errorEl, true);
+            }
+
+            async function readError(resp) {
+                try {
+                    const data = await resp.json();
+                    if (data && (data.error || data.message)) return data.error || data.message;
+                } catch (e) { /* response was not JSON */ }
+                return 'HTTP ' + resp.status;
+            }
+
+            // ---------- Listen-time tracking (optional; sent as listenMs) ----------
+            function commitPlaying(side) {
+                const start = state.playingSince[side];
+                if (start !== null) {
+                    state.listen[side] += Math.max(0, Date.now() - start);
+                    state.playingSince[side] = null;
+                }
+            }
+
+            function pauseAll() {
+                ['a', 'b'].forEach(side => {
+                    const audio = side === 'a' ? audioA : audioB;
+                    commitPlaying(side);
+                    if (audio && !audio.paused) audio.pause();
+                });
+                updateListenLabels();
+            }
+
+            function resetListening() {
+                state.listen = { a: 0, b: 0 };
+                state.playingSince = { a: null, b: null };
+                updateListenLabels();
+            }
+
+            function currentListen(side) {
+                const extra = state.playingSince[side] !== null ? Math.max(0, Date.now() - state.playingSince[side]) : 0;
+                return state.listen[side] + extra;
+            }
+
+            function fmtSeconds(ms) {
+                return (Math.max(0, ms) / 1000).toFixed(1) + ' s';
+            }
+
+            function updateListenLabels() {
+                if (listenAEl) listenAEl.textContent = 'Listened ' + fmtSeconds(currentListen('a'));
+                if (listenBEl) listenBEl.textContent = 'Listened ' + fmtSeconds(currentListen('b'));
+            }
+
+            function bindAudio(audio, side) {
+                if (!audio) return;
+                audio.addEventListener('play', () => {
+                    if (state.playingSince[side] === null) state.playingSince[side] = Date.now();
+                    updateListenLabels();
+                });
+                const stop = () => {
+                    commitPlaying(side);
+                    updateListenLabels();
+                };
+                audio.addEventListener('pause', stop);
+                audio.addEventListener('ended', stop);
+                audio.addEventListener('timeupdate', updateListenLabels);
+                audio.addEventListener('error', () => {
+                    if (audio.getAttribute('src')) {
+                        setMessage('Could not load audio ' + side.toUpperCase() + '. Check the artifact file and reload.', true);
+                    }
+                });
+            }
+            bindAudio(audioA, 'a');
+            bindAudio(audioB, 'b');
+
+            // ---------- Criteria ----------
+            function normalizeCriteria(protocol) {
+                const raw = protocol && Array.isArray(protocol.criteria) ? protocol.criteria : [];
+                const normalized = raw
+                    .filter(c => c && typeof c === 'object' && c.id)
+                    .map(c => ({
+                        id: String(c.id),
+                        label: String(c.label || c.id),
+                        required: !!c.required || String(c.id) === 'overall',
+                    }));
+                return normalized.length ? normalized : [{ id: 'overall', label: 'Overall preference', required: true }];
+            }
+
+            function renderCriteria() {
+                if (!criteriaEl) return;
+                criteriaEl.replaceChildren();
+                const allowTie = state.protocol.allow_tie !== false && state.protocol.allowTie !== false;
+                const allowBothBad = state.protocol.allow_both_bad !== false && state.protocol.allowBothBad !== false;
+
+                state.criteria.forEach((criterion, idx) => {
+                    const fieldset = createEl('fieldset', 'rounded-lg border border-gray-700/40 bg-gray-800/10 p-3 space-y-2');
+                    fieldset.setAttribute('data-criterion-id', criterion.id);
+                    const legend = createEl('legend', 'text-xs font-semibold text-text-primary px-1', criterion.label);
+                    if (criterion.required) {
+                        const req = createEl('span', 'text-neon-red ml-0.5', '*');
+                        req.title = 'Required';
+                        legend.appendChild(req);
+                    }
+                    fieldset.appendChild(legend);
+
+                    const options = [
+                        { value: 'a', label: 'A better' },
+                        { value: 'b', label: 'B better' },
+                    ];
+                    if (allowTie) options.push({ value: 'tie', label: 'Tie' });
+                    if (criterion.id === 'overall' && allowBothBad) options.push({ value: 'both_bad', label: 'Both bad' });
+
+                    const row = createEl('div', 'flex flex-wrap gap-x-4 gap-y-1.5');
+                    options.forEach(opt => {
+                        const label = createEl('label', 'inline-flex items-center gap-1.5 text-sm text-text-primary cursor-pointer');
+                        const input = document.createElement('input');
+                        input.type = 'radio';
+                        input.name = 'evalCriterion' + idx;
+                        input.value = opt.value;
+                        input.className = 'rounded';
+                        input.addEventListener('change', updateSubmitState);
+                        label.appendChild(input);
+                        label.appendChild(createEl('span', '', opt.label));
+                        row.appendChild(label);
+                    });
+                    fieldset.appendChild(row);
+                    criteriaEl.appendChild(fieldset);
+                });
+            }
+
+            function collectCriteria() {
+                const result = Object.create(null);
+                if (!criteriaEl) return result;
+                criteriaEl.querySelectorAll('fieldset').forEach(fieldset => {
+                    const id = fieldset.getAttribute('data-criterion-id');
+                    const checked = fieldset.querySelector('input[type="radio"]:checked');
+                    if (id && checked) result[id] = checked.value;
+                });
+                return result;
+            }
+
+            function missingRequired(criteria) {
+                return state.criteria.some(c => c.required && !criteria[c.id]);
+            }
+
+            function updateSubmitState() {
+                if (!submitBtn) return;
+                const hasPair = state.index >= 0 && state.index < state.pairs.length;
+                const ready = hasPair && !missingRequired(collectCriteria());
+                submitBtn.disabled = state.submitting || !ready;
+            }
+
+            // ---------- Navigation / progress ----------
+            function ratedCount() {
+                return state.pairs.filter(p => state.rated.has(p.id)).length;
+            }
+
+            function updateProgress() {
+                if (!progressEl) return;
+                progressEl.textContent = state.pairs.length
+                    ? 'Rated ' + ratedCount() + ' / ' + state.pairs.length
+                    : 'No pairs';
+            }
+
+            function findFirstUnrated() {
+                for (let i = 0; i < state.pairs.length; i++) {
+                    if (!state.rated.has(state.pairs[i].id)) return i;
+                }
+                return -1;
+            }
+
+            function nextUnratedIndex(from) {
+                const n = state.pairs.length;
+                if (!n) return -1;
+                for (let step = 1; step <= n; step++) {
+                    const idx = (from + step) % n;
+                    if (!state.rated.has(state.pairs[idx].id)) return idx;
+                }
+                return -1;
+            }
+
+            function renderPair(index) {
+                const pair = state.pairs[index];
+                if (!pair) {
+                    showCompletion(false);
+                    return;
+                }
+                pauseAll();
+                resetListening();
+                state.index = index;
+                setMessage('', false);
+                show(errorEl, false);
+                show(loadingEl, false);
+                show(doneEl, false);
+                show(pairCard, true);
+
+                if (subjectEl) subjectEl.textContent = pair.subjectLabel || pair.subject || 'Subject';
+                if (notesEl) notesEl.value = '';
+                if (audioA) {
+                    audioA.src = (pair.a && pair.a.url) || '';
+                    audioA.load();
+                }
+                if (audioB) {
+                    audioB.src = (pair.b && pair.b.url) || '';
+                    audioB.load();
+                }
+                renderCriteria();
+                updateSubmitState();
+                updateProgress();
+            }
+
+            // ---------- Summary ----------
+            function readField(obj, keys) {
+                if (!obj) return undefined;
+                for (const key of keys) {
+                    if (obj[key] !== undefined && obj[key] !== null) return obj[key];
+                }
+                return undefined;
+            }
+
+            function numField(obj, keys) {
+                const v = readField(obj, keys);
+                return typeof v === 'number' && isFinite(v) ? v : null;
+            }
+
+            function intField(obj, keys) {
+                const v = readField(obj, keys);
+                return typeof v === 'number' && isFinite(v) ? v : 0;
+            }
+
+            function fmtPct(v) {
+                return v === null ? '—' : (v * 100).toFixed(1) + '%';
+            }
+
+            function fmtCi(lo, hi) {
+                if (lo === null || hi === null) return '—';
+                return fmtPct(lo) + '–' + fmtPct(hi);
+            }
+
+            function fmtBt(v) {
+                return v === null ? '—' : v.toFixed(3);
+            }
+
+            function renderSummary(data) {
+                if (!summaryEl) return;
+                summaryEl.replaceChildren();
+                if (!data || typeof data !== 'object') {
+                    summaryEl.appendChild(createEl('div', 'bg-cyber-card rounded-xl border border-gray-700/30 p-5 text-sm text-text-secondary', 'No summary available.'));
+                    return;
+                }
+
+                const head = createEl('div', 'bg-cyber-card rounded-xl border border-gray-700/30 p-5 space-y-2');
+                head.appendChild(createEl('h2', 'text-lg font-semibold text-neon-cyan', 'Summary'));
+                const title = readField(data, ['title']);
+                if (title) head.appendChild(createEl('p', 'text-sm text-text-primary', String(title)));
+                const stats = createEl('div', 'flex flex-wrap gap-x-5 gap-y-1 text-xs');
+                [
+                    ['Samples', intField(data, ['sampleCount', 'sample_count'])],
+                    ['Pairs', intField(data, ['pairCount', 'pair_count'])],
+                    ['Ratings', intField(data, ['ratingCount', 'rating_count'])],
+                    ['Raters', intField(data, ['raterCount', 'rater_count'])],
+                ].forEach(item => {
+                    const wrap = createEl('div', 'flex gap-1.5');
+                    wrap.appendChild(createEl('span', 'text-text-secondary', item[0]));
+                    wrap.appendChild(createEl('span', 'font-mono text-text-primary', String(item[1])));
+                    stats.appendChild(wrap);
+                });
+                head.appendChild(stats);
+                head.appendChild(createEl('p', 'text-[11px] text-text-secondary', 'Win rate = wins / (wins + losses), with Wilson 95% confidence interval. Bradley–Terry (BT) is a relative strength score; higher is better.'));
+                summaryEl.appendChild(head);
+
+                const criteria = Array.isArray(data.criteria) ? data.criteria : [];
+                if (!criteria.length) {
+                    summaryEl.appendChild(createEl('div', 'bg-cyber-card rounded-xl border border-gray-700/30 p-5 text-sm text-text-secondary', 'No ratings have been recorded yet.'));
+                    return;
+                }
+
+                criteria.forEach(criterion => {
+                    if (!criterion || typeof criterion !== 'object') return;
+                    const cid = String(readField(criterion, ['id']) || '');
+                    const label = String(readField(criterion, ['label']) || cid || 'Criterion');
+                    const rawContenders = readField(criterion, ['contenders', 'Contenders']);
+                    const contenders = Array.isArray(rawContenders) ? rawContenders : [];
+
+                    const card = createEl('div', 'bg-cyber-card rounded-xl border border-gray-700/30 overflow-hidden');
+                    const header = createEl('div', 'px-4 py-3 border-b border-gray-700/30');
+                    const h3 = createEl('h3', 'text-sm font-semibold text-text-primary', label);
+                    if (cid) h3.appendChild(createEl('span', 'ml-1.5 font-mono text-[11px] font-normal text-text-secondary', '(' + cid + ')'));
+                    header.appendChild(h3);
+                    card.appendChild(header);
+
+                    if (!contenders.length) {
+                        card.appendChild(createEl('p', 'px-4 py-3 text-xs text-text-secondary', 'No ratings for this criterion yet.'));
+                        summaryEl.appendChild(card);
+                        return;
+                    }
+
+                    const wrap = createEl('div', 'overflow-x-auto');
+                    const table = createEl('table', 'w-full text-xs');
+                    const thead = document.createElement('thead');
+                    const headRow = createEl('tr', 'border-b border-gray-700/30 text-text-secondary');
+                    ['Contender', 'Wins', 'Losses', 'Ties', 'Both bad', 'Win rate', '95% CI', 'BT'].forEach((col, i) => {
+                        headRow.appendChild(createEl('th', 'px-3 py-1.5 font-medium ' + (i === 0 ? 'text-left' : 'text-right'), col));
+                    });
+                    thead.appendChild(headRow);
+                    table.appendChild(thead);
+
+                    const tbody = document.createElement('tbody');
+                    contenders.forEach(score => {
+                        if (!score || typeof score !== 'object') return;
+                        const tr = createEl('tr', 'border-b border-gray-700/20 last:border-b-0');
+                        const preset = String(readField(score, ['preset', 'Preset']) || '—');
+                        const cells = [
+                            preset,
+                            String(intField(score, ['wins'])),
+                            String(intField(score, ['losses'])),
+                            String(intField(score, ['ties'])),
+                            String(intField(score, ['bothBad', 'both_bad'])),
+                            fmtPct(numField(score, ['winRate', 'win_rate'])),
+                            fmtCi(numField(score, ['winRateCiLow', 'win_rate_ci_low']), numField(score, ['winRateCiHigh', 'win_rate_ci_high'])),
+                            fmtBt(numField(score, ['bradleyTerry', 'bradley_terry'])),
+                        ];
+                        cells.forEach((value, i) => {
+                            let cls;
+                            if (i === 0) cls = 'px-3 py-1.5 font-mono text-text-primary break-all';
+                            else if (i === 5) cls = 'px-3 py-1.5 text-right font-mono text-neon-cyan';
+                            else if (i === 6) cls = 'px-3 py-1.5 text-right font-mono text-text-secondary';
+                            else cls = 'px-3 py-1.5 text-right font-mono';
+                            tr.appendChild(createEl('td', cls, value));
+                        });
+                        tbody.appendChild(tr);
+                    });
+                    table.appendChild(tbody);
+                    wrap.appendChild(table);
+                    card.appendChild(wrap);
+                    summaryEl.appendChild(card);
+                });
+            }
+
+            async function loadSummary() {
+                if (!summaryEl) return;
+                summaryEl.replaceChildren(createEl('div', 'bg-cyber-card rounded-xl border border-gray-700/30 p-5 text-sm text-text-secondary', 'Loading summary…'));
+                try {
+                    const resp = await fetch('/api/benchmarks/evaluations/' + encodeURIComponent(state.evaluationId) + '/summary', { cache: 'no-store' });
+                    if (!resp.ok) throw new Error(await readError(resp));
+                    const data = await resp.json();
+                    renderSummary(data);
+                } catch (e) {
+                    summaryEl.replaceChildren(createEl('div', 'bg-red-500/10 border border-red-500/30 rounded-xl p-4 text-sm text-red-400', 'Could not load summary: ' + (e && e.message ? e.message : 'request failed')));
+                }
+            }
+
+            function showCompletion(noPairs) {
+                pauseAll();
+                state.index = -1;
+                show(pairCard, false);
+                show(loadingEl, false);
+                show(errorEl, false);
+                show(doneEl, true);
+                const total = state.pairs.length;
+                const rated = ratedCount();
+                if (noPairs || total === 0) {
+                    if (doneTitle) doneTitle.textContent = 'No pairs to rate yet';
+                    if (doneText) doneText.textContent = 'Promote matching runs to create blind pairs for this evaluation.';
+                    show(emptyEl, true);
+                } else {
+                    if (doneTitle) doneTitle.textContent = 'All pairs rated';
+                    if (doneText) doneText.textContent = 'You rated ' + rated + ' of ' + total + ' pairs for ' + state.evaluationId + ' as ' + state.rater + '.';
+                    show(emptyEl, false);
+                }
+                updateProgress();
+                loadSummary();
+            }
+
+            // ---------- Submit ----------
+            async function submitRating() {
+                if (state.submitting) return;
+                const pair = state.pairs[state.index];
+                if (!pair) return;
+                const criteria = collectCriteria();
+                if (missingRequired(criteria)) {
+                    updateSubmitState();
+                    return;
+                }
+
+                commitPlaying('a');
+                commitPlaying('b');
+                const listenMs = { a: Math.round(state.listen.a), b: Math.round(state.listen.b) };
+                if (audioA && !audioA.paused) audioA.pause();
+                if (audioB && !audioB.paused) audioB.pause();
+
+                const body = {
+                    rater: state.rater,
+                    pairId: pair.id,
+                    displayedA: pair.a.sampleId,
+                    displayedB: pair.b.sampleId,
+                    criteria: criteria,
+                    notes: notesEl ? notesEl.value.trim() : '',
+                    listenMs: listenMs,
+                };
+
+                state.submitting = true;
+                if (submitBtn) {
+                    submitBtn.disabled = true;
+                    submitBtn.textContent = 'Saving…';
+                }
+                if (nextBtn) nextBtn.disabled = true;
+                setMessage('Saving rating…', false);
+
+                try {
+                    const resp = await fetch('/api/benchmarks/evaluations/' + encodeURIComponent(state.evaluationId) + '/ratings', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify(body),
+                    });
+                    const data = await resp.json().catch(() => null);
+                    if (!resp.ok) throw new Error((data && (data.error || data.message)) || ('HTTP ' + resp.status));
+                    if (data && data.ok === false) throw new Error(data.message || data.error || 'Rating was not accepted.');
+
+                    state.rated.add(pair.id);
+                    state.submitting = false;
+                    if (submitBtn) submitBtn.textContent = 'Submit rating';
+                    if (nextBtn) nextBtn.disabled = false;
+
+                    const next = nextUnratedIndex(state.index);
+                    if (next >= 0) {
+                        renderPair(next);
+                        setMessage(data && data.message ? data.message : 'Rating saved.', false);
+                    } else {
+                        updateProgress();
+                        showCompletion(false);
+                    }
+                } catch (e) {
+                    state.submitting = false;
+                    if (submitBtn) submitBtn.textContent = 'Submit rating';
+                    if (nextBtn) nextBtn.disabled = false;
+                    updateSubmitState();
+                    setMessage(e && e.message ? e.message : 'Failed to save rating.', true);
+                }
+            }
+
+            nextBtn?.addEventListener('click', () => {
+                if (state.index < 0) return;
+                const next = nextUnratedIndex(state.index);
+                if (next >= 0) renderPair(next);
+                else showCompletion(false);
+            });
+            submitBtn?.addEventListener('click', submitRating);
+
+            // ---------- Initial load ----------
+            async function loadPairs() {
+                show(loadingEl, true);
+                show(errorEl, false);
+                show(pairCard, false);
+                show(doneEl, false);
+                try {
+                    const resp = await fetch('/api/benchmarks/evaluations/' + encodeURIComponent(caseId) + '/pairs?rater=' + encodeURIComponent(rater), { cache: 'no-store' });
+                    if (!resp.ok) throw new Error(await readError(resp));
+                    const data = await resp.json();
+                    const evaluation = data && data.evaluation && typeof data.evaluation === 'object' ? data.evaluation : {};
+                    if (evaluation.id) state.evaluationId = String(evaluation.id);
+                    state.protocol = evaluation.protocol && typeof evaluation.protocol === 'object' ? evaluation.protocol : {};
+                    state.criteria = normalizeCriteria(state.protocol);
+                    state.pairs = Array.isArray(data.pairs) ? data.pairs.filter(p => p && p.id && p.a && p.b) : [];
+                    state.rated = new Set(Array.isArray(data.ratedPairIds) ? data.ratedPairIds.map(String) : []);
+                    updateProgress();
+
+                    if (!state.pairs.length) {
+                        showCompletion(true);
+                        return;
+                    }
+                    const first = findFirstUnrated();
+                    if (first < 0) {
+                        showCompletion(false);
+                        return;
+                    }
+                    renderPair(first);
+                } catch (e) {
+                    show(loadingEl, false);
+                    showError(e && e.message ? e.message : 'Could not load evaluation pairs.');
+                }
+            }
+
+            loadPairs();
+        })();
+        </script>
+    }
+</div>

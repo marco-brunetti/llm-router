@@ -10,11 +10,16 @@
 @functions {
     static string Ms(double? ms) => ms is null ? "—" : ms >= 1000 ? $"{ms / 1000:F2} s" : $"{ms:F0} ms";
     static string Tps(double? v) => v is null or <= 0 ? "—" : $"{v:F1}";
+    static string DurationLabel(double? ms) => ms is > 0 ? $"{(ms.Value / 1000).ToString("F1", System.Globalization.CultureInfo.InvariantCulture)} s" : "";
+    static string RunTimeUtc(DateTimeOffset ts) => ts.UtcDateTime.ToString("yyyy-MM-dd HH:mm", System.Globalization.CultureInfo.InvariantCulture) + " UTC";
 }
 
 <div class="max-w-7xl mx-auto px-4 py-6 space-y-6">
     <div class="flex flex-wrap items-center justify-between gap-3">
-        <h1 class="text-3xl font-bold text-neon-cyan flex items-center gap-3"><span aria-hidden="true">🧪</span> Run History</h1>
+        <div>
+            <h1 class="text-3xl font-bold text-neon-cyan flex items-center gap-3"><span aria-hidden="true">🧪</span> Run History</h1>
+            <p class="text-xs text-text-secondary mt-1">Promote saved media runs into the benchmark registry for blind listening evaluations.</p>
+        </div>
         <div class="flex items-center gap-2">
             <a href="/Features/Playground/Index" class="px-3 py-1.5 rounded-lg text-sm border border-gray-600 text-text-secondary hover:text-neon-cyan hover:border-neon-cyan transition-colors">Back to Playground</a>
             <a href="/api/playground/runs/export@(exportQuery)" hx-boost="false" class="px-3 py-1.5 rounded-lg text-sm border border-neon-cyan text-neon-cyan tint-cyan hover:tint-cyan-20 transition-colors">Export CSV</a>
@@ -200,8 +205,24 @@
                                         <span class="ml-1 text-neon-magenta" title="Model was loaded for this run — latency includes the load">cold</span>
                                     }
                                 </td>
-                                <td class="px-3 py-2 text-right">
+                                <td class="px-3 py-2 text-right whitespace-nowrap">
                                     <button type="button" class="h-toggle text-xs text-neon-cyan hover:underline" aria-expanded="false" aria-controls="run-@r.Id">Details</button>
+                                    @if (!string.IsNullOrEmpty(r.MediaId) && Model.QualityCases.Count > 0)
+                                    {
+                                        <button type="button" class="h-promote text-xs text-neon-green hover:underline ml-2"
+                                                data-run-id="@r.Id"
+                                                data-preset="@r.PresetName"
+                                                data-label="@(r.Label ?? "")"
+                                                data-mime="@(r.MediaMime ?? "")"
+                                                data-media-id="@r.MediaId"
+                                                data-duration="@DurationLabel(r.MediaDurationMs)"
+                                                data-time="@RunTimeUtc(r.Timestamp)">Promote</button>
+                                    }
+                                    else
+                                    {
+                                        <button type="button" class="text-xs text-text-secondary opacity-50 ml-2 cursor-not-allowed" disabled
+                                                title="@(string.IsNullOrEmpty(r.MediaId) ? "Only runs with saved media can be promoted to a benchmark sample" : "No quality benchmark cases available in the registry")">Promote</button>
+                                    }
                                 </td>
                             </tr>
                             <tr id="run-@r.Id" class="hidden border-b border-gray-700/20 bg-gray-800/10">
@@ -261,6 +282,44 @@
         </section>
     }
 </div>
+
+<dialog id="hPromoteDialog" class="bg-cyber-card text-text-primary rounded-xl border border-gray-700/50 p-0 w-[calc(100vw-2rem)] max-w-lg backdrop:bg-black/60">
+    <div class="p-5 space-y-4">
+        <div>
+            <h2 class="text-lg font-semibold text-neon-cyan">Promote run to benchmark sample</h2>
+            <p class="text-xs text-text-secondary">Copies the saved media into the benchmark artifact store as an immutable sample for blind listening.</p>
+        </div>
+        <p id="hPromoteRunInfo" class="text-xs text-text-secondary bg-cyber-surface border border-gray-700/40 rounded-lg p-2.5 font-mono break-all"></p>
+        <div>
+            <label for="hPromoteCase" class="block text-xs font-medium text-text-secondary mb-1">Benchmark case</label>
+            <select id="hPromoteCase" class="@fieldClass w-full">
+                @if (Model.QualityCases.Count == 0)
+                {
+                    <option value="">No quality cases available</option>
+                }
+                @foreach (var c in Model.QualityCases)
+                {
+                    <option value="@c.Id">@c.Title (@c.Id)</option>
+                }
+            </select>
+        </div>
+        <div id="hPromoteSubjectWrap">
+            <label for="hPromoteSubject" class="block text-xs font-medium text-text-secondary mb-1">Subject</label>
+            <select id="hPromoteSubject" class="@fieldClass w-full"></select>
+        </div>
+        <div>
+            <label for="hPromoteNotes" class="block text-xs font-medium text-text-secondary mb-1">Notes (optional)</label>
+            <textarea id="hPromoteNotes" rows="3" maxlength="4000" class="@fieldClass w-full" placeholder="Seed, observations, or other context…"></textarea>
+        </div>
+        <div id="hPromoteError" class="hidden bg-red-500/10 border border-red-500/30 rounded-lg p-2.5 text-xs text-red-400" role="alert"></div>
+        <div class="flex items-center justify-end gap-2">
+            <button type="button" id="hPromoteCancel" class="px-4 py-1.5 rounded-lg text-sm border border-gray-600 text-text-secondary hover:text-neon-cyan hover:border-neon-cyan transition-colors">Cancel</button>
+            <button type="button" id="hPromoteSave" class="px-4 py-1.5 rounded-lg text-sm font-medium tint-cyan-20 text-neon-cyan border border-neon-cyan hover:tint-cyan-30 transition-colors disabled:opacity-40 disabled:cursor-not-allowed">Save sample</button>
+        </div>
+    </div>
+</dialog>
+<div id="hPromoteToast" class="hidden fixed bottom-5 right-5 z-50 max-w-md px-4 py-3 rounded-lg bg-cyber-card border border-neon-green/40 text-sm text-text-primary shadow-lg" role="status" aria-live="polite"></div>
+<script type="application/json" id="hQualityCases">@Html.Raw(System.Text.Json.JsonSerializer.Serialize(Model.QualityCases.Select(c => new { id = c.Id, title = c.Title, subjects = c.Subjects.Select(s => new { id = s.Id, label = s.Label }) })))</script>
 
 <script>
 // IIFE: this script re-runs on every htmx-boosted navigation to this page.
@@ -323,5 +382,143 @@ function barChart(canvasId, wrapId, field, color) {
 }
 barChart('hGenChart', 'hGenWrap', 'gen', cssVar('--neon-green'));
 barChart('hPromptChart', 'hPromptWrap', 'prompt', cssVar('--neon-cyan'));
+
+// ── Promote saved media runs into the benchmark registry ──
+const promoteDialog = document.getElementById('hPromoteDialog');
+const promoteCasesEl = document.getElementById('hQualityCases');
+let promoteCases = [];
+try { promoteCases = JSON.parse(promoteCasesEl?.textContent || '[]'); } catch { promoteCases = []; }
+
+const promoteRunInfo = document.getElementById('hPromoteRunInfo');
+const promoteCaseSel = document.getElementById('hPromoteCase');
+const promoteSubjectSel = document.getElementById('hPromoteSubject');
+const promoteSubjectWrap = document.getElementById('hPromoteSubjectWrap');
+const promoteNotes = document.getElementById('hPromoteNotes');
+const promoteError = document.getElementById('hPromoteError');
+const promoteSave = document.getElementById('hPromoteSave');
+const promoteCancel = document.getElementById('hPromoteCancel');
+const promoteToast = document.getElementById('hPromoteToast');
+let promoteRunId = null;
+let promoteToastTimer = null;
+
+function setPromoteError(text) {
+    if (!promoteError) return;
+    if (!text) {
+        promoteError.classList.add('hidden');
+        promoteError.textContent = '';
+        return;
+    }
+    promoteError.textContent = text;
+    promoteError.classList.remove('hidden');
+}
+
+function populatePromoteSubjects(caseId, selectedSubject) {
+    if (!promoteSubjectSel || !promoteSubjectWrap) return;
+    const c = promoteCases.find(x => x.id === caseId);
+    const subjects = c && Array.isArray(c.subjects) ? c.subjects : [];
+    promoteSubjectSel.replaceChildren();
+    if (!subjects.length) {
+        promoteSubjectWrap.classList.add('hidden');
+        return;
+    }
+    for (const s of subjects) {
+        const opt = document.createElement('option');
+        opt.value = s.id;
+        opt.textContent = s.label ? `${s.label} (${s.id})` : s.id;
+        promoteSubjectSel.appendChild(opt);
+    }
+    if (selectedSubject && subjects.some(s => s.id === selectedSubject)) promoteSubjectSel.value = selectedSubject;
+    promoteSubjectWrap.classList.remove('hidden');
+}
+
+function showPromoteToast(text) {
+    if (!promoteToast) return;
+    promoteToast.textContent = text;
+    promoteToast.classList.remove('hidden');
+    if (promoteToastTimer) clearTimeout(promoteToastTimer);
+    promoteToastTimer = setTimeout(() => promoteToast.classList.add('hidden'), 9000);
+}
+
+function openPromoteDialog(btn) {
+    if (!promoteDialog) return;
+    const d = btn.dataset;
+    promoteRunId = d.runId || null;
+    if (promoteRunInfo) {
+        const parts = ['Run ' + (d.runId || ''), d.preset || 'unknown preset'];
+        if (d.label) parts.push('label: ' + d.label);
+        if (d.mime) parts.push(d.mime + (d.duration ? ', ' + d.duration : ''));
+        if (d.time) parts.push(d.time);
+        promoteRunInfo.textContent = parts.join(' · ');
+    }
+    if (promoteNotes) promoteNotes.value = '';
+    setPromoteError('');
+
+    let presetCase = null;
+    let presetSubject = null;
+    if (d.label && d.label.startsWith('bench/')) {
+        const parts = d.label.split('/');
+        if (parts.length >= 3) {
+            presetCase = parts[1];
+            presetSubject = parts[2];
+        }
+    }
+    if (promoteCaseSel) {
+        if (presetCase && promoteCases.some(c => c.id === presetCase)) promoteCaseSel.value = presetCase;
+        else if (promoteCaseSel.options.length > 0) promoteCaseSel.selectedIndex = 0;
+        populatePromoteSubjects(promoteCaseSel.value, presetCase === promoteCaseSel.value ? presetSubject : null);
+    }
+    if (promoteSave) {
+        promoteSave.disabled = false;
+        promoteSave.textContent = 'Save sample';
+    }
+    if (typeof promoteDialog.showModal === 'function') promoteDialog.showModal();
+    else promoteDialog.setAttribute('open', '');
+}
+
+promoteCaseSel?.addEventListener('change', () => {
+    setPromoteError('');
+    populatePromoteSubjects(promoteCaseSel.value, null);
+});
+promoteCancel?.addEventListener('click', () => promoteDialog?.close());
+promoteDialog?.addEventListener('click', e => {
+    if (e.target === promoteDialog) promoteDialog.close();
+});
+promoteSave?.addEventListener('click', async () => {
+    if (!promoteRunId) return;
+    const caseId = promoteCaseSel?.value || '';
+    const subjectId = promoteSubjectWrap?.classList.contains('hidden') ? '' : (promoteSubjectSel?.value || '');
+    if (!caseId) { setPromoteError('Select a benchmark case.'); return; }
+    if (!subjectId) { setPromoteError('Select a benchmark subject.'); return; }
+
+    setPromoteError('');
+    promoteSave.disabled = true;
+    promoteSave.textContent = 'Promoting…';
+    try {
+        const resp = await fetch('/api/benchmarks/promote', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ runId: promoteRunId, caseId, subjectId, notes: promoteNotes?.value.trim() || '' }),
+        });
+        const data = await resp.json().catch(() => null);
+        if (!resp.ok || !data || data.ok === false) {
+            throw new Error((data && (data.error || data.message)) || `Promote failed (HTTP ${resp.status})`);
+        }
+        const sample = data.sampleId || '(no sample id)';
+        const prefix = data.alreadyPromoted ? 'Already promoted' : 'Promoted run';
+        let msg = `${prefix} · sample ${sample}`;
+        if (data.message) msg += ` — ${data.message}`;
+        promoteDialog?.close();
+        showPromoteToast(msg);
+    } catch (e) {
+        setPromoteError(e && e.message ? e.message : 'Promote failed.');
+    } finally {
+        promoteSave.disabled = false;
+        promoteSave.textContent = 'Save sample';
+    }
+});
+
+document.querySelectorAll('.h-promote').forEach(btn => {
+    btn.addEventListener('click', () => openPromoteDialog(btn));
+});
 })();
 </script>

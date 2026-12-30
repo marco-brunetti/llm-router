@@ -337,26 +337,40 @@
 
     <!-- Settings column -->
     <aside class="w-full lg:w-80 shrink-0 flex flex-col gap-4 lg:overflow-y-auto" aria-label="Playground settings">
-        <div id="pgChatSettings" class="flex flex-col gap-4">
-            <div class="bg-cyber-card rounded-xl border border-gray-700/30 p-4 space-y-3">
-                <h2 class="text-sm font-semibold text-neon-cyan uppercase tracking-wider">Benchmark</h2>
-                <label class="flex items-center justify-between gap-2 text-sm text-text-primary">
-                    <span>Record runs to history</span>
-                    <input id="pgRecord" type="checkbox" checked class="rounded" />
-                </label>
-                <div>
-                    <label for="pgLabel" class="@labelClass">Run label</label>
-                    <input id="pgLabel" type="text" maxlength="256" placeholder="e.g. fa=on ub=1024" class="@fieldClass" />
-                </div>
-                <div>
-                    <label for="pgRepeat" class="@labelClass">Repeat each message</label>
-                    <div class="flex items-center gap-2">
-                        <input id="pgRepeat" type="number" min="1" max="50" value="1" class="bg-cyber-surface text-text-primary border border-gray-600 rounded-lg px-2 py-1.5 w-20 text-sm text-center" />
-                        <span class="text-xs text-text-secondary">only the first reply stays in chat</span>
-                    </div>
+        <div class="bg-cyber-card rounded-xl border border-gray-700/30 p-4 space-y-3">
+            <h2 class="text-sm font-semibold text-neon-cyan uppercase tracking-wider">Benchmark</h2>
+            <label class="flex items-center justify-between gap-2 text-sm text-text-primary">
+                <span>Record runs to history</span>
+                <input id="pgRecord" type="checkbox" checked class="rounded" />
+            </label>
+            <div>
+                <label for="pgLabel" class="@labelClass">Run label</label>
+                <input id="pgLabel" type="text" maxlength="256" placeholder="e.g. fa=on ub=1024" class="@fieldClass" />
+            </div>
+            <div>
+                <label for="pgBenchCase" class="@labelClass">Benchmark case</label>
+                <select id="pgBenchCase" class="@fieldClass">
+                    <option value="">None (free label)</option>
+                </select>
+            </div>
+            <div id="pgBenchSubjectWrap" class="hidden">
+                <label for="pgBenchSubject" class="@labelClass">Benchmark subject</label>
+                <select id="pgBenchSubject" class="@fieldClass"></select>
+            </div>
+            <p class="text-[11px] text-text-secondary">
+                Pick a quality case and subject to label runs <code class="font-mono">bench/&lt;case&gt;/&lt;subject&gt;</code>. Promote saved media runs from
+                <a href="/Features/Playground/History" class="text-neon-cyan hover:underline">History</a>.
+            </p>
+            <div>
+                <label for="pgRepeat" class="@labelClass">Repeat each message</label>
+                <div class="flex items-center gap-2">
+                    <input id="pgRepeat" type="number" min="1" max="50" value="1" class="bg-cyber-surface text-text-primary border border-gray-600 rounded-lg px-2 py-1.5 w-20 text-sm text-center" />
+                    <span class="text-xs text-text-secondary">only the first reply stays in chat</span>
                 </div>
             </div>
+        </div>
 
+        <div id="pgChatSettings" class="flex flex-col gap-4">
             <div class="bg-cyber-card rounded-xl border border-gray-700/30 p-4 space-y-2">
                 <h2 class="text-sm font-semibold text-neon-cyan uppercase tracking-wider"><label for="pgSystem">System prompt</label></h2>
                 <textarea id="pgSystem" rows="3" placeholder="None" class="@fieldClass resize-y"></textarea>

@@ -3,7 +3,9 @@ using Microsoft.AspNetCore.Mvc.RazorPages;
 using Microsoft.EntityFrameworkCore;
 
 using LR.Core.Data;
+using LR.Core.Interfaces;
 using LR.Core.Models;
+using LR.Core.Models.Benchmarks;
 using LR.Application.Pages.Api;
 
 namespace LR.Application.Pages.Features.Playground;
@@ -13,10 +15,12 @@ public class HistoryModel : PageModel
     private const int MaxRunsShown = 500;
 
     private readonly LRDbContext _context;
+    private readonly IBenchmarkRegistryService _benchmarkRegistry;
 
-    public HistoryModel(LRDbContext context)
+    public HistoryModel(LRDbContext context, IBenchmarkRegistryService benchmarkRegistry)
     {
         _context = context;
+        _benchmarkRegistry = benchmarkRegistry;
     }
 
     [BindProperty(SupportsGet = true)]
@@ -31,6 +35,7 @@ public class HistoryModel : PageModel
 
     public IReadOnlyList<string> PresetNames { get; set; } = [];
     public IReadOnlyList<string> Labels { get; set; } = [];
+    public IReadOnlyList<BenchmarkCaseInfo> QualityCases { get; set; } = [];
     public IReadOnlyList<PlaygroundRun> Runs { get; set; } = [];
     public int TotalMatching { get; set; }
     public IReadOnlyList<ConfigurationSummary> Configurations { get; set; } = [];
@@ -59,6 +64,18 @@ public class HistoryModel : PageModel
 
     public async Task OnGetAsync()
     {
+        try
+        {
+            QualityCases = _benchmarkRegistry.GetCases()
+                .Where(c => string.Equals(c.Kind, "quality", StringComparison.OrdinalIgnoreCase))
+                .ToList();
+        }
+        catch
+        {
+            // The file-based benchmark registry is optional; History must keep working without it.
+            QualityCases = [];
+        }
+
         PresetNames = await _context.PlaygroundRuns.Select(r => r.PresetName).Distinct().OrderBy(n => n).ToListAsync();
         Labels = await _context.PlaygroundRuns.Where(r => r.Label != null).Select(r => r.Label!).Distinct().OrderBy(l => l).ToListAsync();
 

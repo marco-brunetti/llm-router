@@ -189,6 +189,12 @@ builder.Services.AddScoped<IApiRequestLogger, ApiRequestLogger>();
 builder.Services.AddSingleton<PlaygroundMediaStore>();
 builder.Services.AddHostedService<PlaygroundMediaCleanupService>();
 
+// File-based benchmark registry (benchmarks/ in the checkout; optional config/env override)
+var benchmarkRegistryRoot = builder.Configuration["BenchmarkRegistry:RootPath"];
+var benchmarkArtifactRoot = builder.Configuration["BenchmarkRegistry:ArtifactRoot"];
+builder.Services.AddSingleton<IBenchmarkRegistryService>(_ =>
+    new BenchmarkRegistryService(benchmarkRegistryRoot, benchmarkArtifactRoot));
+
 // Responses API conversation-chain reconstruction (Scoped — needs DbContext) and the
 // singleton registry of in-flight background responses' cancellation tokens.
 builder.Services.AddScoped<ResponseChainBuilder>();
@@ -558,6 +564,9 @@ app.MapGet("/metrics", async (IServerManager serverManager, IRequestQueueService
 
 // Playground (dashboard chat + benchmark history) — admin-only, independent of EnabledProtocols
 app.MapPlaygroundEndpoints();
+
+// Benchmark registry API (profiles/cases/evaluations/ratings/artifacts) — admin-only
+app.MapBenchmarkEndpoints();
 
 // Map stats API endpoints (Razor Pages return JSON via JsonResult)
 // These are accessible at /api/stats/* routes

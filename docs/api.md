@@ -110,6 +110,23 @@ secret headers.
   `/chat`, `/runs`, `/runs/delete`, `/runs/export`, `/audio/run`, `/audio/capabilities`,
   `/presets/{presetId}/capabilities`, `/audio/voices[/{presetId}]`, `/media/{id}`,
   `/generation/capabilities`, `/generation/run`. See [playground.md](playground.md).
+- **Benchmark registry API** (`/api/benchmarks/*`, admin port, no API-key filter): file-backed
+  registry of profiles, quality cases, promoted samples and blind-listening ratings (root
+  `BenchmarkRegistry:RootPath` → env `LR_BENCHMARK_ROOT` → walk-up `benchmarks/cases`):
+  - `GET /cases` — all cases with summary fields and, for `quality` cases, their subjects (the protocol is served with the evaluation pairs response).
+  - `POST /promote` — body `{ runId, caseId, subjectId, notes? }`; copies a saved Playground media
+    run into the artifact root as an immutable sample. Returns `{ ok, sampleId, alreadyPromoted,
+    message, artifactSha256? }` or 400 `{ error }`.
+  - `GET /evaluations/{evaluationId}/pairs?rater=marco` — blind randomized A/B pairs for the
+    rater (`evaluation`, `rater`, `totalPairs`, `ratedPairIds`, `pairs[]` with sample URLs only,
+    no model/preset names).
+  - `POST /evaluations/{evaluationId}/ratings` — body `{ rater, pairId, displayedA, displayedB,
+    criteria, notes, listenMs }` (`criteria` values `a`/`b`/`tie`/`both_bad`, `overall` required);
+    appends to the rater's JSONL log.
+  - `GET /evaluations/{evaluationId}/summary` — counts and per-criterion contender
+    wins/losses/ties/both_bad, win rate with Wilson 95% CI, and Bradley–Terry score.
+  - `GET /evaluations/{evaluationId}/artifacts/{sampleId}` — archived media stream (path-checked).
+  Dashboard pages: `/Features/Benchmarks/Index` and `/Features/Benchmarks/Evaluate?case=...&rater=...`.
 - **Stats JSON** (admin): `/api/stats/prompt-throughput`, `/api/stats/gen-throughput`,
   `/api/stats/context-usage`, `/api/stats/latency`, `/api/stats/token-breakdown`,
   `/api/stats/usage-report`, `/api/stats/key-usage`.

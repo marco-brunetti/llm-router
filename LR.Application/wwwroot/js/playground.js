@@ -51,6 +51,9 @@
         conversationMeta: null,
         restoring: false,
         persistTimer: null,
+        benchCases: [],
+        benchCasesById: new Map(),
+        benchPending: null,
     };
 
     const MODE_META = {
@@ -739,6 +742,13 @@
         s.mode = state.mode;
         s.lastByMode = state.lastByMode;
         s.label = $('pgLabel')?.value ?? '';
+        if (state.benchPending) {
+            s.benchCase = state.benchPending.case;
+            s.benchSubject = state.benchPending.subject || '';
+        } else {
+            s.benchCase = $('pgBenchCase')?.value ?? '';
+            s.benchSubject = $('pgBenchSubject')?.value ?? '';
+        }
         s.record = $('pgRecord')?.checked ?? true;
         s.system = $('pgSystem')?.value ?? '';
         s.repeat = $('pgRepeat')?.value ?? '1';
@@ -750,6 +760,7 @@
     function loadSettings() {
         const s = localStorageSettings();
         state.lastByMode = s.lastByMode || {};
+        state.benchPending = s.benchCase ? { case: s.benchCase, subject: s.benchSubject || '' } : null;
         if ($('pgLabel')) $('pgLabel').value = s.label ?? '';
         if ($('pgRecord')) $('pgRecord').checked = s.record ?? true;
         if ($('pgSystem')) $('pgSystem').value = s.system ?? '';
@@ -759,6 +770,101 @@
         });
         syncRepeatHint();
         syncOverrides();
+    }
+
+    // ---------- Benchmark case / subject selector ----------
+    function initBenchmarkControls() {
+        const caseSel = $('pgBenchCase');
+        const subjectSel = $('pgBenchSubject');
+        if (!caseSel || !subjectSel) return;
+        const subjectWrap = $('pgBenchSubjectWrap');
+        const labelInput = $('pgLabel');
+
+        const currentCase = () => state.benchCasesById.get(caseSel.value) || null;
+
+        function syncBenchLabel() {
+            const c = currentCase();
+            const subjectId = subjectSel.value;
+            if (!c || !subjectId || !labelInput) return;
+            const current = labelInput.value.trim();
+            if (current === '' || current.startsWith('bench/')) {
+                const next = `bench/${c.id}/${subjectId}`;
+                if (labelInput.value !== next) {
+                    labelInput.value = next;
+                    saveSettings();
+                }
+            }
+        }
+
+        function populateSubjects(selectedSubject) {
+            const c = currentCase();
+            subjectSel.replaceChildren();
+            const subjects = c && Array.isArray(c.subjects) ? c.subjects : [];
+            if (!c || subjects.length === 0) {
+                subjectWrap?.classList.add('hidden');
+                return;
+            }
+            for (const s of subjects) {
+                const opt = document.createElement('option');
+                opt.value = s.id;
+                opt.textContent = s.label || s.id;
+                subjectSel.appendChild(opt);
+            }
+            subjectWrap?.classList.remove('hidden');
+            if (selectedSubject && subjects.some(s => s.id === selectedSubject)) subjectSel.value = selectedSubject;
+        }
+
+        caseSel.addEventListener('change', () => {
+            populateSubjects(null);
+            if (!caseSel.value && labelInput && labelInput.value.trim().startsWith('bench/')) labelInput.value = '';
+            syncBenchLabel();
+            saveSettings();
+        });
+        subjectSel.addEventListener('change', () => {
+            syncBenchLabel();
+            saveSettings();
+        });
+
+        async function loadCases() {
+            try {
+                const resp = await fetch('/api/benchmarks/cases', { cache: 'no-store' });
+                if (!resp.ok) return;
+                const cases = await resp.json();
+                if (!document.body.contains(caseSel)) return;
+                state.benchCases = Array.isArray(cases)
+                    ? cases.filter(c => c && c.kind === 'quality')
+                    : [];
+                state.benchCasesById = new Map(state.benchCases.map(c => [String(c.id), c]));
+
+                const current = caseSel.value;
+                caseSel.replaceChildren();
+                const freeOpt = document.createElement('option');
+                freeOpt.value = '';
+                freeOpt.textContent = 'None (free label)';
+                caseSel.appendChild(freeOpt);
+                for (const c of state.benchCases) {
+                    const opt = document.createElement('option');
+                    opt.value = c.id;
+                    opt.textContent = c.title ? `${c.title} (${c.id})` : c.id;
+                    caseSel.appendChild(opt);
+                }
+
+                const pending = state.benchPending;
+                state.benchPending = null;
+                const wantedCase = (pending && pending.case) || current;
+                if (wantedCase && state.benchCasesById.has(wantedCase)) {
+                    caseSel.value = wantedCase;
+                    populateSubjects(pending ? pending.subject : null);
+                } else {
+                    caseSel.value = '';
+                    populateSubjects(null);
+                }
+                syncBenchLabel();
+            } catch (e) {
+                console.error('Failed to load benchmark cases', e);
+            }
+        }
+        return loadCases();
     }
 
     async function fetchPresets() {
@@ -2646,6 +2752,7 @@
     // ---------- Wiring ----------
     async function init() {
         loadSettings();
+        await initBenchmarkControls();
         await fetchPresets();
         if (!state.presets.length) return;
         pickInitialPreset();
