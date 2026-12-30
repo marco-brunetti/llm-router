@@ -21,7 +21,6 @@ public class SplitGgufTests
     {
         var first = Path.Combine("lib", "IQ3_S", "Qwen3.8-Flash-Next-GSQ-RCO-IQ3_S-00001-of-00002.gguf");
 
-        Assert.True(SplitGguf.IsFirstShard(first));
         Assert.Equal(
             [first, Path.Combine("lib", "IQ3_S", "Qwen3.8-Flash-Next-GSQ-RCO-IQ3_S-00002-of-00002.gguf")],
             SplitGguf.AllShards(first));

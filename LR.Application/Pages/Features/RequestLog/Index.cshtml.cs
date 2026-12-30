@@ -15,13 +15,6 @@ public class IndexModel : PageModel
     public ApiProtocol? SelectedProtocol { get; set; }
     public string TimeRange { get; set; } = "24h";
 
-    // Summary stats for top cards
-    public long TotalToday { get; set; }
-    public long OpenAIToday { get; set; }
-    public long ClaudeToday { get; set; }
-    public long OllamaToday { get; set; }
-    public double AvgLatencyMs { get; set; }
-
     public IndexModel(IApiRequestLogger requestLogger)
     {
         _requestLogger = requestLogger;
@@ -43,12 +36,5 @@ public class IndexModel : PageModel
         var (logs, totalCount) = await _requestLogger.GetRecentLogsAsync(50, protocol, fromTime);
         Logs = logs;
         TotalCount = totalCount;
-
-        var stats = await _requestLogger.GetSummaryStatsAsync();
-        TotalToday = stats.TotalToday;
-        OpenAIToday = stats.OpenAIToday;
-        ClaudeToday = stats.ClaudeToday;
-        OllamaToday = stats.OllamaToday;
-        AvgLatencyMs = stats.AvgLatencyMs;
     }
 }

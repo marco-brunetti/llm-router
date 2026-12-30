@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using System.Text.RegularExpressions;
 
 using Microsoft.EntityFrameworkCore;
@@ -24,8 +23,6 @@ public class ModelDownloadService
     private readonly IModelDownloadProgressPublisher _progressPublisher;
     private readonly IModelLibrarySettingsService _settings;
     private readonly ILogger<ModelDownloadService> _logger;
-
-    private readonly ConcurrentDictionary<Guid, CancellationTokenSource> _activeDownloads = new();
 
     public ModelDownloadService(
         IServiceScopeFactory scopeFactory,
@@ -74,10 +71,7 @@ public class ModelDownloadService
             modelId = model.Id;
         }
 
-        var cts = new CancellationTokenSource();
-        _activeDownloads[modelId] = cts;
-
-        _ = Task.Run(() => RunDownloadAsync(modelId, repoId, filename, revision, destinationPath, cts.Token));
+        _ = Task.Run(() => RunDownloadAsync(modelId, repoId, filename, revision, destinationPath, CancellationToken.None));
 
         return modelId;
     }
@@ -122,9 +116,7 @@ public class ModelDownloadService
             modelId = model.Id;
         }
 
-        var cts = new CancellationTokenSource();
-        _activeDownloads[modelId] = cts;
-        _ = Task.Run(() => RunCheckpointDownloadAsync(modelId, repoId, folder, cts.Token));
+        _ = Task.Run(() => RunCheckpointDownloadAsync(modelId, repoId, folder, CancellationToken.None));
         return modelId;
     }
 
@@ -158,12 +150,9 @@ public class ModelDownloadService
             await context.SaveChangesAsync();
         }
 
-        var cts = new CancellationTokenSource();
-        _activeDownloads[modelId] = cts;
-
         _ = checkpoint
-            ? Task.Run(() => RunCheckpointDownloadAsync(modelId, repoId, destinationPath, cts.Token))
-            : Task.Run(() => RunDownloadAsync(modelId, repoId, filename, "main", destinationPath, cts.Token));
+            ? Task.Run(() => RunCheckpointDownloadAsync(modelId, repoId, destinationPath, CancellationToken.None))
+            : Task.Run(() => RunDownloadAsync(modelId, repoId, filename, "main", destinationPath, CancellationToken.None));
 
         return modelId;
     }
@@ -238,10 +227,6 @@ public class ModelDownloadService
             await MarkErrorAsync(modelId, ex.Message);
             await _progressPublisher.PublishAsync(new DownloadProgress { ModelId = modelId, Status = "error", ErrorMessage = ex.Message });
         }
-        finally
-        {
-            _activeDownloads.TryRemove(modelId, out _);
-        }
     }
 
     /// <summary>
@@ -269,15 +254,6 @@ public class ModelDownloadService
     }
 
     private static readonly string[] GenericFileWords = ["model", "diffusion", "pytorch"];
-
-    public bool CancelDownload(Guid modelId)
-    {
-        if (!_activeDownloads.TryGetValue(modelId, out var cts))
-            return false;
-
-        cts.Cancel();
-        return true;
-    }
 
     private async Task RunDownloadAsync(Guid modelId, string repoId, string filename, string revision, string destinationPath, CancellationToken ct)
     {
@@ -354,10 +330,6 @@ public class ModelDownloadService
             _logger.LogError(ex, "Failed to download {RepoId}/{Filename}.", repoId, filename);
             await MarkErrorAsync(modelId, ex.Message);
             await _progressPublisher.PublishAsync(new DownloadProgress { ModelId = modelId, Status = "error", ErrorMessage = ex.Message });
-        }
-        finally
-        {
-            _activeDownloads.TryRemove(modelId, out _);
         }
     }
 

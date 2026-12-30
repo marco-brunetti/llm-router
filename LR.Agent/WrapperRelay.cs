@@ -56,10 +56,8 @@ public sealed class WrapperRelay
 
     /// <summary>The wrappers alive right now, for the hello.</summary>
     public List<AgentWrapperInfo> Snapshot() => _links.Values
-        .Select(l => new AgentWrapperInfo { InstanceId = l.InstanceId, ServerRunning = l.ServerRunning, Port = l.Port })
+        .Select(l => new AgentWrapperInfo { InstanceId = l.InstanceId, ServerRunning = l.ServerRunning })
         .ToList();
-
-    public int WrapperCount => _links.Count;
 
     public async Task AttachAsync(Guid instanceId, bool launch, CancellationToken ct)
     {
@@ -309,7 +307,7 @@ public sealed class WrapperRelay
             return null;
         }
 
-        var link = new Link(instanceId, connection) { ServerRunning = hello.ServerRunning, Port = hello.Port, LastHello = hello };
+        var link = new Link(instanceId, connection) { ServerRunning = hello.ServerRunning, LastHello = hello };
         if (_links.TryRemove(instanceId, out var previous))
             DropLink(previous);
         _links[instanceId] = link;
@@ -331,7 +329,6 @@ public sealed class WrapperRelay
                     case HelloEvent hello:
                         link.LastHello = hello;
                         link.ServerRunning = hello.ServerRunning;
-                        link.Port = hello.Port;
                         if (link.PendingAttach)
                         {
                             link.PendingAttach = false;
@@ -398,7 +395,6 @@ public sealed class WrapperRelay
         public Task? Reader { get; set; }
         public volatile bool PendingAttach;
         public volatile bool ServerRunning;
-        public int? Port { get; set; }
         public HelloEvent? LastHello { get; set; }
     }
 }

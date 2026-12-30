@@ -114,7 +114,6 @@ namespace LR.Agent
     public static class AgentInfo
     {
         public const string WindowsServiceName = "LRAgent";
-        public const string SystemdUnitName = "lr-agent";
 
         public static string Version { get; } =
             typeof(AgentInfo).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion is { } v

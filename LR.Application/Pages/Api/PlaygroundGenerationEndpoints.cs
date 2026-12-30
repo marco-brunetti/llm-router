@@ -6,14 +6,14 @@ using LR.Application.Services;
 using LR.Core.Interfaces;
 using LR.Core.Models;
 using LR.Core.Services;
-using LR.Core.Services.EngineBuilds;
 
 namespace LR.Application.Pages.Api;
 
 /// <summary>
-/// Admin-side endpoints behind the Playground's Generate page (image and video presets). Unlike chat,
-/// these don't reuse a public API handler: OpenAI's images endpoint has no progress, no image inputs
-/// and no video, so generation runs on the engine's native job API (<see cref="IGenerationJobProvider"/>).
+/// Admin-side endpoints used by the unified Playground for image and video generation (capabilities
+/// and run). Unlike chat, these don't reuse a public API handler: OpenAI's images endpoint has no
+/// progress, no image inputs and no video, so generation runs on the engine's native job API
+/// (<see cref="IGenerationJobProvider"/>).
 /// It still goes through routing — model auto-start, fallback, memory groups, the concurrency slot —
 /// and the slot is held until the job ends, so idle-unload and memory-group eviction leave the model
 /// alone mid-job. Mapped under <c>/api/playground</c> by <see cref="PlaygroundEndpoints"/>.
@@ -27,43 +27,6 @@ public static class PlaygroundGenerationEndpoints
 
     public static RouteGroupBuilder MapPlaygroundGenerationEndpoints(this RouteGroupBuilder group)
     {
-        // Image/video presets, plus whether each one's model is loaded and the preset's own
-        // generation defaults — shown as placeholders until the loaded server's capabilities say more.
-        group.MapGet("/generation/presets", (IPresetManager presetManager, IServerManager serverManager, IEngineCatalog engines) =>
-        {
-            var servers = serverManager.GetAllInstances().ToDictionary(s => s.Id);
-            var presets = presetManager.GetAllPresets()
-                .OfModality(servers.Values, engines, EngineModality.Image)
-                .OrderBy(p => p.Name, StringComparer.OrdinalIgnoreCase)
-                .Select(p =>
-                {
-                    servers.TryGetValue(p.ServerInstanceId, out var server);
-                    string? setting(string key) => p.EngineSettings.GetValueOrDefault(key) is { Length: > 0 } v ? v : null;
-                    return new
-                    {
-                        id = p.Id,
-                        name = p.Name,
-                        serverName = server?.Name,
-                        serverStatus = server?.Status.ToString(),
-                        loaded = server is { Status: ServerStatus.Running } && server.ActivePresetId == p.Id,
-                        modelFile = string.IsNullOrEmpty(p.ModelPath) ? null : Path.GetFileName(p.ModelPath),
-                        defaults = new Dictionary<string, string?>
-                        {
-                            ["width"] = setting(StableDiffusionPresetSettings.Width),
-                            ["height"] = setting(StableDiffusionPresetSettings.Height),
-                            ["sample_steps"] = setting(StableDiffusionPresetSettings.Steps),
-                            ["txt_cfg"] = setting(StableDiffusionPresetSettings.CfgScale),
-                            ["distilled_guidance"] = setting(StableDiffusionPresetSettings.Guidance),
-                            ["sample_method"] = setting(StableDiffusionPresetSettings.SamplingMethod),
-                            ["scheduler"] = setting(StableDiffusionPresetSettings.Scheduler),
-                            ["seed"] = setting(StableDiffusionPresetSettings.Seed),
-                            ["negative_prompt"] = setting(StableDiffusionPresetSettings.NegativePrompt),
-                        },
-                    };
-                });
-            return Results.Json(presets);
-        });
-
         // The loaded model's capability document (image or video mode, defaults, samplers, LoRAs,
         // preview modes, limits) — only while the preset is what its server is running.
         group.MapGet("/generation/capabilities", async (Guid presetId, IServerManager serverManager, CancellationToken ct) =>

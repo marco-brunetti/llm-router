@@ -12,9 +12,4 @@ public interface IAutoRestartService
     /// Returns true if the restart was attempted, false if max retries were reached or already restarting.
     /// </summary>
     Task<bool> AttemptRestartAsync(ServerInstance instance);
-
-    /// <summary>
-    /// Resets the restart counter for a server (called after successful manual start).
-    /// </summary>
-    void ResetRestartCount(int serverInstanceId);
 }

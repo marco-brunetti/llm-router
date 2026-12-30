@@ -100,11 +100,6 @@ public class LRDbContext : DbContext
                 .WithOne(l => l.ServerInstance)
                 .HasForeignKey(l => l.ServerInstanceId)
                 .OnDelete(DeleteBehavior.Cascade);
-            // Cascade delete: deleting a server cascades to its logs
-            entity.HasMany(s => s.Logs)
-                .WithOne(l => l.ServerInstance)
-                .HasForeignKey(l => l.ServerInstanceId)
-                .OnDelete(DeleteBehavior.Cascade);
             entity.HasOne(s => s.ActivePreset)
                 .WithMany()
                 .HasForeignKey(s => s.ActivePresetId)

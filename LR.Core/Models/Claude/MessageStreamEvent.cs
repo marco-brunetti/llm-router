@@ -3,21 +3,6 @@ using System.Text.Json.Serialization;
 namespace LR.Core.Models.Claude;
 
 /// <summary>
-/// SSE event types for Claude streaming responses.
-/// </summary>
-public class MessageStreamEvent
-{
-    [JsonPropertyName("type")]
-    public string Type { get; set; } = string.Empty;
-
-    /// <summary>
-    /// The event data payload (varies by type).
-    /// </summary>
-    [JsonPropertyName("data")]
-    public object? Data { get; set; }
-}
-
-/// <summary>
 /// message_start event — contains the message ID, model, and usage.
 /// </summary>
 public class MessageStartData

@@ -41,7 +41,7 @@ public sealed class SharedLibraryDiscoveryTests : IDisposable
 
         IEngineInstallHandler[] handlers = [new LlamaCppInstallHandler(), new SdCppInstallHandler(), new TensorFoldInstallHandler(), new VllmInstallHandler(), new StrataInstallHandler()];
         _library = new ModelLibraryManager(_context, new NoGguf());
-        _engineManager = new EngineBuildManager(_context, new NoGitHub(), handlers);
+        _engineManager = new EngineBuildManager(_context, handlers);
         _discovery = new SharedLibraryDiscovery(
             _context, _library,
             new ModelSettings(new ModelLibrarySettings { RootFolder = _models }),
@@ -369,22 +369,9 @@ public sealed class SharedLibraryDiscoveryTests : IDisposable
             return Task.FromResult(Repos.GetValueOrDefault(repoId));
         }
 
-        public Task<IReadOnlyList<HfModelSummary>> SearchModelsAsync(string query, HfModelFormat format, string? pipelineTag = null, int limit = 20, CancellationToken ct = default) =>
-            Task.FromResult<IReadOnlyList<HfModelSummary>>([]);
         public Task<IReadOnlyList<HfRepoFile>> ListModelFilesAsync(string repoId, HfModelFormat format, CancellationToken ct = default) =>
             Task.FromResult<IReadOnlyList<HfRepoFile>>([]);
-        public Task<string?> GetFileTextAsync(string repoId, string filename, string revision = "main", CancellationToken ct = default) => Task.FromResult<string?>(null);
         public Task<string?> DownloadFileAsync(string repoId, string filename, string revision, string destinationPath, IProgress<DownloadProgress>? progress, CancellationToken ct = default) =>
             throw new NotSupportedException();
-    }
-
-    private sealed class NoGitHub : IGitHubClient
-    {
-        public Task<GitHubCompareResult?> CompareAsync(string repo, string baseRef, string headRef, CancellationToken ct = default) => Task.FromResult<GitHubCompareResult?>(null);
-        public Task<GitHubRelease?> GetLatestReleaseAsync(string repo, CancellationToken ct = default) => Task.FromResult<GitHubRelease?>(null);
-        public Task<GitHubRelease?> GetReleaseByTagAsync(string repo, string tag, CancellationToken ct = default) => Task.FromResult<GitHubRelease?>(null);
-        public Task<IReadOnlyList<GitHubRelease>> ListReleasesAsync(string repo, int limit = 20, CancellationToken ct = default) => Task.FromResult<IReadOnlyList<GitHubRelease>>([]);
-        public Task<string?> GetRawFileAsync(string repo, string reference, string path, CancellationToken ct = default) => Task.FromResult<string?>(null);
-        public Task DownloadAssetAsync(string downloadUrl, string destinationPath, IProgress<EngineBuildProgress>? progress, CancellationToken ct = default) => Task.CompletedTask;
     }
 }

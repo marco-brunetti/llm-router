@@ -121,14 +121,6 @@ let charts = {};
 // Server data from backend
 const servers = @Html.Raw(System.Text.Json.JsonSerializer.Serialize(Model.Servers.Select(s => new { id = s.Id, name = s.Name })));
 const serverNames = @Html.Raw(System.Text.Json.JsonSerializer.Serialize(Model.ServerNames));
-const presets = @Html.Raw(System.Text.Json.JsonSerializer.Serialize(Model.Presets.Select(p => new { id = p.Id, name = p.Name })));
-
-// Running summary-card totals, seeded from the page-load snapshot and updated in place as
-// SignalR events arrive (see connectStatsHub below) — kept exact via the same incremental-
-// average formula GetAvgTotalLatencyAsync uses, since both share the same 24h/all-servers scope.
-let liveTotalRequests = @Model.TotalRequests;
-let liveTotalTokens = @Model.TotalTokens;
-let liveAvgLatencyMs = @Model.AvgLatencyMs.ToString(System.Globalization.CultureInfo.InvariantCulture);
 
 // Line colors, read straight from the active theme's --neon-* variables (site.css picks
 // values that clear >= 3:1 contrast against the canvas background per WCAG 1.4.11 already).
@@ -209,43 +201,6 @@ async function loadTokenBreakdown(rangeKey = '24h') {
         charts.tokens.data.datasets[1].data = data.map(d => d.output);
         charts.tokens.update();
     } catch (e) { console.error('Failed to load token breakdown:', e); }
-}
-
-const numberFmt = new Intl.NumberFormat('en-GB');
-
-async function loadKeyUsage(rangeKey = '24h') {
-    const from = getFromTimestamp(rangeKey);
-    const body = document.getElementById('keyUsageBody');
-    try {
-        const resp = await fetch(`/api/stats/key-usage?from=${encodeURIComponent(from)}`);
-        const rows = await resp.json();
-
-        if (!rows.length) {
-            body.innerHTML = '<tr><td colspan="6" class="py-4 text-text-secondary italic">No requests in this range.</td></tr>';
-            return;
-        }
-
-        body.innerHTML = rows.map(r => {
-            const label = r.keyPrefix
-                ? `${escapeHtml(r.name)} <span class="text-text-secondary font-mono text-xs">${escapeHtml(r.keyPrefix)}…</span>`
-                : `<span class="text-text-secondary italic">${escapeHtml(r.name)}</span>`;
-            return `<tr class="border-b border-gray-800/60">
-                <td class="py-2 pr-4">${label}</td>
-                <td class="py-2 px-4 text-right tabular-nums">${numberFmt.format(r.requestCount)}</td>
-                <td class="py-2 px-4 text-right tabular-nums">${numberFmt.format(r.inputTokens)}</td>
-                <td class="py-2 px-4 text-right tabular-nums">${numberFmt.format(r.outputTokens)}</td>
-                <td class="py-2 px-4 text-right tabular-nums font-medium">${numberFmt.format(r.totalTokens)}</td>
-                <td class="py-2 pl-4 text-right tabular-nums">${numberFmt.format(r.avgLatencyMs)} ms</td>
-            </tr>`;
-        }).join('');
-    } catch (e) {
-        console.error('Failed to load key usage:', e);
-        body.innerHTML = '<tr><td colspan="6" class="py-4 text-neon-red">Failed to load.</td></tr>';
-    }
-}
-
-function escapeHtml(s) {
-    return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
 
 function buildMultiServerChart(dataPointsByServerId, servers, colors, labelPrefix) {
@@ -360,8 +315,6 @@ window.updateAllCharts = async function(rangeKey = '24h') {
 
     // Token breakdown (input vs output)
     loadTokenBreakdown(rangeKey);
-
-    // Per-key usage table
 };
 
 // Runs immediately rather than waiting for DOMContentLoaded: the canvases above are
@@ -463,18 +416,7 @@ function scheduleChartRefresh() {
     }, 2000);
 }
 
-function handleStatUpdate(stat) {
-    liveTotalRequests += 1;
-    liveTotalTokens += stat.promptTokensProcessed + stat.generatedTokenCount;
-    liveAvgLatencyMs = ((liveAvgLatencyMs * (liveTotalRequests - 1)) + stat.totalLatencyMs) / liveTotalRequests;
-
-    const reqEl = document.getElementById('statTotalRequests');
-    const tokEl = document.getElementById('statTotalTokens');
-    const latEl = document.getElementById('statAvgLatency');
-    if (reqEl) reqEl.textContent = liveTotalRequests;
-    if (tokEl) tokEl.textContent = liveTotalTokens;
-    if (latEl) latEl.textContent = liveAvgLatencyMs.toFixed(1) + ' ms';
-
+function handleStatUpdate() {
     scheduleChartRefresh();
 }
 

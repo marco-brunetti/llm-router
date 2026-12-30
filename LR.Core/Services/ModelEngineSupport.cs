@@ -39,8 +39,6 @@ public static class ModelEngineSupport
         return [ServerEngine.LlamaCpp];
     }
 
-    public static bool Supports(LocalModel model, ServerEngine engine) => For(model).Contains(engine);
-
     /// <summary>Strata prepares Qwen3.8-Flash-Next GGUFs, recognised (as its setup recognises them) by name.</summary>
     private static bool IsStrataModel(LocalModel model)
     {

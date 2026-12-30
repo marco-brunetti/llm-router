@@ -100,10 +100,6 @@ public class ImagesGateway
         if (preset is null)
             return Error(400, $"Model '{model}' is not an image model.");
 
-        var owner = _serverManager.GetAllInstances().FirstOrDefault(s => s.Id == preset.ServerInstanceId);
-        if (owner is null || _engines.ModalityOf(owner.Engine) != EngineModality.Image)
-            return Error(400, $"Model '{model}' is not an image model.");
-
         var routeRequest = new RouteRequest
         {
             ModelName = model,

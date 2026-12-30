@@ -73,8 +73,6 @@ public class DashboardModel : PageModel
 
     // 24h activity summary for the stat tiles
     public long TotalRequests24h { get; set; }
-    public long TotalTokens24h { get; set; }
-    public double AvgLatencyMs24h { get; set; }
 
     public IReadOnlyList<ApiRequestLog> RecentRequests { get; set; } = new List<ApiRequestLog>();
 
@@ -184,8 +182,6 @@ public class DashboardModel : PageModel
 
         var from = DateTimeOffset.UtcNow.AddDays(-1);
         TotalRequests24h = await _stats.GetTotalRequestCountAsync(from: from);
-        TotalTokens24h = await _stats.GetTotalTokensProcessedAsync(from: from);
-        AvgLatencyMs24h = await _stats.GetAvgTotalLatencyAsync(from: from);
 
         var (logs, _) = await _requestLogger.GetRecentLogsAsync(6, from: from);
         RecentRequests = logs;

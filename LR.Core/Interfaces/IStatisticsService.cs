@@ -27,18 +27,6 @@ public interface IStatisticsService
     Task<IReadOnlyDictionary<Guid, ModelStatistics>> GetLatestByPresetAsync(IReadOnlyCollection<Guid> presetIds);
 
     /// <summary>
-    /// Gets average prompt processing throughput (tokens/sec) per server over the time range.
-    /// Returns a dictionary of ServerInstanceId → avg tokens/sec.
-    /// </summary>
-    Task<Dictionary<Guid, double>> GetAvgPromptTokensPerSecByServerAsync(DateTimeOffset from, DateTimeOffset to);
-
-    /// <summary>
-    /// Gets average generation throughput (tokens/sec) per server over the time range.
-    /// Returns a dictionary of ServerInstanceId → avg tokens/sec.
-    /// </summary>
-    Task<Dictionary<Guid, double>> GetAvgGenTokensPerSecByServerAsync(DateTimeOffset from, DateTimeOffset to);
-
-    /// <summary>
     /// Gets context window usage over time for a given preset.
     /// Returns a list of (timestamp, tokens used) tuples.
     /// </summary>

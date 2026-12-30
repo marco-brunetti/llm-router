@@ -100,7 +100,7 @@ builder.Services.AddSingleton<IGgufMetadataReader, GgufMetadataReader>();
 // Chat-template free-variable extractor (Singleton — stateless pure-function lexer)
 builder.Services.AddSingleton<IChatTemplateVariableExtractor, ChatTemplateVariableExtractor>();
 
-// Compute device inventory (Singleton — stateless WMI/pnputil wrapper). ComputeDeviceService
+// Compute device inventory (Singleton — stateless WMI wrapper). ComputeDeviceService
 // checks OperatingSystem.IsWindows() itself at each call site, so it's safe to register
 // unconditionally; the pragma silences the platform-compat analyzer's false positive on the
 // constructor reference here.
@@ -162,7 +162,6 @@ builder.Services.AddHttpClient(VllmRecipeClient.HttpClientName, client =>
 builder.Services.AddSingleton<IVllmRecipeClient, VllmRecipeClient>();
 builder.Services.AddScoped<IVllmModelLibrary, VllmModelLibrary>();
 builder.Services.AddScoped<IEngineBuildManager, EngineBuildManager>();
-builder.Services.AddSingleton<IEngineBuildProgressPublisher, EngineBuildProgressPublisher>();
 builder.Services.AddSingleton<EngineBuildService>();
 builder.Services.AddScoped<LR.Application.Services.EngineBuildReconciliationService>();
 
@@ -401,9 +400,6 @@ app.MapHub<LR.Application.Hubs.ServerHub>("/serverHub");
 // SignalR hub for model download progress
 app.MapHub<LR.Application.Hubs.ModelDownloadHub>("/modelDownloadHub");
 
-// SignalR hub for engine build (download/compile) progress
-app.MapHub<LR.Application.Hubs.EngineBuildHub>("/engineBuildHub");
-
 // SignalR hub for live inference statistics
 app.MapHub<LR.Application.Hubs.StatsHub>("/statsHub");
 
@@ -608,4 +604,5 @@ static bool IsRoutingApiPath(PathString path) =>
     path.StartsWithSegments("/api/show") ||
     path.StartsWithSegments("/api/generate") ||
     path.StartsWithSegments("/api/embed") ||
+    path.StartsWithSegments("/api/embeddings") ||
     path.StartsWithSegments("/api/ps");

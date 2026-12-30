@@ -129,7 +129,6 @@ public sealed class TensorFoldProviderTests : IDisposable
         var latest = await TensorFoldReleaseProfile.Instance.GetLatestReleaseAsync(github);
 
         Assert.Equal("v1.2.8", latest?.TagName);
-        Assert.Equal("v1.2.8", await new TensorFoldInstallHandler().GetLatestRefAsync(new EngineBuild(), github));
     }
 
     [Fact]
@@ -417,8 +416,6 @@ public sealed class TensorFoldProviderTests : IDisposable
         public Task<GitHubRelease?> GetLatestReleaseAsync(string repo, CancellationToken ct = default) => Task.FromResult(Releases.FirstOrDefault());
         public Task<GitHubRelease?> GetReleaseByTagAsync(string repo, string tag, CancellationToken ct = default) => Task.FromResult(Releases.FirstOrDefault(r => r.TagName == tag));
         public Task<IReadOnlyList<GitHubRelease>> ListReleasesAsync(string repo, int limit = 20, CancellationToken ct = default) => Task.FromResult<IReadOnlyList<GitHubRelease>>(Releases);
-        public Task<GitHubCompareResult?> CompareAsync(string repo, string baseRef, string headRef, CancellationToken ct = default) => Task.FromResult<GitHubCompareResult?>(null);
-        public Task<string?> GetRawFileAsync(string repo, string reference, string path, CancellationToken ct = default) => Task.FromResult<string?>(null);
         public Task DownloadAssetAsync(string downloadUrl, string destinationPath, IProgress<EngineBuildProgress>? progress, CancellationToken ct = default) => Task.CompletedTask;
     }
 }

@@ -180,8 +180,6 @@ public static partial class AudioPresetSettings
     public static string? FamilyOf(ModelPreset preset) => Text(preset.EngineSettings, Family);
     public static string? TaskOf(ModelPreset preset) => Text(preset.EngineSettings, Task)?.ToLowerInvariant();
     public static string? ModeOf(ModelPreset preset) => Text(preset.EngineSettings, Mode)?.ToLowerInvariant() ?? "offline";
-    public static string? BackendOf(ModelPreset preset) => Text(preset.EngineSettings, Backend)?.ToLowerInvariant() ?? "cuda";
-    public static int BusyTimeoutOf(ModelPreset preset) => Int(preset.EngineSettings, BusyTimeoutMs, min: 0) ?? 300000;
 
     /// <summary>Session option key=value pairs declared on the preset (for display/inspection).</summary>
     public static IReadOnlyDictionary<string, string> SessionOptionsOf(ModelPreset preset) => OptionMapOf(preset, SessionOptions);

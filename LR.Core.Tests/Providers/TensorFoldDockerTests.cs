@@ -30,9 +30,9 @@ public sealed class TensorFoldDockerTests : IDisposable
 
     private string DockerInstall()
     {
-        var folder = Path.Combine(_root, TensorFoldDocker.FolderName("v1.2.7"));
+        var folder = Path.Combine(_root, "tensorfold-1.2.7-xpu-docker");
         Directory.CreateDirectory(folder);
-        File.WriteAllText(Path.Combine(folder, "Dockerfile"), TensorFoldDocker.Dockerfile);
+        File.WriteAllText(Path.Combine(folder, "Dockerfile"), "");
         return folder;
     }
 
@@ -52,31 +52,6 @@ public sealed class TensorFoldDockerTests : IDisposable
         Assert.True(TensorFoldDocker.IsInstall(folder));
         Assert.Null(new TensorFoldEngineDescriptor().ValidateInstallFolder(folder));
         Assert.False(TensorFoldDocker.IsDockerFolder(Path.Combine(_root, "tensorfold-1.2.7-linux-x86_64")));
-    }
-
-    [Fact]
-    public void Dockerfile_PinsTheRuntime_AndBakesInTheDriverKey()
-    {
-        var dockerfile = TensorFoldDocker.Dockerfile;
-
-        Assert.All(TensorFoldDocker.IntelRuntime, r => Assert.Contains(r.Url, dockerfile));
-        Assert.Contains("sha256sum -c intel-runtime.sha256", dockerfile);
-        Assert.Contains("AllowUnrestrictedSize=1", dockerfile);
-        Assert.Contains("NEOReadDebugKeys=1", dockerfile);
-        Assert.Contains("zig build xpu-native", dockerfile);
-        Assert.Contains($"ENTRYPOINT [\"{TensorFoldDocker.ContainerExecutable}\"]", dockerfile);
-        Assert.DoesNotContain("\r", dockerfile);
-    }
-
-    [Theory]
-    [InlineData("v1.2.7", true)]
-    [InlineData("main", true)]
-    [InlineData("feature/xpu-fix", true)]
-    [InlineData("v1.2.7; rm -rf /", false)]
-    [InlineData("-Dflag", false)]
-    public void Refs_AreChecked_BeforeReachingTheBuild(string gitRef, bool valid)
-    {
-        Assert.Equal(valid, TensorFoldDocker.IsValidRef(gitRef));
     }
 
     [Fact]

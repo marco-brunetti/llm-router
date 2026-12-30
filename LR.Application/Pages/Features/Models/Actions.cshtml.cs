@@ -36,66 +36,16 @@ public class ModelsActionsModel : PageModel
     [BindProperty]
     public bool DeleteFile { get; set; }
 
-    [BindProperty]
-    public string? FilePath { get; set; }
-
-    [BindProperty]
-    public string? Name { get; set; }
-
-    [BindProperty]
-    public string? RepoId { get; set; }
-
-    [BindProperty]
-    public string? Filename { get; set; }
-
-    [BindProperty]
-    public string? Revision { get; set; }
-
     public async Task<IActionResult> OnPostAsync()
     {
         return Command?.ToLowerInvariant() switch
         {
-            "import" => await HandleImportAsync(),
             "refresh" => await HandleRefreshAsync(),
             "delete" => await HandleDeleteAsync(),
-            "download" => await HandleDownloadAsync(),
-            "downloadcheckpoint" => await HandleDownloadCheckpointAsync(),
             "checkupdate" => await HandleCheckUpdateAsync(),
             "update" => await HandleUpdateAsync(),
             _ => BadRequest(new { success = false, message = $"Unknown command: {Command}" })
         };
-    }
-
-    /// <summary>Downloads a whole repo as a checkpoint folder (TensorFold, vLLM).</summary>
-    private async Task<IActionResult> HandleDownloadCheckpointAsync()
-    {
-        try
-        {
-            if (string.IsNullOrWhiteSpace(RepoId))
-                return JsonResult(new { success = false, message = "A repo id is required." });
-            var id = await _downloadService.StartCheckpointDownloadAsync(RepoId.Trim(), string.IsNullOrWhiteSpace(Name) ? null : Name, HttpContext.RequestAborted);
-            return JsonResult(new { success = true, modelId = id, message = "Download started." });
-        }
-        catch (Exception ex)
-        {
-            return JsonResult(new { success = false, message = ex.Message });
-        }
-    }
-
-    private async Task<IActionResult> HandleImportAsync()
-    {
-        try
-        {
-            if (string.IsNullOrWhiteSpace(FilePath))
-                return JsonResult(new { success = false, message = "File path is required." });
-
-            var model = await _modelLibrary.ImportFromPathAsync(FilePath, string.IsNullOrWhiteSpace(Name) ? null : Name);
-            return JsonResult(new { success = true, modelId = model.Id, message = $"Imported '{model.Name}'." });
-        }
-        catch (Exception ex)
-        {
-            return JsonResult(new { success = false, message = ex.Message });
-        }
     }
 
     private async Task<IActionResult> HandleRefreshAsync()
@@ -132,23 +82,6 @@ public class ModelsActionsModel : PageModel
         }
         var ok = await _modelLibrary.DeleteAsync(ModelId, DeleteFile);
         return JsonResult(new { success = ok, message = ok ? "Model deleted." : "Model not found." });
-    }
-
-    private async Task<IActionResult> HandleDownloadAsync()
-    {
-        try
-        {
-            if (string.IsNullOrWhiteSpace(RepoId) || string.IsNullOrWhiteSpace(Filename))
-                return JsonResult(new { success = false, message = "Repo and filename are required." });
-
-            var revision = string.IsNullOrWhiteSpace(Revision) ? "main" : Revision;
-            var modelId = await _downloadService.StartDownloadAsync(RepoId, Filename, revision, string.IsNullOrWhiteSpace(Name) ? null : Name);
-            return JsonResult(new { success = true, modelId, message = "Download started." });
-        }
-        catch (Exception ex)
-        {
-            return JsonResult(new { success = false, message = ex.Message });
-        }
     }
 
     private async Task<IActionResult> HandleCheckUpdateAsync()

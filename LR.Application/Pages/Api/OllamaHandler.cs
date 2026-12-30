@@ -17,7 +17,7 @@ namespace LR.Application.Pages.Api;
 /// Ollama API handler.
 /// Maps /api/chat and /api/tags endpoints.
 /// </summary>
-public class OllamaHandler : IProtocolHandler
+public class OllamaHandler
 {
     private readonly IServerManager _serverManager;
     private readonly IPresetManager _presetManager;
@@ -32,9 +32,6 @@ public class OllamaHandler : IProtocolHandler
     private readonly ILogger<OllamaHandler> _logger;
     private readonly EmbeddingsGateway _embeddings;
     private readonly IEngineCatalog _engines;
-
-    public ApiProtocol Protocol => ApiProtocol.Ollama;
-    public string PathPrefix => "/api";
 
     public OllamaHandler(
         IServerManager serverManager,

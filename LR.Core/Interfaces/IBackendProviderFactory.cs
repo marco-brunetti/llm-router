@@ -9,11 +9,6 @@ namespace LR.Core.Interfaces;
 public interface IBackendProviderFactory
 {
     /// <summary>
-    /// Registers a factory function for the given server engine.
-    /// </summary>
-    void Register(ServerEngine engine, Func<IBackendProvider> factory);
-
-    /// <summary>
     /// Creates a new backend provider for the specified server engine.
     /// Returns null if no provider is registered for that engine.
     /// </summary>

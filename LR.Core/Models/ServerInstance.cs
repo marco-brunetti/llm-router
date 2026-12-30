@@ -111,12 +111,6 @@ public class ServerInstance
     public RemoteAgent? Agent { get; set; }
 
     /// <summary>
-    /// Whether an auto-restart is currently in progress (prevents concurrent restart attempts).
-    /// </summary>
-    [NotMapped]
-    public bool IsAutoRestarting { get; set; }
-
-    /// <summary>
     /// Navigation: presets belonging to this server instance.
     /// </summary>
     [ForeignKey(nameof(ModelPreset.ServerInstanceId))]

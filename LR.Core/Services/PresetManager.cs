@@ -28,9 +28,6 @@ public class PresetManager : IPresetManager
         return _context.ModelPresets.ToList().AsReadOnly();
     }
 
-    public ModelPreset? FindByModelName(string? modelName) =>
-        ModelAliasMatcher.Resolve(GetAllPresets(), modelName);
-
     public IReadOnlyList<ModelPreset> FindAllByModelName(string? modelName) =>
         ModelAliasMatcher.ResolveAll(GetAllPresets(), modelName).ToList().AsReadOnly();
 
@@ -196,13 +193,6 @@ public class PresetManager : IPresetManager
             .Where(p => p.ServerInstanceId == serverInstanceId)
             .ToListAsync();
         return presets.AsReadOnly();
-    }
-
-    public IReadOnlyList<ModelPreset> GetByServerInstanceId(Guid serverInstanceId)
-    {
-        return _context.ModelPresets
-            .Where(p => p.ServerInstanceId == serverInstanceId)
-            .ToList().AsReadOnly();
     }
 
     public async Task<ModelPreset?> GetByIdAsync(Guid presetId)

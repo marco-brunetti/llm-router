@@ -20,7 +20,7 @@ public enum SyclKeepAliveState
     /// <summary>A keep-alive this router can't manage is running (e.g. a server's companion app).</summary>
     RunningExternally,
     Failed,
-    /// <summary>Stopped from the Devices page; not restarted until started again (or the router restarts).</summary>
+    /// <summary>Explicitly stopped; not restarted until started again (or the router restarts).</summary>
     Stopped,
 }
 
@@ -73,8 +73,8 @@ public sealed class SyclKeepAliveService : BackgroundService
     private string? _processConfig;
     private DateTimeOffset _lastStartAttempt = DateTimeOffset.MinValue;
 
-    // Manual stop from the Devices page. In memory on purpose: Mode = Off is the persistent switch,
-    // so a router restart goes back to what the Mode says.
+    // Manual stop flag (no current UI calls it). In memory on purpose: Mode = Off is the persistent
+    // switch, so a router restart goes back to what the Mode says.
     private volatile bool _stopped;
 
     public SyclKeepAliveStatus Status { get; private set; } = new(SyclKeepAliveState.Idle, "Not checked yet.");

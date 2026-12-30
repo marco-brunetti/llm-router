@@ -216,7 +216,6 @@ public sealed class AgentWrapperInfo
 {
     public Guid InstanceId { get; set; }
     public bool ServerRunning { get; set; }
-    public int? Port { get; set; }
 }
 
 /// <summary>One path in an <see cref="AgentPathsReport"/>.</summary>

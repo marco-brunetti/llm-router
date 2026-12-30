@@ -16,14 +16,6 @@ namespace LR.Core.Services;
 public static class StrataMetricsSnapshot
 {
     /// <summary>
-    /// Parses <c>live.prefill_tok_s_mean</c>. Returns null when the body is empty, not JSON, has
-    /// no <c>live</c> object, or the field is missing/null/non-numeric. A non-positive value also
-    /// yields null (the request has no measured prefill rate yet).
-    /// </summary>
-    public static double? PrefillTokensPerSecondFromJson(string? body) =>
-        TryParsePrefillTokensPerSecond(body, out var value) ? value : null;
-
-    /// <summary>
     /// Parses <c>live.prefill_tok_s_mean</c>, telling "not a usable metrics payload" apart from
     /// "the field is absent/null". Returns false for empty or malformed JSON, or when there is no
     /// <c>live</c> object; <paramref name="tokensPerSecond"/> is then null. When the <c>live</c>

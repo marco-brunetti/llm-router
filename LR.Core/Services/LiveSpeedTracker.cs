@@ -190,19 +190,6 @@ public sealed class LiveSpeedTracker : ILiveSpeedTracker
     }
 
     /// <inheritdoc />
-    public LiveSpeedSnapshot? Get(Guid serverId)
-    {
-        if (!_states.TryGetValue(serverId, out var state))
-            return null;
-
-        var now = _time.GetUtcNow();
-        lock (state.Sync)
-        {
-            return BuildSnapshot(serverId, state, now);
-        }
-    }
-
-    /// <inheritdoc />
     public IReadOnlyDictionary<Guid, LiveSpeedSnapshot> Snapshot()
     {
         var now = _time.GetUtcNow();

@@ -3,15 +3,6 @@ using System.Text.Json.Serialization;
 namespace LR.Core.Wrapper;
 
 /// <summary>
-/// Which stream a captured output line came from.
-/// </summary>
-public enum WrapperOutputStream
-{
-    Stdout,
-    Stderr
-}
-
-/// <summary>
 /// Base type for all messages exchanged over the router&lt;-&gt;wrapper named pipe.
 /// Serialized as NDJSON with a "$type" discriminator so both ends can share one wire format.
 /// </summary>
@@ -92,9 +83,7 @@ public sealed class HelloEvent : WrapperMessage
     public int WrapperPid { get; set; }
     public int? ServerPid { get; set; }
     public bool ServerRunning { get; set; }
-    public bool CompanionRunning { get; set; }
     public int? Port { get; set; }
-    public List<string> RecentOutputBacklog { get; set; } = new();
 }
 
 /// <summary>
@@ -102,7 +91,6 @@ public sealed class HelloEvent : WrapperMessage
 /// </summary>
 public sealed class OutputLineEvent : WrapperMessage
 {
-    public WrapperOutputStream Stream { get; set; }
     public string Line { get; set; } = string.Empty;
 }
 

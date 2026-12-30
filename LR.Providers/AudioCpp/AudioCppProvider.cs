@@ -1,6 +1,5 @@
 using System.Net;
 using System.Net.Http.Headers;
-using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
@@ -72,9 +71,6 @@ public partial class AudioCppProvider : ManagedServerProviderBase
         return match.Success ? int.Parse(match.Groups[1].Value) : null;
     }
 
-    /// <summary>Server URL of the managed backend, for the gateway/playground.</summary>
-    public string? BackendUrl => BackendBaseUrl;
-
     /// <summary>
     /// Sends a request directly to the audio.cpp backend with the routed model alias. Content can be
     /// JSON, multipart or null. The caller owns/disposes the returned response.
@@ -87,14 +83,6 @@ public partial class AudioCppProvider : ManagedServerProviderBase
         request.Content = content;
         return await BackendHttpClient.SendAsync(request, completion, cancellationToken);
     }
-
-    public Task<HttpResponseMessage> SendJsonAsync(HttpMethod method, string path, string json, CancellationToken cancellationToken = default) =>
-        SendBackendAsync(method, path, new StringContent(RewriteJsonModel(json), Encoding.UTF8, "application/json"),
-            HttpCompletionOption.ResponseContentRead, cancellationToken);
-
-    public Task<HttpResponseMessage> SendJsonStreamAsync(HttpMethod method, string path, string json, CancellationToken cancellationToken = default) =>
-        SendBackendAsync(method, path, new StringContent(RewriteJsonModel(json), Encoding.UTF8, "application/json"),
-            HttpCompletionOption.ResponseHeadersRead, cancellationToken);
 
     /// <summary>Rewrites <c>model</c> to the router-controlled alias for JSON task/speech payloads.</summary>
     public static string RewriteJsonModel(string json)

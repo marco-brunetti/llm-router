@@ -31,24 +31,6 @@ public class HuggingFaceClient : IHuggingFaceClient
         _logger = logger;
     }
 
-    public async Task<IReadOnlyList<HfModelSummary>> SearchModelsAsync(
-        string query,
-        HfModelFormat format,
-        string? pipelineTag = null,
-        int limit = 20,
-        CancellationToken ct = default)
-    {
-        var url = $"{BaseUrl}/api/models?search={Uri.EscapeDataString(query)}&filter={format.HubFilter()}&limit={limit}";
-        if (!string.IsNullOrWhiteSpace(pipelineTag))
-            url += $"&pipeline_tag={Uri.EscapeDataString(pipelineTag)}";
-        using var request = await CreateRequestAsync(HttpMethod.Get, url, ct);
-        using var response = await _httpClient.SendAsync(request, ct);
-        response.EnsureSuccessStatusCode();
-
-        var results = await response.Content.ReadFromJsonAsync<List<HfModelSummary>>(cancellationToken: ct);
-        return results ?? new List<HfModelSummary>();
-    }
-
     public async Task<HfRepoDetail?> GetRepoDetailAsync(string repoId, CancellationToken ct = default)
     {
         var url = $"{BaseUrl}/api/models/{EscapeRepoId(repoId)}?blobs=true";
@@ -116,14 +98,6 @@ public class HuggingFaceClient : IHuggingFaceClient
 
         File.Move(tempPath, destinationPath, overwrite: true);
         return resolvedSha ?? (IsCommitSha(revision) ? revision : null);
-    }
-
-    public async Task<string?> GetFileTextAsync(string repoId, string filename, string revision = "main", CancellationToken ct = default)
-    {
-        var url = $"{BaseUrl}/{EscapeRepoId(repoId)}/resolve/{Uri.EscapeDataString(revision)}/{EscapeFilePath(filename)}";
-        using var request = await CreateRequestAsync(HttpMethod.Get, url, ct);
-        using var response = await _httpClient.SendAsync(request, ct);
-        return response.IsSuccessStatusCode ? await response.Content.ReadAsStringAsync(ct) : null;
     }
 
     private async Task<HttpRequestMessage> CreateRequestAsync(HttpMethod method, string url, CancellationToken ct)

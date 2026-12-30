@@ -33,8 +33,6 @@ public class LiveRequestHeartbeatTests
 
         public void Reset(Guid serverId) { }
 
-        public LiveSpeedSnapshot? Get(Guid serverId) => null;
-
         public IReadOnlyDictionary<Guid, LiveSpeedSnapshot> Snapshot() =>
             new Dictionary<Guid, LiveSpeedSnapshot>();
     }

@@ -91,37 +91,6 @@ public class StatisticsService : IStatisticsService
     }
 
     /// <inheritdoc />
-    public async Task<Dictionary<Guid, double>> GetAvgPromptTokensPerSecByServerAsync(DateTimeOffset from, DateTimeOffset to)
-    {
-        var stats = await _context.ModelStatistics
-            .Where(s => s.Timestamp >= from && s.Timestamp <= to
-                && (s.PromptTokensPerSecReported > 0 || s.PromptProcessingMs > 0))
-            .GroupBy(s => s.ServerInstanceId)
-            .Select(g => new
-            {
-                ServerId = g.Key,
-                AvgTokensPerSec = g.Average(s => s.PromptTokensPerSecReported > 0
-                    ? s.PromptTokensPerSecReported
-                    : (double)s.PromptTokensProcessed / s.PromptProcessingMs * 1000)
-            })
-            .ToListAsync();
-
-        return stats.ToDictionary(x => x.ServerId, x => x.AvgTokensPerSec);
-    }
-
-    /// <inheritdoc />
-    public async Task<Dictionary<Guid, double>> GetAvgGenTokensPerSecByServerAsync(DateTimeOffset from, DateTimeOffset to)
-    {
-        var stats = await _context.ModelStatistics
-            .Where(s => s.Timestamp >= from && s.Timestamp <= to && s.GenerationMs > 0)
-            .GroupBy(s => s.ServerInstanceId)
-            .Select(g => new { ServerId = g.Key, AvgTokensPerSec = g.Average(s => (double)s.GeneratedTokenCount / s.GenerationMs * 1000) })
-            .ToListAsync();
-
-        return stats.ToDictionary(x => x.ServerId, x => x.AvgTokensPerSec);
-    }
-
-    /// <inheritdoc />
     public async Task<List<(DateTimeOffset Timestamp, int TokensUsed)>> GetContextUsageOverTimeAsync(Guid presetId, DateTimeOffset from, DateTimeOffset to)
     {
         var results = await _context.ModelStatistics

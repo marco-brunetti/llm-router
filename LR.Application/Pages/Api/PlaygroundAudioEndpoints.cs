@@ -265,7 +265,6 @@ public static class PlaygroundAudioEndpoints
             }
 
             var request = BuildTaskRequest(input, task, family);
-            var options = input.Options is null ? new JsonObject() : JsonSerializer.SerializeToNode(input.Options) as JsonObject ?? new JsonObject();
             var hasAudioInput = !string.IsNullOrEmpty(input.AudioBase64);
             var useStreaming = mode == "streaming" && !hasAudioInput && task is "gen" or "tts" or "clon";
             var backendPath = useStreaming ? "/v1/tasks/stream" : "/v1/tasks/run";
@@ -509,7 +508,7 @@ public static class PlaygroundAudioEndpoints
                     }
                 }
                 artifacts.Add(new SavedArtifact(id, kind, meta, mediaId, url, downloadUrl, mime, bytes,
-                    preview is { Length: > 100_000 } ? preview[..100_000] : preview, error));
+                    preview, error));
             }
         }
         return new SavedMediaResult(outputs, artifacts);
@@ -759,7 +758,6 @@ public static class PlaygroundAudioEndpoints
                 }
                 catch (JsonException) { throw new InvalidOperationException("Invalid options JSON."); }
             }
-            if (form["stream"].FirstOrDefault() is "1" or "true") input.Stream = true;
             var audioFile = form.Files.GetFile("audio") ?? form.Files.GetFile("file");
             if (audioFile is not null)
             {
@@ -849,7 +847,6 @@ public static class PlaygroundAudioEndpoints
         public string? VoiceId { get; set; }
         public string? Language { get; set; }
         public string? ScoreAbc { get; set; }
-        public bool Stream { get; set; }
 
         public string? FileNamesJson()
         {

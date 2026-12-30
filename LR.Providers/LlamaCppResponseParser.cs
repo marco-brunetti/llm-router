@@ -12,16 +12,6 @@ namespace LR.Providers;
 public static class LlamaCppResponseParser
 {
     /// <summary>
-    /// Parses a non-streaming llama.cpp response into a new RouteResponse.
-    /// </summary>
-    public static RouteResponse ParseRouteResponse(JsonElement root)
-    {
-        var response = new RouteResponse();
-        ParseRouteResponseInto(root, response);
-        return response;
-    }
-
-    /// <summary>
     /// Parses llama.cpp OpenAI-compatible JSON response into an existing RouteResponse.
     /// Used when we pre-allocate the RouteResponse for stdout timing correlation.
     /// </summary>
@@ -113,16 +103,6 @@ public static class LlamaCppResponseParser
         }
 
         response.TotalLatencyMs = response.PromptProcessingMs + response.GenerationMs;
-    }
-
-    /// <summary>
-    /// Builds a RouteResponse from streaming metadata.
-    /// </summary>
-    public static RouteResponse BuildRouteResponseFromStream(string accumulatedText, JsonElement root)
-    {
-        var response = new RouteResponse { Payload = accumulatedText };
-        BuildRouteResponseFromStreamInto(accumulatedText, root, response);
-        return response;
     }
 
     /// <summary>

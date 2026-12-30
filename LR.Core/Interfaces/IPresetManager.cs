@@ -28,11 +28,6 @@ public interface IPresetManager
     Task<IReadOnlyList<ModelPreset>> GetByServerInstanceIdAsync(Guid serverInstanceId);
 
     /// <summary>
-    /// Gets all presets for a specific server instance.
-    /// </summary>
-    IReadOnlyList<ModelPreset> GetByServerInstanceId(Guid serverInstanceId);
-
-    /// <summary>
     /// Gets a single preset by ID, or null if not found (async).
     /// </summary>
     Task<ModelPreset?> GetByIdAsync(Guid presetId);
@@ -51,12 +46,6 @@ public interface IPresetManager
     /// Gets all presets across all server instances.
     /// </summary>
     IReadOnlyList<ModelPreset> GetAllPresets();
-
-    /// <summary>
-    /// Resolves a client-requested model name to a preset by name or alias
-    /// (see <see cref="LR.Core.Services.ModelAliasMatcher"/>). Null if nothing matches.
-    /// </summary>
-    ModelPreset? FindByModelName(string? modelName);
 
     /// <summary>
     /// Resolves every preset that answers to the requested name/alias. Multiple presets on

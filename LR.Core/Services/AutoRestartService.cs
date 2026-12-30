@@ -144,11 +144,4 @@ public class AutoRestartService : IAutoRestartService
             _restarting.TryRemove(instance.Id, out _);
         }
     }
-
-    /// <inheritdoc />
-    public void ResetRestartCount(int serverInstanceId)
-    {
-        // This will be called from ServerManager when a manual start succeeds
-        // The actual DB update happens in ServerManager to avoid circular dependencies
-    }
 }

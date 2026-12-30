@@ -77,10 +77,6 @@ public static partial class CheckpointMetadataReader
         model.AllKvPairsJson = config.ToJsonString();
     }
 
-    /// <summary>The model class transformers loads it with (<c>Qwen3_5ForConditionalGeneration</c>), from <c>architectures</c>.</summary>
-    public static string? ArchitectureClass(JsonObject config) =>
-        config["architectures"] is JsonArray a && a.FirstOrDefault() is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
-
     /// <summary>
     /// A short label for the checkpoint's quantization: <c>MLX 4-bit g64</c> (mlx-lm writes
     /// <c>quantization</c>), <c>GPTQ 4-bit g128</c> / <c>AWQ</c> / <c>FP8</c> (<c>quantization_config</c>),

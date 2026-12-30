@@ -342,30 +342,6 @@ public class GgufMetadataReader : IGgufMetadataReader
         return false;
     }
 
-    private static bool TryGetLong(Dictionary<string, object> dict, string key, out long value)
-    {
-        if (dict.TryGetValue(key, out var val))
-        {
-            switch (val)
-            {
-                case long l:
-                    value = l;
-                    return true;
-                case int i:
-                    value = i;
-                    return true;
-                case uint u:
-                    value = u;
-                    return true;
-                case ulong ul when ul <= long.MaxValue:
-                    value = (long)ul;
-                    return true;
-            }
-        }
-        value = 0;
-        return false;
-    }
-
     private static bool TryGetDouble(Dictionary<string, object> dict, string key, out double value)
     {
         if (dict.TryGetValue(key, out var val))

@@ -36,10 +36,10 @@ public class LiveSpeedTrackerTests
         var server = Guid.NewGuid();
         var preset = Guid.NewGuid();
 
-        Assert.Null(tracker.Get(server));
+        Assert.Null(tracker.Snapshot().GetValueOrDefault(server));
 
         tracker.RequestStarted(server, preset);
-        var prefilling = tracker.Get(server)!;
+        var prefilling = tracker.Snapshot().GetValueOrDefault(server)!;
         Assert.Equal(LiveSpeedPhase.Prefilling, prefilling.Phase);
         Assert.Equal(1, prefilling.ActiveRequests);
         Assert.Equal(preset, prefilling.PresetId);
@@ -49,7 +49,7 @@ public class LiveSpeedTrackerTests
 
         time.Advance(TimeSpan.FromMilliseconds(100));
         tracker.FirstToken(server);
-        var generating = tracker.Get(server)!;
+        var generating = tracker.Snapshot().GetValueOrDefault(server)!;
         Assert.Equal(LiveSpeedPhase.Generating, generating.Phase);
         Assert.Equal(time.GetUtcNow(), generating.PhaseStartedAt);
 
@@ -57,13 +57,13 @@ public class LiveSpeedTrackerTests
         time.Advance(TimeSpan.FromSeconds(1));
         tracker.AddTokens(server, 5);
 
-        var live = tracker.Get(server)!;
+        var live = tracker.Snapshot().GetValueOrDefault(server)!;
         Assert.Equal(10.0, live.GenerationTokensPerSecond!.Value, precision: 3);
 
         var completedAt = time.GetUtcNow();
         tracker.RequestCompleted(server, Completed(pp: 1234, generated: 20, generationMs: 1000));
 
-        var idle = tracker.Get(server)!;
+        var idle = tracker.Snapshot().GetValueOrDefault(server)!;
         Assert.Equal(LiveSpeedPhase.Idle, idle.Phase);
         Assert.Equal(0, idle.ActiveRequests);
         Assert.Null(idle.PhaseStartedAt);
@@ -89,8 +89,8 @@ public class LiveSpeedTrackerTests
         time.Advance(TimeSpan.FromSeconds(1));
         tracker.AddTokens(server, 3);
 
-        Assert.Equal(3.0, tracker.Get(server)!.GenerationTokensPerSecond!.Value, precision: 3);
-        Assert.Equal(1, tracker.Get(server)!.ActiveRequests);
+        Assert.Equal(3.0, tracker.Snapshot().GetValueOrDefault(server)!.GenerationTokensPerSecond!.Value, precision: 3);
+        Assert.Equal(1, tracker.Snapshot().GetValueOrDefault(server)!.ActiveRequests);
     }
 
     [Fact]
@@ -108,11 +108,11 @@ public class LiveSpeedTrackerTests
         tracker.AddTokens(server, 10);          // t = 1
 
         // Both events are inside the 2 s window: 20 tokens over 1 s observed.
-        Assert.Equal(20.0, tracker.Get(server)!.GenerationTokensPerSecond!.Value, precision: 3);
+        Assert.Equal(20.0, tracker.Snapshot().GetValueOrDefault(server)!.GenerationTokensPerSecond!.Value, precision: 3);
 
         time.Advance(TimeSpan.FromSeconds(2.5)); // t = 3.5, both events outside the window
 
-        var staleWindow = tracker.Get(server)!;
+        var staleWindow = tracker.Snapshot().GetValueOrDefault(server)!;
         Assert.Equal(LiveSpeedPhase.Generating, staleWindow.Phase);
         Assert.Null(staleWindow.GenerationTokensPerSecond);
     }
@@ -131,7 +131,7 @@ public class LiveSpeedTrackerTests
         time.Advance(TimeSpan.FromMilliseconds(100));
 
         // 5 tokens / 0.25 s minimum, not 5 / 0.1 s.
-        Assert.Equal(20.0, tracker.Get(server)!.GenerationTokensPerSecond!.Value, precision: 3);
+        Assert.Equal(20.0, tracker.Snapshot().GetValueOrDefault(server)!.GenerationTokensPerSecond!.Value, precision: 3);
     }
 
     [Fact]
@@ -145,7 +145,7 @@ public class LiveSpeedTrackerTests
         tracker.FirstToken(server);             // request A generating
 
         tracker.RequestStarted(server, null);   // request B prefilling
-        var mixed = tracker.Get(server)!;
+        var mixed = tracker.Snapshot().GetValueOrDefault(server)!;
         Assert.Equal(2, mixed.ActiveRequests);
         Assert.Equal(LiveSpeedPhase.Generating, mixed.Phase);
 
@@ -154,17 +154,17 @@ public class LiveSpeedTrackerTests
         tracker.AddTokens(server, 6);           // A
         tracker.AddTokens(server, 4);           // B
 
-        var generating = tracker.Get(server)!;
+        var generating = tracker.Snapshot().GetValueOrDefault(server)!;
         Assert.Equal(2, generating.ActiveRequests);
         Assert.Equal(10.0, generating.GenerationTokensPerSecond!.Value, precision: 3);
 
         tracker.RequestCompleted(server, Completed(pp: 100, generated: 10, generationMs: 1000));
-        var oneLeft = tracker.Get(server)!;
+        var oneLeft = tracker.Snapshot().GetValueOrDefault(server)!;
         Assert.Equal(1, oneLeft.ActiveRequests);
         Assert.Equal(LiveSpeedPhase.Generating, oneLeft.Phase);
 
         tracker.RequestCompleted(server, Completed(pp: 200, generated: 20, generationMs: 1000));
-        var idle = tracker.Get(server)!;
+        var idle = tracker.Snapshot().GetValueOrDefault(server)!;
         Assert.Equal(LiveSpeedPhase.Idle, idle.Phase);
         Assert.Equal(0, idle.ActiveRequests);
         Assert.Equal(200, idle.LastPromptTokensPerSecond);
@@ -184,7 +184,7 @@ public class LiveSpeedTrackerTests
 
         tracker.RequestCompleted(server, Completed(pp: 100, generated: 10, generationMs: 1000));
 
-        var snapshot = tracker.Get(server)!;
+        var snapshot = tracker.Snapshot().GetValueOrDefault(server)!;
         Assert.Equal(LiveSpeedPhase.Prefilling, snapshot.Phase);
         Assert.Equal(1, snapshot.ActiveRequests);
         Assert.Null(snapshot.GenerationTokensPerSecond);
@@ -200,14 +200,14 @@ public class LiveSpeedTrackerTests
         tracker.RequestStarted(server, null);
         tracker.RequestCompleted(server, Completed(promptTokens: 500, promptMs: 250, generated: 10, generationMs: 500));
 
-        var idle = tracker.Get(server)!;
+        var idle = tracker.Snapshot().GetValueOrDefault(server)!;
         Assert.Equal(2000, idle.LastPromptTokensPerSecond);
         Assert.Equal(20, idle.LastGenerationTokensPerSecond);
 
         var completedAt = idle.LastCompletedAt;
         time.Advance(TimeSpan.FromMinutes(5));
 
-        var later = tracker.Get(server)!;
+        var later = tracker.Snapshot().GetValueOrDefault(server)!;
         Assert.Equal(LiveSpeedPhase.Idle, later.Phase);
         Assert.Equal(2000, later.LastPromptTokensPerSecond);
         Assert.Equal(20, later.LastGenerationTokensPerSecond);
@@ -223,7 +223,7 @@ public class LiveSpeedTrackerTests
 
         tracker.RequestStarted(server, null);
         tracker.RequestCompleted(server, Completed(pp: 900, generated: 30, generationMs: 1000));
-        var completedAt = tracker.Get(server)!.LastCompletedAt;
+        var completedAt = tracker.Snapshot().GetValueOrDefault(server)!.LastCompletedAt;
 
         time.Advance(TimeSpan.FromSeconds(5));
         tracker.RequestStarted(server, null);
@@ -231,7 +231,7 @@ public class LiveSpeedTrackerTests
         tracker.AddTokens(server, 10);
         tracker.RequestFailed(server);
 
-        var idle = tracker.Get(server)!;
+        var idle = tracker.Snapshot().GetValueOrDefault(server)!;
         Assert.Equal(LiveSpeedPhase.Idle, idle.Phase);
         Assert.Equal(0, idle.ActiveRequests);
         Assert.Null(idle.GenerationTokensPerSecond);
@@ -251,7 +251,7 @@ public class LiveSpeedTrackerTests
         tracker.RequestFailed(server);
         tracker.RequestFailed(server); // a late duplicate must not underflow
 
-        var idle = tracker.Get(server)!;
+        var idle = tracker.Snapshot().GetValueOrDefault(server)!;
         Assert.Equal(0, idle.ActiveRequests);
         Assert.Equal(LiveSpeedPhase.Idle, idle.Phase);
     }
@@ -269,7 +269,7 @@ public class LiveSpeedTrackerTests
 
         time.Advance(TimeSpan.FromSeconds(11));
 
-        var snapshot = tracker.Get(server)!;
+        var snapshot = tracker.Snapshot().GetValueOrDefault(server)!;
         Assert.Equal(LiveSpeedPhase.Idle, snapshot.Phase);
         Assert.Equal(0, snapshot.ActiveRequests);
         Assert.Null(snapshot.PhaseStartedAt);
@@ -287,13 +287,13 @@ public class LiveSpeedTrackerTests
 
         tracker.RequestStarted(server, null);
         time.Advance(TimeSpan.FromSeconds(12));
-        Assert.Equal(LiveSpeedPhase.Idle, tracker.Get(server)!.Phase);
+        Assert.Equal(LiveSpeedPhase.Idle, tracker.Snapshot().GetValueOrDefault(server)!.Phase);
 
         tracker.FirstToken(server);
         tracker.AddTokens(server, 2);
         time.Advance(TimeSpan.FromMilliseconds(300));
 
-        var resumed = tracker.Get(server)!;
+        var resumed = tracker.Snapshot().GetValueOrDefault(server)!;
         Assert.Equal(LiveSpeedPhase.Generating, resumed.Phase);
         Assert.Equal(1, resumed.ActiveRequests);
         Assert.NotNull(resumed.GenerationTokensPerSecond);
@@ -310,10 +310,10 @@ public class LiveSpeedTrackerTests
 
         tracker.RequestStarted(server, firstPreset);
         tracker.RequestCompleted(server, Completed(pp: 1000, generated: 20, generationMs: 1000));
-        Assert.NotNull(tracker.Get(server)!.LastPromptTokensPerSecond);
+        Assert.NotNull(tracker.Snapshot().GetValueOrDefault(server)!.LastPromptTokensPerSecond);
 
         tracker.RequestStarted(server, secondPreset);
-        var switched = tracker.Get(server)!;
+        var switched = tracker.Snapshot().GetValueOrDefault(server)!;
         Assert.Equal(secondPreset, switched.PresetId);
         Assert.Null(switched.LastPromptTokensPerSecond);
         Assert.Null(switched.LastGenerationTokensPerSecond);
@@ -321,7 +321,7 @@ public class LiveSpeedTrackerTests
         Assert.Equal(LiveSpeedPhase.Prefilling, switched.Phase);
 
         tracker.Reset(server);
-        Assert.Null(tracker.Get(server));
+        Assert.Null(tracker.Snapshot().GetValueOrDefault(server));
         Assert.DoesNotContain(server, tracker.Snapshot().Keys);
     }
 
@@ -351,7 +351,7 @@ public class LiveSpeedTrackerTests
         var server = Guid.NewGuid();
 
         tracker.RequestStarted(server, null);
-        var startedAt = tracker.Get(server)!.PhaseStartedAt;
+        var startedAt = tracker.Snapshot().GetValueOrDefault(server)!.PhaseStartedAt;
 
         // A multi-minute prefill, pulsing once every 5 s as the provider does.
         for (int i = 0; i < 24; i++)
@@ -360,7 +360,7 @@ public class LiveSpeedTrackerTests
             tracker.Heartbeat(server);
         }
 
-        var snapshot = tracker.Get(server)!;
+        var snapshot = tracker.Snapshot().GetValueOrDefault(server)!;
         Assert.Equal(LiveSpeedPhase.Prefilling, snapshot.Phase);
         Assert.Equal(1, snapshot.ActiveRequests);
         // The heartbeat refreshes activity only — the prefill's start time must not move.
@@ -377,10 +377,10 @@ public class LiveSpeedTrackerTests
         tracker.RequestStarted(server, null);
 
         time.Advance(TimeSpan.FromSeconds(10));
-        Assert.Equal(LiveSpeedPhase.Prefilling, tracker.Get(server)!.Phase);
+        Assert.Equal(LiveSpeedPhase.Prefilling, tracker.Snapshot().GetValueOrDefault(server)!.Phase);
 
         time.Advance(TimeSpan.FromSeconds(1));
-        var stale = tracker.Get(server)!;
+        var stale = tracker.Snapshot().GetValueOrDefault(server)!;
         Assert.Equal(LiveSpeedPhase.Idle, stale.Phase);
         Assert.Equal(0, stale.ActiveRequests);
     }
@@ -394,12 +394,12 @@ public class LiveSpeedTrackerTests
 
         tracker.RequestStarted(server, null);
         tracker.RequestCompleted(server, Completed(pp: 500, generated: 10, generationMs: 1000));
-        var completedAt = tracker.Get(server)!.LastCompletedAt;
+        var completedAt = tracker.Snapshot().GetValueOrDefault(server)!.LastCompletedAt;
 
         time.Advance(TimeSpan.FromSeconds(1));
         tracker.Heartbeat(server);
 
-        var idle = tracker.Get(server)!;
+        var idle = tracker.Snapshot().GetValueOrDefault(server)!;
         Assert.Equal(LiveSpeedPhase.Idle, idle.Phase);
         Assert.Equal(0, idle.ActiveRequests);
         Assert.Null(idle.PhaseStartedAt);
@@ -427,7 +427,7 @@ public class LiveSpeedTrackerTests
         tracker.RequestStarted(server, null);
         tracker.ReportPromptTokensPerSecond(server, 342.3);
 
-        var prefilling = tracker.Get(server)!;
+        var prefilling = tracker.Snapshot().GetValueOrDefault(server)!;
         Assert.Equal(LiveSpeedPhase.Prefilling, prefilling.Phase);
         Assert.Equal(342.3, prefilling.PromptTokensPerSecond!.Value, precision: 3);
         // The live engine rate must not leak into the last-completed slot.
@@ -435,14 +435,14 @@ public class LiveSpeedTrackerTests
 
         tracker.FirstToken(server);
         tracker.ReportPromptTokensPerSecond(server, 401.5);
-        var generating = tracker.Get(server)!;
+        var generating = tracker.Snapshot().GetValueOrDefault(server)!;
         Assert.Equal(LiveSpeedPhase.Generating, generating.Phase);
         Assert.Equal(401.5, generating.PromptTokensPerSecond!.Value, precision: 3);
         Assert.Null(generating.LastPromptTokensPerSecond);
 
         tracker.RequestCompleted(server, Completed(pp: 1009, generated: 10, generationMs: 1000));
 
-        var idle = tracker.Get(server)!;
+        var idle = tracker.Snapshot().GetValueOrDefault(server)!;
         Assert.Equal(LiveSpeedPhase.Idle, idle.Phase);
         Assert.Null(idle.PromptTokensPerSecond);
         Assert.Equal(1009, idle.LastPromptTokensPerSecond);
@@ -456,16 +456,16 @@ public class LiveSpeedTrackerTests
 
         tracker.RequestStarted(server, null);
         tracker.ReportPromptTokensPerSecond(server, 342.3);
-        Assert.Equal(342.3, tracker.Get(server)!.PromptTokensPerSecond!.Value, precision: 3);
+        Assert.Equal(342.3, tracker.Snapshot().GetValueOrDefault(server)!.PromptTokensPerSecond!.Value, precision: 3);
 
         tracker.ReportPromptTokensPerSecond(server, null);
-        Assert.Null(tracker.Get(server)!.PromptTokensPerSecond);
+        Assert.Null(tracker.Snapshot().GetValueOrDefault(server)!.PromptTokensPerSecond);
 
         tracker.ReportPromptTokensPerSecond(server, 50);
-        Assert.Equal(50, tracker.Get(server)!.PromptTokensPerSecond!.Value, precision: 3);
+        Assert.Equal(50, tracker.Snapshot().GetValueOrDefault(server)!.PromptTokensPerSecond!.Value, precision: 3);
 
         tracker.ReportPromptTokensPerSecond(server, 0);
-        Assert.Null(tracker.Get(server)!.PromptTokensPerSecond);
+        Assert.Null(tracker.Snapshot().GetValueOrDefault(server)!.PromptTokensPerSecond);
     }
 
     [Fact]
@@ -478,18 +478,18 @@ public class LiveSpeedTrackerTests
         tracker.ReportPromptTokensPerSecond(server, 342.3);
         tracker.RequestFailed(server);
 
-        var idle = tracker.Get(server)!;
+        var idle = tracker.Snapshot().GetValueOrDefault(server)!;
         Assert.Equal(LiveSpeedPhase.Idle, idle.Phase);
         Assert.Null(idle.PromptTokensPerSecond);
 
         // A late report after the request ended must not resurrect a live rate.
         tracker.ReportPromptTokensPerSecond(server, 342.3);
-        Assert.Null(tracker.Get(server)!.PromptTokensPerSecond);
+        Assert.Null(tracker.Snapshot().GetValueOrDefault(server)!.PromptTokensPerSecond);
 
         tracker.RequestStarted(server, null);
         tracker.ReportPromptTokensPerSecond(server, 200);
         tracker.Reset(server);
-        Assert.Null(tracker.Get(server));
+        Assert.Null(tracker.Snapshot().GetValueOrDefault(server));
     }
 
     [Fact]
@@ -515,7 +515,7 @@ public class LiveSpeedTrackerTests
 
         Parallel.For(0, streams * 100, _ => tracker.AddTokens(server, 1));
 
-        var generating = tracker.Get(server)!;
+        var generating = tracker.Snapshot().GetValueOrDefault(server)!;
         Assert.Equal(streams, generating.ActiveRequests);
         Assert.Equal(LiveSpeedPhase.Generating, generating.Phase);
         Assert.NotNull(generating.GenerationTokensPerSecond);
@@ -524,7 +524,7 @@ public class LiveSpeedTrackerTests
         for (int i = 0; i < streams; i++)
             tracker.RequestCompleted(server, Completed(pp: 100, generated: 10, generationMs: 1000));
 
-        var idle = tracker.Get(server)!;
+        var idle = tracker.Snapshot().GetValueOrDefault(server)!;
         Assert.Equal(0, idle.ActiveRequests);
         Assert.Equal(LiveSpeedPhase.Idle, idle.Phase);
     }

@@ -54,9 +54,6 @@ public sealed record DiffusionFamily(
     public IEnumerable<DiffusionPart> Components => Parts.Where(p => p.SettingKey is not null);
 }
 
-/// <summary>A part of a repo's model family and where it already is.</summary>
-public sealed record DiffusionGuidePart(DiffusionPart Part, IReadOnlyList<string> RepoFiles, LocalModel? InLibrary);
-
 /// <summary>The companion files and defaults a preset for a diffusion model can start from.</summary>
 /// <param name="Files">Setting key → library file path, for each part found in the library.</param>
 /// <param name="Missing">Required parts the library doesn't have.</param>
@@ -297,27 +294,6 @@ public static class DiffusionModelGuide
     public static DiffusionFamily? DetectFamily(LocalModel model) =>
         DetectFamily(model.HfRepoId, RepoPath(model))
         ?? (model.Architecture is { } arch && FamilyByArchitecture.TryGetValue(arch, out var id) ? Families.First(f => f.Id == id) : null);
-
-    // ==================== HUGGING FACE BROWSER ====================
-
-    /// <summary>
-    /// What a repo's model family needs, and for each part the files of <paramref name="repoFiles"/>
-    /// that are it and the library file that already is. Null when the repo isn't a known family.
-    /// </summary>
-    public static (DiffusionFamily Family, IReadOnlyList<DiffusionGuidePart> Parts)? ForRepo(
-        string repoId, IReadOnlyList<string> repoFiles, IReadOnlyList<LocalModel> library)
-    {
-        var family = DetectFamily([repoId, .. repoFiles]);
-        if (family is null)
-            return null;
-
-        var parts = family.Parts.Select(part =>
-        {
-            var inRepo = repoFiles.Where(f => Matches(part, repoId, f)).ToList();
-            return new DiffusionGuidePart(part, inRepo, BestInLibrary(family, part, library, repoId, exclude: null));
-        }).ToList();
-        return (family, parts);
-    }
 
     // ==================== PRESETS ====================
 

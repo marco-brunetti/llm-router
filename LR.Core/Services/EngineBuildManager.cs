@@ -17,41 +17,13 @@ public class EngineBuildManager : IEngineBuildManager
     public const string LlamaCppRepo = "ggml-org/llama.cpp";
 
     private readonly LRDbContext _context;
-    private readonly IGitHubClient _github;
     private readonly Dictionary<ServerEngine, IEngineInstallHandler> _handlers;
 
-    public EngineBuildManager(LRDbContext context, IGitHubClient github, IEnumerable<IEngineInstallHandler> handlers)
+    public EngineBuildManager(LRDbContext context, IEnumerable<IEngineInstallHandler> handlers)
     {
         _context = context;
-        _github = github;
         _handlers = handlers.ToDictionary(h => h.Engine);
     }
-
-    public string Repo => LlamaCppRepo;
-
-    public async Task<IReadOnlyList<EngineBuild>> GetAllBuildsAsync()
-    {
-        var list = await _context.EngineBuilds
-            .Include(b => b.Recipe)
-            .Include(b => b.Agent)
-            .OrderByDescending(b => b.CreatedAt)
-            .ToListAsync();
-        return list.AsReadOnly();
-    }
-
-    public async Task<IReadOnlyList<EngineBuild>> GetBuildsAsync(ServerEngine engine)
-    {
-        var list = await _context.EngineBuilds
-            .Include(b => b.Recipe)
-            .Include(b => b.Agent)
-            .Where(b => b.Engine == engine)
-            .OrderByDescending(b => b.CreatedAt)
-            .ToListAsync();
-        return list.AsReadOnly();
-    }
-
-    public Task<EngineBuild?> GetBuildAsync(Guid id) =>
-        _context.EngineBuilds.Include(b => b.Recipe).FirstOrDefaultAsync(b => b.Id == id);
 
     public async Task<bool> DeleteBuildAsync(Guid id, bool deleteFiles)
     {
@@ -97,65 +69,6 @@ public class EngineBuildManager : IEngineBuildManager
         // Files left on disk would otherwise be registered again by discovery on the next scan.
         if (build.AgentId is null && !string.IsNullOrWhiteSpace(build.InstallPath) && Directory.Exists(build.InstallPath))
             await SharedLibraryDiscovery.ExcludeAsync(_context, DiscoveryExclusionKind.Engine, build.InstallPath);
-        return true;
-    }
-
-    public Task<int> GetServerUsageCountAsync(Guid buildId) =>
-        _context.BackendConfigs.CountAsync(c => c.EngineBuildId == buildId);
-
-    public async Task<IReadOnlyList<LlamaCppBuildRecipe>> GetRecipesAsync(ServerEngine? engine = null)
-    {
-        var list = await _context.LlamaCppBuildRecipes
-            .Where(r => engine == null || r.Engine == engine)
-            .OrderByDescending(r => r.IsBuiltIn)
-            .ThenBy(r => r.Name)
-            .ToListAsync();
-        return list.AsReadOnly();
-    }
-
-    public Task<LlamaCppBuildRecipe?> GetRecipeAsync(Guid id) =>
-        _context.LlamaCppBuildRecipes.FirstOrDefaultAsync(r => r.Id == id);
-
-    public async Task<LlamaCppBuildRecipe> SaveRecipeAsync(LlamaCppBuildRecipe recipe)
-    {
-        var existing = recipe.Id != Guid.Empty
-            ? await _context.LlamaCppBuildRecipes.FirstOrDefaultAsync(r => r.Id == recipe.Id)
-            : null;
-
-        if (existing is null)
-        {
-            if (recipe.Id == Guid.Empty) recipe.Id = Guid.NewGuid();
-            recipe.IsBuiltIn = false; // user-saved recipes are never built-in
-            recipe.CreatedAt = recipe.UpdatedAt = DateTime.UtcNow;
-            _context.LlamaCppBuildRecipes.Add(recipe);
-        }
-        else
-        {
-            existing.Engine = recipe.Engine;
-            existing.Name = recipe.Name;
-            existing.Description = recipe.Description;
-            existing.BackendType = recipe.BackendType;
-            existing.GitRepoUrl = recipe.GitRepoUrl;
-            existing.GitRef = recipe.GitRef;
-            existing.CMakeArgs = recipe.CMakeArgs;
-            existing.CMakeGenerator = recipe.CMakeGenerator;
-            existing.BuildConfig = recipe.BuildConfig;
-            existing.EnvironmentSetupCommand = recipe.EnvironmentSetupCommand;
-            existing.ExtraArtifactGlobs = recipe.ExtraArtifactGlobs;
-            existing.UpdatedAt = DateTime.UtcNow;
-            recipe = existing;
-        }
-
-        await _context.SaveChangesAsync();
-        return recipe;
-    }
-
-    public async Task<bool> DeleteRecipeAsync(Guid id)
-    {
-        var recipe = await _context.LlamaCppBuildRecipes.FindAsync(id);
-        if (recipe is null || recipe.IsBuiltIn) return false;
-        _context.LlamaCppBuildRecipes.Remove(recipe);
-        await _context.SaveChangesAsync();
         return true;
     }
 
@@ -276,94 +189,4 @@ public class EngineBuildManager : IEngineBuildManager
     }
 
     private static bool IsBareSha(string s) => s.Length is >= 7 and <= 64 && s.All(char.IsAsciiHexDigit);
-
-    public async Task<EngineBuildUpdateStatus> GetUpdateStatusAsync(Guid buildId, CancellationToken ct = default)
-    {
-        var build = await _context.EngineBuilds.FindAsync(new object?[] { buildId }, ct);
-        var result = new EngineBuildUpdateStatus { BuildId = buildId };
-        if (build is null)
-        {
-            result.Error = "Build not found.";
-            return result;
-        }
-
-        if (!_handlers.TryGetValue(build.Engine, out var handler))
-        {
-            result.Error = $"Update checks aren't supported for {build.Engine} installs.";
-            return result;
-        }
-        var repo = handler.Repo;
-
-        // A release install is compared tag to tag; anything else by its exact commit.
-        var installedRef = build.Engine == ServerEngine.Strata && build.Source == EngineBuildSource.OfficialRelease
-            ? build.VersionTag ?? build.CommitSha
-            : build.CommitSha ?? build.VersionTag;
-        result.InstalledRef = installedRef;
-        if (string.IsNullOrWhiteSpace(installedRef))
-        {
-            result.Error = build.Source == EngineBuildSource.GitCheckout
-                ? "No commit is recorded for this install (is it a git clone?). Press Refresh to re-read it."
-                : "This build has no recorded version to compare against.";
-            return result;
-        }
-
-        var latestRef = await handler.GetLatestRefAsync(build, _github, ct);
-        if (latestRef is null)
-        {
-            result.Error = "Could not reach GitHub to check for updates.";
-            return result;
-        }
-
-        result.LatestTag = latestRef;
-        if (string.Equals(installedRef, latestRef, StringComparison.OrdinalIgnoreCase))
-        {
-            result.UpdateAvailable = false;
-            return result;
-        }
-
-        var compare = await _github.CompareAsync(repo, installedRef, latestRef, ct);
-        if (compare is null)
-        {
-            result.Error = $"GitHub could not compare '{installedRef}' with '{latestRef}'." +
-                (build.Engine == ServerEngine.Strata
-                    ? " Strata rewrote its history on 2026-10-06; a clone from before that is moved over by Strata's own UPDATE.bat / update.sh."
-                    : "");
-            return result;
-        }
-
-        // Compare base=installed, head=latest: GitHub's ahead_by counts commits in head not in
-        // base — i.e. how far behind the release we are.
-        result.BehindBy = compare.AheadBy;
-        result.AheadBy = compare.BehindBy;
-        result.CompareUrl = compare.HtmlUrl ?? $"https://github.com/{repo}/compare/{installedRef}...{latestRef}";
-        result.UpdateAvailable = compare.AheadBy > 0 || compare.Status is "behind" or "diverged";
-        result.Commits = ChangelogParser.ToEntries(compare, repo);
-        return result;
-    }
-
-    public async Task<IReadOnlyList<UpstreamDocReference>> GetUpstreamReferenceAsync(ServerEngine engine, BackendType backend, CancellationToken ct = default)
-    {
-        var repo = EngineReleaseProfile.For(engine)?.Repo ?? Repo;
-        var refs = new List<UpstreamDocReference>();
-        foreach (var path in UpstreamBuildDocs.SourcesFor(engine, backend))
-        {
-            var url = UpstreamBuildDocs.GitHubUrlFor(repo, path);
-            try
-            {
-                var content = await _github.GetRawFileAsync(repo, UpstreamBuildDocs.DocsRef, path, ct);
-                if (content is null)
-                {
-                    refs.Add(new UpstreamDocReference(path, url, Array.Empty<CommandBlock>(), "Not found upstream."));
-                    continue;
-                }
-                var commands = UpstreamBuildDocs.ExtractCommandBlocks(path, content, backend);
-                refs.Add(new UpstreamDocReference(path, url, commands, null));
-            }
-            catch (Exception ex)
-            {
-                refs.Add(new UpstreamDocReference(path, url, Array.Empty<CommandBlock>(), ex.Message));
-            }
-        }
-        return refs;
-    }
 }

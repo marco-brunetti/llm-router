@@ -15,7 +15,7 @@ namespace LR.Application.Pages.Api;
 /// Claude Messages API handler.
 /// Maps /v1/messages endpoint.
 /// </summary>
-public class ClaudeHandler : IProtocolHandler
+public class ClaudeHandler
 {
     /// <summary>
     /// The placeholder "input" Anthropic sends on a tool_use content_block_start before any
@@ -32,9 +32,6 @@ public class ClaudeHandler : IProtocolHandler
     private readonly IApiRequestLogger _requestLogger;
     private readonly GatewaySettings _gatewaySettings;
     private readonly IApiKeyRequestContext _apiKeyContext;
-
-    public ApiProtocol Protocol => ApiProtocol.Claude;
-    public string PathPrefix => "/v1";
 
     public ClaudeHandler(
         ILogger<ClaudeHandler> logger,
@@ -56,12 +53,6 @@ public class ClaudeHandler : IProtocolHandler
         _requestLogger = requestLogger;
         _gatewaySettings = gatewaySettings;
         _apiKeyContext = apiKeyContext;
-    }
-
-    public Task<object> HandleListModelsAsync()
-    {
-        // Claude doesn't have a separate models endpoint - model info is returned in message responses.
-        return Task.FromResult<object>(new { });
     }
 
     public async Task<IResult> HandleChatCompletionAsync(HttpRequest httpRequest, HttpResponse httpResponse, CancellationToken cancellationToken)

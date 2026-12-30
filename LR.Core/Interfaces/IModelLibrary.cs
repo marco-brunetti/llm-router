@@ -29,18 +29,8 @@ public interface IModelLibrary
     Task<bool> RefreshMetadataAsync(Guid id);
 
     /// <summary>
-    /// Updates editable fields (name, notes) on an existing model.
-    /// </summary>
-    Task<bool> UpdateAsync(Guid id, string name, string? notes);
-
-    /// <summary>
     /// Deletes a model from the registry, optionally deleting the underlying file too.
     /// Presets referencing this model have their ModelId cleared (their ModelPath is untouched).
     /// </summary>
     Task<bool> DeleteAsync(Guid id, bool deleteFile);
-
-    /// <summary>
-    /// Counts how many presets currently reference this model.
-    /// </summary>
-    Task<int> GetPresetUsageCountAsync(Guid id);
 }

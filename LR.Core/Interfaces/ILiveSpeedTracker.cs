@@ -51,9 +51,6 @@ public interface ILiveSpeedTracker
     /// <summary>Forgets everything for a server (stop, start, active-preset change).</summary>
     void Reset(Guid serverId);
 
-    /// <summary>Current snapshot for one server, or null if it has never been tracked.</summary>
-    LiveSpeedSnapshot? Get(Guid serverId);
-
     /// <summary>Snapshot of every tracked server.</summary>
     IReadOnlyDictionary<Guid, LiveSpeedSnapshot> Snapshot();
 }

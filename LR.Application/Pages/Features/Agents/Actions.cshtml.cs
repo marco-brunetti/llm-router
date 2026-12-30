@@ -40,10 +40,6 @@ public class AgentActionsModel : PageModel
     [BindProperty] public string? EngineRoot { get; set; }
     [BindProperty] public string? ModelRoot { get; set; }
     [BindProperty] public bool Flag { get; set; }
-    [BindProperty] public ServerEngine Engine { get; set; } = ServerEngine.LlamaCpp;
-    [BindProperty] public BackendType Backend { get; set; }
-    [BindProperty] public string? ReleaseTag { get; set; }
-    [BindProperty] public string? GitRef { get; set; }
     [BindProperty] public string? RepoId { get; set; }
     [BindProperty] public string? Filename { get; set; }
     [BindProperty] public string? Revision { get; set; }
@@ -72,11 +68,6 @@ public class AgentActionsModel : PageModel
                 "restart" => await Ok(() => _connections.SendAsync(AgentId, new LR.Core.Agents.RestartAgentMessage()), "Restart requested."),
                 "delete" => await DeleteAgentAsync(),
                 "reconcile" => await Ok(() => _deployment.ReconcileFilesAsync(AgentId, restoreMissing: true, HttpContext.RequestAborted), "Checked the agent's files."),
-
-                "installengine" => new { success = true, id = await _deployment.StartEngineInstallAsync(AgentId, Engine, Backend, Value, Name), message = "Install started." },
-                "buildengine" => new { success = true, id = await _deployment.StartSourceBuildAsync(AgentId, TargetId, GitRef, Name), message = "Build started." },
-                "updateengine" => new { success = true, id = await _deployment.StartEngineUpdateAsync(TargetId, string.IsNullOrWhiteSpace(Value) ? null : Value), message = "Update started." },
-                "deleteengine" => new { success = await _deployment.DeleteBuildAsync(TargetId, Flag), message = "Build removed." },
 
                 "downloadmodel" => await DownloadModelAsync(),
                 "pullmodel" => new { success = true, id = await _deployment.StartModelPullAsync(AgentId, TargetId, Name), message = "Copy started." },

@@ -17,7 +17,7 @@ namespace LR.Application.Pages.Api;
 /// OpenAI-compatible chat completions API handler.
 /// Maps /v1/chat/completions and /v1/models endpoints.
 /// </summary>
-public class OpenAiHandler : IProtocolHandler
+public class OpenAiHandler
 {
     // Omit null fields when forwarding to backends — llama.cpp rejects "name":null etc.
     private static readonly JsonSerializerOptions BackendJsonOpts = new() { WriteIndented = false, DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull };
@@ -34,9 +34,6 @@ public class OpenAiHandler : IProtocolHandler
     private readonly IApiKeyRequestContext _apiKeyContext;
     private readonly EmbeddingsGateway _embeddings;
     private readonly IEngineCatalog _engines;
-
-    public ApiProtocol Protocol => ApiProtocol.OpenAI;
-    public string PathPrefix => "/v1";
 
     public OpenAiHandler(
         ILogger<OpenAiHandler> logger,

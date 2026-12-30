@@ -114,22 +114,6 @@ public class DiffusionModelGuideTests
         Assert.Null(DiffusionModelGuide.ForPreset(llm, [llm]));
     }
 
-    [Fact]
-    public void RepoGuideFindsPartsInRepoAndLibrary()
-    {
-        var clipL = Hf("comfyanonymous/flux_text_encoders", "clip_l.safetensors");
-
-        var guide = DiffusionModelGuide.ForRepo(
-            "city96/FLUX.1-dev-gguf", ["flux1-dev-Q4_K_S.gguf", "flux1-dev-Q8_0.gguf"], [clipL]);
-
-        Assert.NotNull(guide);
-        var parts = guide.Value.Parts.ToDictionary(p => p.Part.SettingKey ?? "model");
-        Assert.Equal(["flux1-dev-Q4_K_S.gguf", "flux1-dev-Q8_0.gguf"], parts["model"].RepoFiles);
-        Assert.Same(clipL, parts[StableDiffusionPresetSettings.ClipL].InLibrary);
-        Assert.Null(parts[StableDiffusionPresetSettings.Vae].InLibrary);
-        Assert.Empty(parts[StableDiffusionPresetSettings.Vae].RepoFiles);
-    }
-
     private static LocalModel Hf(string repoId, string filename) => new()
     {
         Id = Guid.NewGuid(),

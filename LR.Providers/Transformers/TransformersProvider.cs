@@ -96,11 +96,4 @@ public class TransformersProvider : ManagedServerProviderBase
         if (line.Contains("KLM server listening", StringComparison.OrdinalIgnoreCase))
             _logger.LogInformation("{Line}", line);
     }
-
-    /// <summary>
-    /// The wrapper has no llama.cpp <c>/props</c>. Context and sampling come from the preset; the
-    /// gateway does not need a runtime props read for this engine.
-    /// </summary>
-    protected override Task<LlamaServerProps?> ReadServerPropsAsync(HttpClient httpClient, CancellationToken cancellationToken)
-        => Task.FromResult<LlamaServerProps?>(null);
 }

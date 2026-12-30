@@ -8,8 +8,7 @@ namespace LR.Providers;
 /// <summary>
 /// Factory that creates the correct IBackendProvider based on ServerEngine.
 /// Each engine registered in the <see cref="IEngineCatalog"/> gets its descriptor's
-/// <see cref="IEngineDescriptor.ProviderType"/>, created through DI; register custom
-/// providers via Register() to override.
+/// <see cref="IEngineDescriptor.ProviderType"/>, created through DI.
 /// </summary>
 public class BackendProviderFactory : IBackendProviderFactory
 {
@@ -25,16 +24,6 @@ public class BackendProviderFactory : IBackendProviderFactory
             var providerType = engine.ProviderType;
             _factories[engine.Engine] = sp => (IBackendProvider)ActivatorUtilities.CreateInstance(sp, providerType);
         }
-    }
-
-    /// <summary>
-    /// Registers a factory function for the given server engine.
-    /// Use this to override with custom implementations at runtime.
-    /// </summary>
-    public void Register(ServerEngine engine, Func<IBackendProvider> factory)
-    {
-        // Wrap the old-style factory to accept IServiceProvider (ignoring it)
-        _factories[engine] = sp => factory();
     }
 
     public IBackendProvider? Create(ServerEngine engine)

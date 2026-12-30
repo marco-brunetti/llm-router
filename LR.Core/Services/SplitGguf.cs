@@ -22,9 +22,6 @@ public static partial class SplitGguf
             : null;
     }
 
-    /// <summary>True if <paramref name="fileName"/> is the first shard of a split model.</summary>
-    public static bool IsFirstShard(string fileName) => Parse(fileName) is { Index: 1, Count: > 1 };
-
     /// <summary>
     /// Every shard of the split model whose first shard is <paramref name="firstShard"/> (a name or a
     /// path — the directory part is kept), in order; just <paramref name="firstShard"/> for a single file.

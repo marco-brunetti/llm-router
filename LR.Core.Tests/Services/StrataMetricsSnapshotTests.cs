@@ -41,14 +41,16 @@ public class StrataMetricsSnapshotTests
     [Fact]
     public void SamplePayload_YieldsLivePrefillRate_NotHistory()
     {
-        Assert.Equal(342.3, StrataMetricsSnapshot.PrefillTokensPerSecondFromJson(SampleMetrics)!.Value, precision: 3);
+        Assert.True(StrataMetricsSnapshot.TryParsePrefillTokensPerSecond(SampleMetrics, out var rate));
+        Assert.Equal(342.3, rate!.Value, precision: 3);
     }
 
     [Fact]
     public void PrefillingZeroRate_YieldsNull()
     {
         // A request that has not measured a rate yet reports 0.0 rather than an absent field.
-        Assert.Null(StrataMetricsSnapshot.PrefillTokensPerSecondFromJson(PrefillingMetrics));
+        Assert.True(StrataMetricsSnapshot.TryParsePrefillTokensPerSecond(PrefillingMetrics, out var rate));
+        Assert.Null(rate);
     }
 
     [Theory]
@@ -64,7 +66,8 @@ public class StrataMetricsSnapshotTests
     [InlineData(null)]                                                        // null body
     public void MissingNullOrMalformed_YieldsNull(string? body)
     {
-        Assert.Null(StrataMetricsSnapshot.PrefillTokensPerSecondFromJson(body));
+        StrataMetricsSnapshot.TryParsePrefillTokensPerSecond(body, out var rate);
+        Assert.Null(rate);
     }
 
     [Fact]

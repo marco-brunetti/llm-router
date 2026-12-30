@@ -68,10 +68,9 @@ public class AgentProtocolTests
         var json = AgentProtocol.Serialize(new WrapperFrameMessage
         {
             InstanceId = Guid.NewGuid(),
-            Frame = new OutputLineEvent { Stream = WrapperOutputStream.Stderr, Line = "llama_server: model loaded" },
+            Frame = new OutputLineEvent { Line = "llama_server: model loaded" },
         });
         var output = Assert.IsType<OutputLineEvent>(Assert.IsType<WrapperFrameMessage>(AgentProtocol.Deserialize(json)).Frame);
-        Assert.Equal(WrapperOutputStream.Stderr, output.Stream);
         Assert.Equal("llama_server: model loaded", output.Line);
     }
 
@@ -81,12 +80,12 @@ public class AgentProtocolTests
         var json = AgentProtocol.Serialize(new WrapperAttachedMessage
         {
             InstanceId = Guid.NewGuid(),
-            Hello = new HelloEvent { WrapperPid = 42, ServerRunning = true, Port = 8080, RecentOutputBacklog = ["a", "b"] },
+            Hello = new HelloEvent { WrapperPid = 42, ServerRunning = true, Port = 8080 },
         });
         var attached = Assert.IsType<WrapperAttachedMessage>(AgentProtocol.Deserialize(json));
         Assert.True(attached.Hello.ServerRunning);
         Assert.Equal(42, attached.Hello.WrapperPid);
-        Assert.Equal(["a", "b"], attached.Hello.RecentOutputBacklog);
+        Assert.Equal(8080, attached.Hello.Port);
     }
 
     [Fact]

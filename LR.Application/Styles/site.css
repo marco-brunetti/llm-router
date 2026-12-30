@@ -41,7 +41,8 @@
 
    To add a new theme:
      1. Copy a block below and change the values.
-     2. Add a matching <option> to #themeSelect in _Layout.cshtml.
+     2. Add a matching <option> to #themeSelect on the Settings page
+        (Pages/Features/Settings/Index.cshtml).
    Nothing else needs to change — utilities and pages everywhere
    else consume the roles via var(), not literal colors.
    ============================================================ */
@@ -151,13 +152,6 @@ html.dark .text-neon-green { text-shadow: 0 0 10px color-mix(in srgb, var(--neon
 .shadow-neon-cyan { box-shadow: 0 0 8px color-mix(in srgb, var(--neon-cyan) 40%, transparent), 0 0 20px color-mix(in srgb, var(--neon-cyan) 10%, transparent); }
 .shadow-neon-magenta { box-shadow: 0 0 8px color-mix(in srgb, var(--neon-magenta) 40%, transparent), 0 0 20px color-mix(in srgb, var(--neon-magenta) 10%, transparent); }
 .shadow-neon-green { box-shadow: 0 0 8px color-mix(in srgb, var(--neon-green) 40%, transparent), 0 0 20px color-mix(in srgb, var(--neon-green) 10%, transparent); }
-
-/* Glow animation */
-@keyframes glow {
-    0% { box-shadow: 0 0 5px color-mix(in srgb, var(--neon-cyan) 20%, transparent); }
-    100% { box-shadow: 0 0 20px color-mix(in srgb, var(--neon-cyan) 60%, transparent), 0 0 40px color-mix(in srgb, var(--neon-cyan) 20%, transparent); }
-}
-.animate-glow { animation: glow 2s ease-in-out infinite alternate; }
 
 /* ── Accessible focus ring (kept visible even where outline-none removes the UA default) ── */
 a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible,

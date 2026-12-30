@@ -12,47 +12,39 @@ using LR.Core.Services.EngineBuilds;
 namespace LR.Application.Agents;
 
 /// <summary>
-/// Everything the router deploys to agents: engine installs, updates and removals, model
-/// downloads/copies/refreshes/removals, plus the bookkeeping when an agent (re)connects. Rows live
-/// in the same tables as the router's own (<see cref="EngineBuild"/>, <see cref="LocalModel"/>) with
-/// <c>AgentId</c> set, so the existing Engines/Models pages, progress hubs and build logs show
-/// them too. A job's id is the row's id, so a result that arrives after a router restart still
-/// lands on the right row.
+/// Everything the router deploys to agents: model downloads/copies/refreshes/removals, plus the
+/// bookkeeping when an agent (re)connects. Rows live in the same tables as the router's own
+/// (<see cref="LocalModel"/> and legacy <see cref="EngineBuild"/> rows) with <c>AgentId</c> set.
+/// A job's id is the row's id, so a result that arrives after a router restart still lands on the
+/// right row.
 /// </summary>
 public sealed class AgentDeploymentService
 {
     private readonly IServiceScopeFactory _scopeFactory;
     private readonly AgentConnectionManager _connections;
-    private readonly IEngineBuildProgressPublisher _buildProgress;
     private readonly IModelDownloadProgressPublisher _downloadProgress;
     private readonly EngineBuildService _buildService;
-    private readonly IGitHubClient _github;
     private readonly ILogger<AgentDeploymentService> _logger;
 
-    /// <summary>Router-side build logs for running remote engine jobs, so the Engines page's log view works.</summary>
+    private static readonly IEngineBuildProgressPublisher SilentBuildProgress = new NullBuildProgressPublisher();
+
+    /// <summary>Router-side build logs for running remote engine jobs.</summary>
     private readonly ConcurrentDictionary<Guid, BuildProgressSink> _sinks = new();
 
     /// <summary>Latest progress per running job, for the agent page's live view.</summary>
     private readonly ConcurrentDictionary<Guid, AgentJobProgress> _progress = new();
 
-    /// <summary>In-place updates in flight — a failed one leaves the old install working.</summary>
-    private readonly ConcurrentDictionary<Guid, bool> _inPlace = new();
-
     public AgentDeploymentService(
         IServiceScopeFactory scopeFactory,
         AgentConnectionManager connections,
-        IEngineBuildProgressPublisher buildProgress,
         IModelDownloadProgressPublisher downloadProgress,
         EngineBuildService buildService,
-        IGitHubClient github,
         ILogger<AgentDeploymentService> logger)
     {
         _scopeFactory = scopeFactory;
         _connections = connections;
-        _buildProgress = buildProgress;
         _downloadProgress = downloadProgress;
         _buildService = buildService;
-        _github = github;
         _logger = logger;
     }
 
@@ -79,236 +71,7 @@ public sealed class AgentDeploymentService
         return agent;
     }
 
-    // ==================== ENGINES ====================
-
-    /// <summary>Installs a prebuilt llama.cpp / stable-diffusion.cpp release on the agent. Returns the new build's id.</summary>
-    public async Task<Guid> StartEngineInstallAsync(Guid agentId, ServerEngine engine, BackendType backend, string? releaseTag, string? name)
-    {
-        if (engine == ServerEngine.Vllm)
-            return await StartVllmInstallAsync(agentId, backend, releaseTag, name);
-
-        var profile = EngineReleaseProfile.For(engine)
-            ?? throw new InvalidOperationException($"{engine} can't be installed on agents.");
-
-        using var scope = _scopeFactory.CreateScope();
-        var context = scope.ServiceProvider.GetRequiredService<LRDbContext>();
-        var agent = await RequireOnlineAgentAsync(context, agentId);
-
-        if (string.IsNullOrWhiteSpace(releaseTag))
-        {
-            var latest = await profile.GetLatestReleaseAsync(_github)
-                ?? throw new InvalidOperationException("Could not reach GitHub to look up the latest release.");
-            releaseTag = profile.VersionTagOf(latest.TagName);
-        }
-        releaseTag = releaseTag.Trim();
-
-        var folder = AgentPaths.SafeSegment($"{profile.FolderPrefix}{releaseTag}-{backend.ToString().ToLowerInvariant()}");
-        var outputDir = AgentPaths.Combine(agent.IsWindows, EngineRootOf(agent), folder);
-        if (await context.EngineBuilds.AnyAsync(b => b.AgentId == agentId && b.InstallPath == outputDir))
-            throw new InvalidOperationException($"'{agent.Name}' already has a build at {outputDir}. Delete it first or pick a different release.");
-
-        var build = new EngineBuild
-        {
-            Name = string.IsNullOrWhiteSpace(name) ? $"{profile.DisplayName} {releaseTag} ({backend})" : name.Trim(),
-            Engine = engine,
-            BackendType = backend,
-            Source = EngineBuildSource.OfficialRelease,
-            InstallPath = outputDir,
-            VersionTag = releaseTag,
-            Status = EngineBuildStatus.Downloading,
-            StatusMessage = $"Installing on {agent.Name}…",
-            AgentId = agentId,
-        };
-        context.EngineBuilds.Add(build);
-        await context.SaveChangesAsync();
-
-        await SendJobAsync(agentId, build.Id, new InstallEngineJob
-        {
-            JobId = build.Id,
-            Engine = engine,
-            Backend = backend,
-            ReleaseTag = releaseTag,
-            OutputDir = outputDir,
-        }, isEngine: true);
-        _connections.Log(agentId, "info", $"Installing {build.Name}.");
-        return build.Id;
-    }
-
-    /// <summary>
-    /// Installs vLLM on the agent. On a Windows agent the folder here is provisional: it goes in WSL,
-    /// wherever that distro's home is, and the job's result reports where it ended up.
-    /// </summary>
-    private async Task<Guid> StartVllmInstallAsync(Guid agentId, BackendType backend, string? version, string? name)
-    {
-        using var scope = _scopeFactory.CreateScope();
-        var context = scope.ServiceProvider.GetRequiredService<LRDbContext>();
-        var agent = await RequireOnlineAgentAsync(context, agentId);
-
-        if (!VllmLayout.InstallBackends(agent.IsWindows).Contains(backend))
-            throw new InvalidOperationException($"vLLM can't be installed for {backend} on '{agent.Name}'.");
-
-        string tag;
-        if (backend == BackendType.Sycl)
-        {
-            tag = VllmDocker.ResolveTag(version);
-        }
-        else if (string.IsNullOrWhiteSpace(version))
-        {
-            tag = await VllmReleases.GetLatestTagAsync()
-                ?? throw new InvalidOperationException("Could not reach PyPI to look up the newest vLLM. Enter a version to install instead.");
-        }
-        else
-        {
-            tag = "v" + VllmLayout.NormalizeVersion(version);
-        }
-
-        var folder = AgentPaths.SafeSegment(VllmLayout.InstallFolderName(tag, backend));
-        var outputDir = AgentPaths.Combine(agent.IsWindows, EngineRootOf(agent), folder);
-        if (await context.EngineBuilds.AnyAsync(b => b.AgentId == agentId && b.Engine == ServerEngine.Vllm && b.Name == EngineBuildService.VllmBuildName(tag, backend)))
-            throw new InvalidOperationException($"'{agent.Name}' already has vLLM {tag} for {backend}. Delete it first or pick a different version.");
-
-        var build = new EngineBuild
-        {
-            Name = string.IsNullOrWhiteSpace(name) ? EngineBuildService.VllmBuildName(tag, backend) : name.Trim(),
-            Engine = ServerEngine.Vllm,
-            BackendType = backend,
-            Source = EngineBuildSource.OfficialRelease,
-            InstallPath = outputDir,
-            VersionTag = tag,
-            Status = EngineBuildStatus.Downloading,
-            StatusMessage = $"Installing on {agent.Name}…",
-            AgentId = agentId,
-        };
-        context.EngineBuilds.Add(build);
-        await context.SaveChangesAsync();
-
-        await SendJobAsync(agentId, build.Id, new InstallEngineJob
-        {
-            JobId = build.Id,
-            Engine = ServerEngine.Vllm,
-            Backend = backend,
-            ReleaseTag = tag,
-            OutputDir = outputDir,
-        }, isEngine: true);
-        _connections.Log(agentId, "info", $"Installing {build.Name}.");
-        return build.Id;
-    }
-
-    /// <summary>Compiles an engine from a recipe on the agent (it needs git, cmake and a toolchain).</summary>
-    public async Task<Guid> StartSourceBuildAsync(Guid agentId, Guid recipeId, string? gitRef, string? name)
-    {
-        using var scope = _scopeFactory.CreateScope();
-        var context = scope.ServiceProvider.GetRequiredService<LRDbContext>();
-        var agent = await RequireOnlineAgentAsync(context, agentId);
-        var recipe = await context.LlamaCppBuildRecipes.AsNoTracking().FirstOrDefaultAsync(r => r.Id == recipeId)
-            ?? throw new InvalidOperationException("Recipe not found.");
-        var profile = EngineReleaseProfile.For(recipe.Engine)
-            ?? throw new InvalidOperationException($"{recipe.Engine} can't be compiled from a recipe.");
-
-        var refLabel = string.IsNullOrWhiteSpace(gitRef) ? recipe.GitRef : gitRef.Trim();
-        var slug = AgentPaths.SafeSegment(recipe.Name).Replace(' ', '-').ToLowerInvariant();
-        var folder = AgentPaths.SafeSegment($"{profile.FolderPrefix}{refLabel}-{recipe.BackendType.ToString().ToLowerInvariant()}-{slug}");
-        var outputDir = AgentPaths.Combine(agent.IsWindows, EngineRootOf(agent), folder);
-        if (await context.EngineBuilds.AnyAsync(b => b.AgentId == agentId && b.InstallPath == outputDir))
-            throw new InvalidOperationException($"'{agent.Name}' already has a build at {outputDir}. Delete it or change the recipe/ref.");
-
-        var build = new EngineBuild
-        {
-            Name = string.IsNullOrWhiteSpace(name) ? $"{recipe.Name} ({refLabel})" : name.Trim(),
-            Engine = recipe.Engine,
-            BackendType = recipe.BackendType,
-            Source = EngineBuildSource.SourceCompile,
-            RecipeId = recipe.Id,
-            InstallPath = outputDir,
-            Status = EngineBuildStatus.Building,
-            StatusMessage = $"Compiling on {agent.Name}…",
-            AgentId = agentId,
-        };
-        context.EngineBuilds.Add(build);
-        await context.SaveChangesAsync();
-
-        await SendJobAsync(agentId, build.Id, new InstallEngineJob
-        {
-            JobId = build.Id,
-            Engine = recipe.Engine,
-            Backend = recipe.BackendType,
-            Recipe = recipe,
-            GitRef = string.IsNullOrWhiteSpace(gitRef) ? null : gitRef.Trim(),
-            OutputDir = outputDir,
-        }, isEngine: true);
-        _connections.Log(agentId, "info", $"Compiling {build.Name}.");
-        return build.Id;
-    }
-
-    /// <summary>Updates an agent's install in place (re-download or recompile), like a local in-place update.</summary>
-    public async Task<Guid> StartEngineUpdateAsync(Guid buildId, string? refOverride)
-    {
-        using var scope = _scopeFactory.CreateScope();
-        var context = scope.ServiceProvider.GetRequiredService<LRDbContext>();
-        var build = await context.EngineBuilds.FindAsync(buildId)
-            ?? throw new InvalidOperationException("Build not found.");
-        if (build.AgentId is not { } agentId)
-            throw new InvalidOperationException("Not a remote build.");
-        await RequireOnlineAgentAsync(context, agentId);
-        if (build.Status is EngineBuildStatus.Downloading or EngineBuildStatus.Building or EngineBuildStatus.Pending)
-            throw new InvalidOperationException("This build is already running.");
-
-        var busy = await context.BackendConfigs
-            .Where(c => c.EngineBuildId == build.Id)
-            .Join(context.ServerInstances, c => c.ServerInstanceId, s => s.Id, (c, s) => s.Status)
-            .CountAsync(st => st == ServerStatus.Running || st == ServerStatus.Starting || st == ServerStatus.Reconnecting);
-        if (busy > 0)
-            throw new InvalidOperationException($"Stop the {busy} running server(s) using this install before updating it in place.");
-
-        LlamaCppBuildRecipe? recipe = null;
-        if (build.Source == EngineBuildSource.SourceCompile)
-        {
-            recipe = build.RecipeId is { } rid ? await context.LlamaCppBuildRecipes.AsNoTracking().FirstOrDefaultAsync(r => r.Id == rid) : null;
-            if (recipe is null)
-                throw new InvalidOperationException("The recipe this build was compiled from no longer exists — rebuild it as a new build instead.");
-        }
-
-        build.Status = build.Source == EngineBuildSource.SourceCompile ? EngineBuildStatus.Building : EngineBuildStatus.Downloading;
-        build.StatusMessage = "Updating in place…";
-        await context.SaveChangesAsync();
-
-        _inPlace[build.Id] = true;
-        await SendJobAsync(agentId, build.Id, new InstallEngineJob
-        {
-            JobId = build.Id,
-            Engine = build.Engine,
-            Backend = build.BackendType,
-            ReleaseTag = recipe is null && !string.IsNullOrWhiteSpace(refOverride) ? refOverride.Trim() : null,
-            Recipe = recipe,
-            GitRef = recipe is not null && !string.IsNullOrWhiteSpace(refOverride) ? refOverride.Trim() : null,
-            OutputDir = build.InstallPath,
-            InPlace = true,
-        }, isEngine: true);
-        _connections.Log(agentId, "info", $"Updating {build.Name} in place.");
-        return build.Id;
-    }
-
-    /// <summary>Unregisters an agent's install, and deletes its folder on the agent when asked (and it's online).</summary>
-    public async Task<bool> DeleteBuildAsync(Guid buildId, bool deleteFiles)
-    {
-        using var scope = _scopeFactory.CreateScope();
-        var context = scope.ServiceProvider.GetRequiredService<LRDbContext>();
-        var build = await context.EngineBuilds.AsNoTracking().FirstOrDefaultAsync(b => b.Id == buildId);
-        if (build?.AgentId is not { } agentId) return false;
-
-        if (deleteFiles && !_connections.IsAgentOnline(agentId))
-            throw new InvalidOperationException("The agent is offline — its files can't be deleted right now. Delete without removing files, or try again when it's back.");
-
-        var manager = scope.ServiceProvider.GetRequiredService<IEngineBuildManager>();
-        if (!await manager.DeleteBuildAsync(buildId, deleteFiles: false)) return false;
-
-        if (deleteFiles && !string.IsNullOrWhiteSpace(build.InstallPath))
-        {
-            await _connections.SendAsync(agentId, new DeletePathJob { JobId = Guid.NewGuid(), Paths = [build.InstallPath] });
-            _connections.Log(agentId, "info", $"Deleting {build.InstallPath}.");
-        }
-        return true;
-    }
+    // ==================== JOBS ====================
 
     public async Task<bool> CancelAsync(Guid jobId)
     {
@@ -522,7 +285,7 @@ public sealed class AgentDeploymentService
     {
         if (_sinks.TryGetValue(buildId, out var sink)) return sink;
         var workRoot = await _buildService.GetWorkRootAsync(buildId) ?? Path.Combine(AppContext.BaseDirectory, "data", "engine-builds", ".work", buildId.ToString("N"));
-        sink = new BuildProgressSink(buildId, _buildProgress, Path.Combine(workRoot, "build.log"), _logger);
+        sink = new BuildProgressSink(buildId, SilentBuildProgress, Path.Combine(workRoot, "build.log"), _logger);
         return _sinks.GetOrAdd(buildId, sink);
     }
 
@@ -560,7 +323,7 @@ public sealed class AgentDeploymentService
         else if (progress.Message is not null)
             await sink.PhaseAsync(phase, progress.Message, progress.Percent);
         else
-            await _buildProgress.PublishAsync(new EngineBuildProgress { BuildId = progress.JobId, Phase = phase, Percent = progress.Percent, Status = "running" });
+            await SilentBuildProgress.PublishAsync(new EngineBuildProgress { BuildId = progress.JobId, Phase = phase, Percent = progress.Percent, Status = "running" });
     }
 
     public async Task OnJobCompletedAsync(Guid agentId, JobCompletedMessage done)
@@ -588,7 +351,7 @@ public sealed class AgentDeploymentService
 
     private async Task CompleteBuildAsync(LRDbContext context, EngineBuild build, JobCompletedMessage done)
     {
-        bool inPlace = _inPlace.TryRemove(build.Id, out _) || build.StatusMessage == "Updating in place…";
+        bool inPlace = build.StatusMessage == "Updating in place…";
         _sinks.TryRemove(build.Id, out var sink);
         sink ??= await GetSinkAsync(build.Id);
         _sinks.TryRemove(build.Id, out _);
@@ -843,3 +606,9 @@ public sealed class AgentDeploymentService
 
 /// <summary>Latest known progress of a job running on an agent.</summary>
 public sealed record AgentJobProgress(string? Message, string? LastLine, double? Percent, DateTime At);
+
+/// <summary>No-op fallback for build progress now that the engine-build hub is retired.</summary>
+internal sealed class NullBuildProgressPublisher : IEngineBuildProgressPublisher
+{
+    public Task PublishAsync(EngineBuildProgress progress) => Task.CompletedTask;
+}

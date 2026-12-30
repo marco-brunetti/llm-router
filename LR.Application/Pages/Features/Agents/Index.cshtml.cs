@@ -98,8 +98,6 @@ public class AgentsIndexModel : PageModel
             .GroupBy(s => s.AgentId!.Value)
             .Select(g => new { g.Key, Total = g.Count(), Running = g.Count(s => s.Status == ServerStatus.Running) })
             .ToDictionaryAsync(x => x.Key);
-        var buildCounts = await _context.EngineBuilds.Where(b => b.AgentId != null)
-            .GroupBy(b => b.AgentId!.Value).Select(g => new { g.Key, Count = g.Count() }).ToDictionaryAsync(x => x.Key, x => x.Count);
         var modelCounts = await _context.LocalModels.Where(m => m.AgentId != null)
             .GroupBy(m => m.AgentId!.Value).Select(g => new { g.Key, Count = g.Count() }).ToDictionaryAsync(x => x.Key, x => x.Count);
 
@@ -116,7 +114,6 @@ public class AgentsIndexModel : PageModel
                 info,
                 servers?.Total ?? 0,
                 servers?.Running ?? 0,
-                buildCounts.GetValueOrDefault(a.Id),
                 modelCounts.GetValueOrDefault(a.Id),
                 PackageVersion is not null && (live?.Hello?.Version ?? a.Version) is { } v && !v.Equals(PackageVersion, StringComparison.OrdinalIgnoreCase));
         }).ToList();
@@ -147,7 +144,6 @@ public sealed record AgentRow(
     AgentSystemInfo? Info,
     int Servers,
     int RunningServers,
-    int Engines,
     int Models,
     bool Outdated)
 {

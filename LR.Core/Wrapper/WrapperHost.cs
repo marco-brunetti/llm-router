@@ -11,13 +11,8 @@ namespace LR.Core.Wrapper;
 /// </summary>
 public sealed class WrapperHost
 {
-    private const int MaxBacklogLines = 500;
-
     /// <summary>How long a stop command gets. It only waits on something like a Docker engine that has stopped answering.</summary>
     private static readonly TimeSpan StopCommandTimeout = TimeSpan.FromSeconds(60);
-
-    private readonly List<string> _outputBacklog = new();
-    private readonly object _backlogLock = new();
 
     private volatile WrapperPipeConnection? _currentConnection;
 
@@ -43,9 +38,7 @@ public sealed class WrapperHost
         WrapperPid = Environment.ProcessId,
         ServerPid = _serverProcess is { HasExited: false } ? _serverProcess.Id : null,
         ServerRunning = _serverProcess is { HasExited: false },
-        CompanionRunning = _companionProcess is { HasExited: false },
         Port = _lastKnownPort,
-        RecentOutputBacklog = SnapshotBacklog(),
     };
 
     public async Task HandleMessageAsync(WrapperPipeConnection connection, WrapperMessage message)
@@ -157,8 +150,8 @@ public sealed class WrapperHost
         var stdoutToken = _outputCts.Token;
         var stderrToken = _outputCts.Token;
         var process = _serverProcess;
-        _ = Task.Run(() => PumpOutput(process, process.StandardOutput, WrapperOutputStream.Stdout, stdoutToken));
-        _ = Task.Run(() => PumpOutput(process, process.StandardError, WrapperOutputStream.Stderr, stderrToken));
+        _ = Task.Run(() => PumpOutput(process, process.StandardOutput, stdoutToken));
+        _ = Task.Run(() => PumpOutput(process, process.StandardError, stderrToken));
 
         await BroadcastAsync(new ProcessStartedEvent { ServerPid = _serverProcess.Id });
     }
@@ -166,7 +159,7 @@ public sealed class WrapperHost
     // Uses synchronous ReadLine() rather than async stream reads to avoid InvalidOperationException
     // from concurrent async operations on the same stream (stdout/stderr are read on separate
     // threads concurrently) — same rationale as the process manager this was moved from.
-    private void PumpOutput(Process process, StreamReader reader, WrapperOutputStream stream, CancellationToken ct)
+    private void PumpOutput(Process process, StreamReader reader, CancellationToken ct)
     {
         try
         {
@@ -175,8 +168,7 @@ public sealed class WrapperHost
                 var line = reader.ReadLine();
                 if (line is null) break;
 
-                AddToBacklog(line);
-                _ = BroadcastAsync(new OutputLineEvent { Stream = stream, Line = line });
+                _ = BroadcastAsync(new OutputLineEvent { Line = line });
             }
         }
         catch
@@ -375,23 +367,7 @@ public sealed class WrapperHost
         _companionEnvironmentSetupCommand = null;
     }
 
-    // --- Backlog + broadcast ---
-
-    private void AddToBacklog(string line)
-    {
-        lock (_backlogLock)
-        {
-            _outputBacklog.Add(line);
-            if (_outputBacklog.Count > MaxBacklogLines)
-                _outputBacklog.RemoveAt(0);
-        }
-    }
-
-    private List<string> SnapshotBacklog()
-    {
-        lock (_backlogLock)
-            return new List<string>(_outputBacklog);
-    }
+    // --- Broadcast ---
 
     private async Task BroadcastAsync(WrapperMessage message)
     {
@@ -404,7 +380,7 @@ public sealed class WrapperHost
         }
         catch
         {
-            // Router disconnected — it'll get the backlog + fresh Hello on its next reconnect.
+            // Router disconnected — it'll get a fresh Hello on its next reconnect.
         }
     }
 }

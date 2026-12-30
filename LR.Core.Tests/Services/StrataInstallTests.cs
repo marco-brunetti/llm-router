@@ -11,15 +11,14 @@ namespace LR.Core.Tests.Services;
 
 /// <summary>
 /// Strata checkouts in the engine-build registry: reading a checkout's versions and models, the
-/// reconcile pass moving it between NeedsSetup / Ready / Missing, update checks against the
-/// right repo and branch, and removal never touching the checkout's files.
+/// reconcile pass moving it between NeedsSetup / Ready / Missing, and removal never touching the
+/// checkout's files.
 /// </summary>
 public sealed class StrataInstallTests : IDisposable
 {
     private readonly string _root = Directory.CreateTempSubdirectory("strata-install-").FullName;
     private readonly SqliteConnection _connection;
     private readonly LRDbContext _context;
-    private readonly StubGitHub _github = new();
     private readonly EngineBuildManager _manager;
 
     public StrataInstallTests()
@@ -28,7 +27,7 @@ public sealed class StrataInstallTests : IDisposable
         _connection.Open();
         _context = new LRDbContext(new DbContextOptionsBuilder<LRDbContext>().UseSqlite(_connection).Options);
         _context.Database.EnsureCreated();
-        _manager = new EngineBuildManager(_context, _github, [new LlamaCppInstallHandler(), new StrataInstallHandler()]);
+        _manager = new EngineBuildManager(_context, [new LlamaCppInstallHandler(), new StrataInstallHandler()]);
     }
 
     public void Dispose()
@@ -53,16 +52,12 @@ public sealed class StrataInstallTests : IDisposable
         Write("CMakeLists.txt", $"cmake_minimum_required(VERSION 3.24)\nproject(strata VERSION {version} LANGUAGES C CXX)\n");
     }
 
-    /// <summary>What a release install leaves behind (.venv + an engine), plus run configs a preparation wrote.</summary>
+    /// <summary>What a release install leaves behind (.venv + an engine).</summary>
     private void RunSetup()
     {
         Write(StrataLayout.PythonRelativePath);
         Write(Path.Combine("engine", StrataLayout.EngineExecutable));
         Write(Path.Combine("engine", "BUILD.json"), """{ "version": "0.1.39" }""");
-        Write("strata-coder.json", """{ "exe": "engine/strata.exe", "args": [], "model_name": "Coder" }""");
-        Write("strata-amd.json", """{ "exe": "engine/strata.exe", "args": [], "backend": "hip" }""");
-        // Not a run config (no exe/args) — must be ignored.
-        Write("strata-coder.shared-settings.json", """{ "temperature": 0.6 }""");
     }
 
     private async Task<EngineBuild> AddRowAsync(EngineBuildStatus status, string? commit = null,
@@ -84,7 +79,7 @@ public sealed class StrataInstallTests : IDisposable
     }
 
     [Fact]
-    public void Layout_ReadsVersionsAndRunConfigs()
+    public void Layout_ReadsVersionsAndEngineVariant()
     {
         CreateClone("0.1.40");
         Assert.True(StrataLayout.IsCheckout(_root));
@@ -95,10 +90,6 @@ public sealed class StrataInstallTests : IDisposable
         Assert.True(StrataLayout.IsSetUp(_root));
         Assert.Equal("0.1.40", StrataLayout.ReadSourceVersion(_root));
         Assert.Equal("0.1.39", StrataLayout.ReadEngineVersion(_root));
-        var configs = StrataLayout.FindRunConfigs(_root);
-        Assert.Equal(["strata-amd.json", "strata-coder.json"], configs.Select(c => c.FileName));
-        Assert.Equal("Coder", configs.Single(c => c.FileName == "strata-coder.json").ModelName);
-        Assert.Equal("amd", configs.Single(c => c.FileName == "strata-amd.json").ModelName);
         Assert.Equal(StrataEngineVariant.Cuda, StrataLayout.InstalledEngine(_root));
         Assert.Equal(BackendType.Cuda, StrataInstallInfo.DetectBackend(_root));
 
@@ -134,39 +125,6 @@ public sealed class StrataInstallTests : IDisposable
         File.Delete(Path.Combine(_root, StrataLayout.ServerScriptRelativePath));
         await _manager.ReconcileAsync();
         Assert.Equal(EngineBuildStatus.Missing, build.Status);
-    }
-
-    [Fact]
-    public async Task UpdateStatus_ComparesCommitWithStrataMain()
-    {
-        CreateClone();
-        RunSetup();
-        var sha = new string('a', 40);
-        var build = await AddRowAsync(EngineBuildStatus.Ready, sha);
-        _github.Compare = new GitHubCompareResult { Status = "behind", AheadBy = 3 };
-
-        var status = await _manager.GetUpdateStatusAsync(build.Id);
-
-        Assert.Null(status.Error);
-        Assert.Equal((StrataLayout.Repo, sha, StrataLayout.Branch), _github.LastCompare);
-        Assert.True(status.UpdateAvailable);
-        Assert.Equal(3, status.BehindBy);
-    }
-
-    [Fact]
-    public async Task UpdateStatus_ReleaseInstallComparesWithLatestRelease()
-    {
-        CreateClone("0.1.40");
-        RunSetup();
-        var build = await AddRowAsync(EngineBuildStatus.Ready, new string('b', 40), EngineBuildSource.OfficialRelease, "v0.1.40.4");
-        _github.LatestRelease = new GitHubRelease { TagName = "v0.1.41" };
-        _github.Compare = new GitHubCompareResult { Status = "behind", AheadBy = 12 };
-
-        var status = await _manager.GetUpdateStatusAsync(build.Id);
-
-        Assert.Null(status.Error);
-        Assert.Equal((StrataLayout.Repo, "v0.1.40.4", "v0.1.41"), _github.LastCompare);
-        Assert.True(status.UpdateAvailable);
     }
 
     [Fact]
@@ -222,17 +180,6 @@ public sealed class StrataInstallTests : IDisposable
         Assert.Throws<InvalidOperationException>(() => StrataPresetSettings.SetupArgs(preset, null));
     }
 
-    [Theory]
-    [InlineData("strata-windows-x64.zip", StrataEngineVariant.Cuda)]
-    [InlineData("strata-windows-x64-cuda12.zip", StrataEngineVariant.Cuda12)]
-    [InlineData("strata-windows-x64-hip.zip", StrataEngineVariant.Hip)]
-    [InlineData("strata-source.zip", null)]
-    public void EngineAssets(string asset, StrataEngineVariant? variant)
-    {
-        if (!OperatingSystem.IsWindows()) asset = asset.Replace("windows", "linux");
-        Assert.Equal(variant, StrataLayout.VariantOfAsset(asset));
-    }
-
     [Fact]
     public void Cuda12EngineIsFoundInItsOwnFolder()
     {
@@ -269,24 +216,5 @@ public sealed class StrataInstallTests : IDisposable
         Assert.True(StrataLayout.IsSetUp(_root));
         Assert.Null(server.Config.EngineBuildId);
         Assert.Equal(_root, server.Config.InstallFolderPath);
-    }
-
-    private sealed class StubGitHub : IGitHubClient
-    {
-        public GitHubCompareResult? Compare { get; set; }
-        public GitHubRelease? LatestRelease { get; set; }
-        public (string Repo, string Base, string Head)? LastCompare { get; private set; }
-
-        public Task<GitHubCompareResult?> CompareAsync(string repo, string baseRef, string headRef, CancellationToken ct = default)
-        {
-            LastCompare = (repo, baseRef, headRef);
-            return Task.FromResult(Compare);
-        }
-
-        public Task<GitHubRelease?> GetLatestReleaseAsync(string repo, CancellationToken ct = default) => Task.FromResult(LatestRelease);
-        public Task<GitHubRelease?> GetReleaseByTagAsync(string repo, string tag, CancellationToken ct = default) => Task.FromResult<GitHubRelease?>(null);
-        public Task<IReadOnlyList<GitHubRelease>> ListReleasesAsync(string repo, int limit = 20, CancellationToken ct = default) => Task.FromResult<IReadOnlyList<GitHubRelease>>([]);
-        public Task<string?> GetRawFileAsync(string repo, string reference, string path, CancellationToken ct = default) => Task.FromResult<string?>(null);
-        public Task DownloadAssetAsync(string downloadUrl, string destinationPath, IProgress<EngineBuildProgress>? progress, CancellationToken ct = default) => Task.CompletedTask;
     }
 }

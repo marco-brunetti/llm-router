@@ -176,19 +176,6 @@ public class ModelLibraryManager : IModelLibrary
         return true;
     }
 
-    public async Task<bool> UpdateAsync(Guid id, string name, string? notes)
-    {
-        var model = await _context.LocalModels.FindAsync(id);
-        if (model is null) return false;
-
-        model.Name = name;
-        model.Notes = notes;
-        model.UpdatedAt = DateTimeOffset.UtcNow;
-
-        await _context.SaveChangesAsync();
-        return true;
-    }
-
     public async Task<bool> DeleteAsync(Guid id, bool deleteFile)
     {
         var model = await _context.LocalModels.FindAsync(id);
@@ -219,11 +206,6 @@ public class ModelLibraryManager : IModelLibrary
             await SharedLibraryDiscovery.ExcludeAsync(_context, DiscoveryExclusionKind.Model, model.FilePath);
 
         return true;
-    }
-
-    public async Task<int> GetPresetUsageCountAsync(Guid id)
-    {
-        return await _context.ModelPresets.CountAsync(p => p.ModelId == id);
     }
 
     /// <summary>

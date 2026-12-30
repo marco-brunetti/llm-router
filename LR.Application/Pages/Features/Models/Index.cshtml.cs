@@ -35,18 +35,6 @@ public class ModelsIndexModel : PageModel
     [BindProperty]
     public string RootFolder { get; set; } = string.Empty;
 
-    [BindProperty]
-    public string? HuggingFaceApiToken { get; set; }
-
-    [BindProperty]
-    public bool ClearHuggingFaceApiToken { get; set; }
-
-    /// <summary>Last characters of the saved token, or null when none is saved. Password inputs never
-    /// render their value, so this is how the page shows that a token is set.</summary>
-    public string? SavedTokenHint { get; set; }
-
-    public string? StatusMessage { get; set; }
-
     /// <summary>The result of a "Scan library root" click.</summary>
     public string? ScanMessage { get; set; }
 
@@ -63,35 +51,7 @@ public class ModelsIndexModel : PageModel
     {
         var settings = await _settings.GetAsync();
         RootFolder = settings.RootFolder;
-        SavedTokenHint = TokenHint(settings.HuggingFaceApiToken);
         await LoadModelsAsync();
-    }
-
-    public async Task<IActionResult> OnPostSaveSettingsAsync()
-    {
-        try
-        {
-            // The token field always posts back blank unless a new token was typed, so blank keeps
-            // the saved one; removing it takes the explicit checkbox.
-            var savedToken = (await _settings.GetAsync()).HuggingFaceApiToken;
-            var token = ClearHuggingFaceApiToken ? null
-                : string.IsNullOrWhiteSpace(HuggingFaceApiToken) ? savedToken
-                : HuggingFaceApiToken.Trim();
-            await _settings.SaveAsync(RootFolder ?? string.Empty, token);
-            StatusMessage = "Library settings saved.";
-        }
-        catch (Exception ex)
-        {
-            StatusMessage = $"Failed to save settings: {ex.Message}";
-        }
-
-        HuggingFaceApiToken = null;
-        ClearHuggingFaceApiToken = false;
-        ModelState.Clear();
-        SavedTokenHint = TokenHint((await _settings.GetAsync()).HuggingFaceApiToken);
-
-        await LoadModelsAsync();
-        return Page();
     }
 
     /// <summary>
@@ -119,15 +79,9 @@ public class ModelsIndexModel : PageModel
 
         var settings = await _settings.GetAsync();
         RootFolder = settings.RootFolder;
-        SavedTokenHint = TokenHint(settings.HuggingFaceApiToken);
         await LoadModelsAsync();
         return Page();
     }
-
-    private static string? TokenHint(string? token) =>
-        string.IsNullOrWhiteSpace(token) ? null
-        : token.Length > 8 ? $"{token[..3]}…{token[^4..]}"
-        : "•••";
 
     private async Task LoadModelsAsync()
     {

@@ -174,17 +174,3 @@ public class ChatToolChoiceFunction
     [JsonPropertyName("name")]
     public string Name { get; set; } = string.Empty;
 }
-
-/// <summary>(Deprecated) A legacy function definition. Use <see cref="ChatTool"/> instead.</summary>
-[Obsolete("Use ChatTool and ChatToolFunction instead.")]
-public class ChatFunction
-{
-    [JsonPropertyName("name")]
-    public string Name { get; set; } = string.Empty;
-
-    [JsonPropertyName("description")]
-    public string? Description { get; set; }
-
-    [JsonPropertyName("parameters")]
-    public JsonElement? Parameters { get; set; }
-}

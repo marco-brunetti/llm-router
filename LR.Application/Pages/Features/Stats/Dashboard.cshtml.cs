@@ -22,10 +22,6 @@ public class DashboardModel : PageModel
 
     public IReadOnlyList<Core.Models.ServerInstance> Servers { get; set; } = new List<Core.Models.ServerInstance>();
 
-    // Summary data for the page header cards
-    public long TotalRequests { get; set; }
-    public double AvgLatencyMs { get; set; }
-    public long TotalTokens { get; set; }
     public Dictionary<Guid, string> ServerNames { get; set; } = new();
 
     // Preset data for context usage chart
@@ -50,10 +46,5 @@ public class DashboardModel : PageModel
 
         foreach (var entry in statServerIds)
             ServerNames[entry.ServerInstanceId] = entry.Name;
-
-        // Last 24 hours summary
-        TotalRequests = await _stats.GetTotalRequestCountAsync(from: now.AddDays(-1));
-        AvgLatencyMs = await _stats.GetAvgTotalLatencyAsync(from: now.AddDays(-1));
-        TotalTokens = await _stats.GetTotalTokensProcessedAsync(from: now.AddDays(-1));
     }
 }
