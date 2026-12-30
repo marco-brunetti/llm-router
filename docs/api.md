@@ -1,0 +1,175 @@
+# API, auth, health and metrics
+
+## Listeners and ports
+
+The repository `appsettings.json` sets `Gateway:Port` to **5053** (admin dashboard, Razor Pages,
+SignalR hubs, admin APIs, `/health`, `/metrics`) and `Gateway:RoutingPort` to **5054** (public
+protocol API: `/v1/*` and Ollama `/api/*`). When `RoutingPort` is `0` or equal to `Port`, both
+surfaces share one port. With a split port, the router checks the actual connection port: routing
+paths return 404 on the admin port and admin paths return 404 on the routing port (`/health` is
+allowed on both).
+
+`Gateway:EnabledProtocols` selects `OpenAI`, `Claude`, `Ollama` (empty enables all three; OpenAI
+also maps the Responses API, images, audio and `/v1/systemone`).
+
+## Protocol routes
+
+### OpenAI-compatible (and router extensions)
+
+| Method | Path | Notes |
+|---|---|---|
+| POST | `/v1/chat/completions` | Streaming/non-streaming chat and vision; OpenAI `tools`/`tool_calls` (`function` tools only) |
+| POST | `/v1/embeddings` | Embedding presets |
+| POST | `/v1/images/generations` | stable-diffusion.cpp image presets; base64 `b64_json` response |
+| GET | `/v1/models` | Enabled, available presets by name (preferred replica per preset name; filtered by API-key model access) |
+| GET | `/v1/models/capabilities` | Per-preset context/budget, modality, tool/vision/reasoning support, loaded/load state (includes audio/image modalities; excludes decision-only text models) |
+| POST | `/v1/systemone` | TypeSafe/Jev decision API (non-streaming; decision models) |
+
+`/v1/completions` is **not mapped** (404).
+
+### OpenAI Responses API
+
+`POST /v1/responses`, `GET /v1/responses/{id}`, `DELETE /v1/responses/{id}`,
+`POST /v1/responses/{id}/cancel`. Stateful conversation chains use the same Chat Completions
+plumbing; only `function`-type tools are supported. The Conversations API is not implemented.
+
+### Anthropic-compatible
+
+`POST /v1/messages` (streaming and non-streaming, tool use). The Claude handler does not map a
+separate model-list endpoint.
+
+### Audio (audio.cpp presets)
+
+All routes require the preset name in `model` and only route to `EngineModality.Audio` presets:
+
+| Method | Path | Notes |
+|---|---|---|
+| POST | `/v1/audio/speech` | TTS/speech (JSON, may stream) |
+| POST | `/v1/audio/transcriptions` | Multipart form or JSON; forwarded as the same backend path |
+| POST | `/v1/audio/transcriptions/details` | Detail variant of transcription |
+| POST | `/v1/audio/tasks/run` | Native audio.cpp task run (`/v1/tasks/run`) |
+| POST | `/v1/audio/tasks/stream` | Native streaming task run (`/v1/tasks/stream`, JSON/SSE) |
+| POST | `/v1/audio/tasks/batch` | Batch task run (`/v1/tasks/batch`) |
+| GET | `/v1/audio/voices?model=<preset>` | Voice listing from backend `/v1/audio/voices` |
+
+Audio requests go through the normal router (cold start, queue, API-key model scope, request
+logging) and the provider rewrites `model` to `router-model`.
+
+### Ollama-compatible
+
+`POST /api/chat`, `POST /api/generate`, `GET /api/tags`, `POST /api/show`, `POST /api/embed`,
+`POST /api/embeddings` (legacy), `GET /api/ps`, `GET /api/version`. `GET /api/tags` lists chat
+presets only (no image/audio/decision-only presets). `GET /api/version` reports a fixed
+Ollama-compatible version (`0.9.0`) so clients that gate discovery on a minimum version work.
+
+## Model resolution and errors
+
+A model name is a preset name (or alias). The router resolves it to a preset/server, cold-starts
+the server when allowed, queues when capacity is full, and routes across replicas/fallbacks by
+priority and load. Common errors:
+
+| Status | Code | Meaning |
+|---|---|---|
+| 400 | `model_not_supported` | Preset kind doesn't match the endpoint (e.g. chat request for an image/audio model) |
+| 403 | model/authentication error body | API key is valid but not allowed to use that preset |
+| 404 | `model_not_found` | No available preset/alias with that name |
+| 429 | `queue_full` | Request queue is at `Gateway:MaxQueueSize` (with `Retry-After`) |
+| 503 | `model_unavailable` | Cold start failed or model path is unavailable (includes reason) |
+| 504 | `queue_timeout` | Waited longer than `Gateway:QueueTimeoutSeconds` |
+
+Unavailable model paths (missing drive/mount, permission, I/O, timeout) are marked unavailable and
+hidden from `/v1/models`; they stay unavailable until **Scan library root** on the Model library
+page triggers a manual re-check. `/health` triggers a throttled availability probe without
+auto-restoring them.
+
+## Authentication and API keys
+
+`Gateway:RequireApiKey` (default `false`) enables `ApiKeyAuthFilter` on the OpenAI, Responses,
+Claude, Ollama and audio route groups. When enabled, clients must send either:
+
+```http
+Authorization: Bearer <key>
+```
+
+or
+
+```http
+x-api-key: <key>
+```
+
+Keys are created on the **API Keys** page, shown once on creation/regeneration, stored hashed, and
+can be enabled/disabled, deleted, restricted to selected presets or allowed all models, and
+inspected on per-key usage reports. A valid key scoped to other models gets 403 for a disallowed
+preset. Dashboard pages, Playground admin endpoints, `/health`, `/metrics` and agent endpoints are
+not behind this filter; agent endpoints authenticate with the enrollment token or per-agent
+secret headers.
+
+## Admin APIs and hubs
+
+- **Playground admin API** (`/api/playground/*`, admin port, no API-key filter): `/presets`,
+  `/chat`, `/runs`, `/runs/delete`, `/runs/export`, `/audio/run`, `/audio/capabilities`,
+  `/presets/{presetId}/capabilities`, `/audio/voices[/{presetId}]`, `/media/{id}`,
+  `/generation/capabilities`, `/generation/run`. See [playground.md](playground.md).
+- **Stats JSON** (admin): `/api/stats/prompt-throughput`, `/api/stats/gen-throughput`,
+  `/api/stats/context-usage`, `/api/stats/latency`, `/api/stats/token-breakdown`,
+  `/api/stats/usage-report`, `/api/stats/key-usage`.
+- **SignalR hubs**: `/serverHub` (server lifecycle updates), `/modelDownloadHub` (model download
+  progress), `/statsHub` (live statistics).
+- **Agent HTTP surface**: `/agent/install.sh`, `/agent/install.ps1`, `/agent/enroll`,
+  `/agent/connect` (WebSocket), `/agent/package/{rid}`, `/agent/model-file/{modelId}/{index}`,
+  handoff/claim endpoints under `/agent/claims/*`, `/agent/detach-notice`,
+  `/agent/takeover/request`; the agent-side direct listener is `/agent/direct/handoff` on port
+  5056 with header `X-LR-Direct-Token`.
+
+## `/health`
+
+`GET /health` always returns HTTP 200 with JSON; inspect `status` and `ready`:
+
+- `status`: `healthy` (a server is running and healthy), `idle` (nothing loaded; normal after idle
+  unload), `degraded` (no servers configured, some servers errored while others remain usable,
+  configured model paths unavailable, or a node offline/standby/moving), or `unhealthy` (a server
+  is running but unhealthy, or no usable server remains).
+- `ready`: mirrors "a server is running" (healthy or not; the `status` distinguishes).
+- `models`: `presetsAvailable`, `presetsUnavailable`, `libraryMissing`, `checkedAt`, and
+  `unavailable[]` with name/server/path/reason. Probe failures are generic (missing path,
+  permission, I/O, timeout) for local and agent paths.
+- `nodes[]`: id, name, enabled, state (`online`/`offline`/`moving`/`standby`), label,
+  lastSeenAt/lastRemoteAddress, handoff target/URL/since/summary/note.
+- `servers[]`: name, status, healthy, agentId, nodeState.
+
+## `/metrics`
+
+`GET /metrics` on the admin listener returns Prometheus text (`text/plain; version=0.0.4`):
+
+- `lr_up`, `lr_queue_depth`, `lr_presets_total`
+- `lr_server_status{name}` (0 idle, 1 starting, 2 running, 3 stopping, 4 error),
+  `lr_server_healthy{name}`
+- `lr_prompt_tokens_per_second{server}`, `lr_generation_tokens_per_second{server}` (live value
+  when present, otherwise last completed request; series omitted when unknown),
+  `lr_speed_phase{server}` (0 idle, 1 prefilling, 2 generating)
+- `lr_process_working_set_bytes`, `lr_uptime_seconds`
+
+The server cards use the same live/last throughput values (`PP (current)`/`PP (last)`, `TG`) fed
+by `ILiveSpeedTracker` and provider runtime refresh (`/slots` progress for llama.cpp and Basalt,
+`/metrics` for PolyStrata, with llama.cpp `--metrics` optional fallback).
+
+## Examples
+
+```bash
+# list models (routing port)
+curl http://127.0.0.1:5054/v1/models
+
+# chat
+curl http://127.0.0.1:5054/v1/chat/completions \
+  -H 'Content-Type: application/json' \
+  -d '{"model":"my-preset","messages":[{"role":"user","content":"Hello"}],"stream":true}'
+
+# speech with an API key
+curl http://127.0.0.1:5054/v1/audio/speech \
+  -H 'Authorization: Bearer lr-...' -H 'Content-Type: application/json' \
+  -d '{"model":"my-tts-preset","input":"Hello"}' --output speech.wav
+
+# health and metrics (admin port)
+curl http://127.0.0.1:5053/health
+curl http://127.0.0.1:5053/metrics
+```
