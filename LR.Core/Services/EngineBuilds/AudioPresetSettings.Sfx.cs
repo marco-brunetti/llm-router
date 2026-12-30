@@ -15,7 +15,10 @@ public sealed record AudioSfxSettings(
     double MaxWindowSec,
     double DefaultDurationSec,
     double OnsetThresholdDbfs,
-    int PreRollMs);
+    int PreRollMs,
+    long DefaultSeed,
+    int SilenceRetryCount,
+    IReadOnlyList<long> SilenceRetrySeeds);
 
 public static partial class AudioPresetSettings
 {
@@ -26,6 +29,9 @@ public static partial class AudioPresetSettings
     public const string SfxDefaultDurationSec = "audio.sfxDefaultDurationSec";
     public const string SfxOnsetThresholdDbfs = "audio.sfxOnsetThresholdDbfs";
     public const string SfxPreRollMs = "audio.sfxPreRollMs";
+    public const string SfxDefaultSeed = "audio.sfxDefaultSeed";
+    public const string SfxSilenceRetryCount = "audio.sfxSilenceRetryCount";
+    public const string SfxSilenceRetrySeeds = "audio.sfxSilenceRetrySeeds";
 
     /// <summary>
     /// Returns the opt-in SFX settings for <paramref name="preset"/>, or null when the preset has
@@ -50,7 +56,36 @@ public static partial class AudioPresetSettings
             throw new InvalidOperationException(
                 $"audio.cpp setting {SfxOnsetThresholdDbfs} must be between -120 and 0, not '{threshold.ToString(CultureInfo.InvariantCulture)}'.");
         var preRoll = Int(preset.EngineSettings, SfxPreRollMs, min: 0, max: 1000) ?? 20;
+        var defaultSeed = SeedValue(SfxDefaultSeed, Text(preset.EngineSettings, SfxDefaultSeed)) ?? 0;
+        var retryCount = Int(preset.EngineSettings, SfxSilenceRetryCount, min: 0, max: 5) ?? 1;
+        var retrySeeds = Text(preset.EngineSettings, SfxSilenceRetrySeeds) is { } retryRaw
+            ? ParseSeeds(retryRaw)
+            : new List<long> { 42, 2 };
 
-        return new AudioSfxSettings(pad, minWindow, maxWindow, defaultDuration, threshold, preRoll);
+        return new AudioSfxSettings(
+            pad, minWindow, maxWindow, defaultDuration, threshold, preRoll,
+            defaultSeed, retryCount, retrySeeds);
+    }
+
+    private static List<long> ParseSeeds(string raw)
+    {
+        var result = new List<long>();
+        foreach (var part in raw.Split([',', ';', ' '], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            var seed = SeedValue(SfxSilenceRetrySeeds, part)
+                ?? throw new InvalidOperationException($"audio.cpp setting {SfxSilenceRetrySeeds} has an empty seed entry.");
+            if (!result.Contains(seed)) result.Add(seed);
+        }
+        return result;
+    }
+
+    private static long? SeedValue(string key, string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return null;
+        if (!long.TryParse(raw.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var value) ||
+            value < 0 || value > uint.MaxValue)
+            throw new InvalidOperationException(
+                $"audio.cpp setting {key} must be a whole number between 0 and {uint.MaxValue}, not '{raw}'.");
+        return value;
     }
 }

@@ -215,67 +215,112 @@ public class AudioGateway
             if (_serverManager.GetProvider(server.Id) is not AudioCppProvider provider)
                 throw new InvalidOperationException($"{server.Name} is not an audio.cpp server.");
 
-            var response = await provider.SendBackendAsync(
-                isGet ? HttpMethod.Get : HttpMethod.Post,
-                backendPath,
-                isGet ? null : new StringContent(AudioCppProvider.RewriteJsonModel(outboundBody), Encoding.UTF8, "application/json"),
-                HttpCompletionOption.ResponseHeadersRead,
-                backendCts.Token);
+            var retrySeeds = sfx is not null && sfxWindow is { } seedWin
+                ? AudioSfxPostProcessor.RetrySeedsFor(seedWin.Seed, sfx)
+                : Array.Empty<long>();
+            var currentSeed = sfxWindow?.Seed ?? 0;
 
-            if (!response.IsSuccessStatusCode)
+            for (var attempt = 0; ; attempt++)
             {
-                var errorBody = await response.Content.ReadAsStringAsync(backendCts.Token);
-                response.Dispose();
-                var message = AudioCppProvider.AudioError(errorBody) ?? $"audio.cpp returned {(int)response.StatusCode}.";
-                if (logId != Guid.Empty)
+                if (attempt > 0 && parsedRoot is not null)
                 {
-                    try { await _requestLogger.LogErrorAsync(logId, message, (int)response.StatusCode); } catch { }
+                    var reqObj = parsedRoot["request"] as JsonObject ?? parsedRoot;
+                    var retrySeed = retrySeeds[attempt - 1];
+                    AudioSfxPostProcessor.SetSeed(reqObj, retrySeed);
+                    currentSeed = retrySeed;
+                    outboundBody = parsedRoot.ToJsonString();
+                    _logger.LogInformation("SFX retry for {Model}: attempt {Attempt}, seed {Seed}",
+                        model, attempt + 1, retrySeed);
                 }
-                return Error((int)response.StatusCode is >= 400 and < 600 ? (int)response.StatusCode : 502, message);
-            }
 
-            if (sfx is not null && sfxWindow is { } win && parsedRoot is not null)
-            {
-                var rawBody = await response.Content.ReadAsStringAsync(backendCts.Token);
-                var statusCode = response.StatusCode;
-                var contentType = response.Content.Headers.ContentType?.ToString();
-                var passthroughHeaders = response.Headers
-                    .Where(h => h.Key.StartsWith("X-AudioCPP-", StringComparison.OrdinalIgnoreCase) ||
-                                h.Key.Equals("Content-Disposition", StringComparison.OrdinalIgnoreCase))
-                    .ToDictionary(h => h.Key, h => h.Value.ToArray());
-                response.Dispose();
+                var response = await provider.SendBackendAsync(
+                    isGet ? HttpMethod.Get : HttpMethod.Post,
+                    backendPath,
+                    isGet ? null : new StringContent(AudioCppProvider.RewriteJsonModel(outboundBody), Encoding.UTF8, "application/json"),
+                    HttpCompletionOption.ResponseHeadersRead,
+                    backendCts.Token);
 
-                var responseBody = rawBody;
-                JsonNode? parsedResponse = null;
-                try { parsedResponse = JsonNode.Parse(rawBody); }
-                catch (JsonException ex)
+                if (!response.IsSuccessStatusCode)
                 {
-                    _logger.LogWarning(ex, "SFX trim for {Model}: backend returned non-JSON audio response; passing it through unchanged", model);
+                    var errorBody = await response.Content.ReadAsStringAsync(backendCts.Token);
+                    response.Dispose();
+                    var message = AudioCppProvider.AudioError(errorBody) ?? $"audio.cpp returned {(int)response.StatusCode}.";
+                    if (logId != Guid.Empty)
+                    {
+                        try { await _requestLogger.LogErrorAsync(logId, message, (int)response.StatusCode); } catch { }
+                    }
+                    return Error((int)response.StatusCode is >= 400 and < 600 ? (int)response.StatusCode : 502, message);
                 }
-                if (parsedResponse is JsonObject resultRoot)
+
+                if (sfx is not null && sfxWindow is { } win && parsedRoot is not null)
                 {
-                    var target = resultRoot["result"] is JsonObject inner ? inner : resultRoot;
-                    var trim = AudioSfxPostProcessor.TrimResult(target, sfx, win.RequestedSec, win.WindowSec);
-                    if (trim.Status == AudioSfxTrimStatus.Silent)
+                    var rawBody = await response.Content.ReadAsStringAsync(backendCts.Token);
+                    var statusCode = response.StatusCode;
+                    var contentType = response.Content.Headers.ContentType?.ToString();
+                    var passthroughHeaders = response.Headers
+                        .Where(h => h.Key.StartsWith("X-AudioCPP-", StringComparison.OrdinalIgnoreCase) ||
+                                    h.Key.Equals("Content-Disposition", StringComparison.OrdinalIgnoreCase))
+                        .ToDictionary(h => h.Key, h => h.Value.ToArray());
+                    response.Dispose();
+
+                    var responseBody = rawBody;
+                    JsonNode? parsedResponse = null;
+                    try { parsedResponse = JsonNode.Parse(rawBody); }
+                    catch (JsonException ex)
                     {
-                        const string message = "The model returned only silence for this prompt/seed. Try another seed or a shorter description.";
-                        _logger.LogWarning("SFX trim for {Model}: {Detail}", model, trim.Message ?? message);
-                        if (logId != Guid.Empty) { try { await _requestLogger.LogErrorAsync(logId, message, 502); } catch { } }
-                        return Error(502, message);
+                        _logger.LogWarning(ex, "SFX trim for {Model}: backend returned non-JSON audio response; passing it through unchanged", model);
                     }
-                    if (trim.Status == AudioSfxTrimStatus.Trimmed)
+                    if (parsedResponse is JsonObject resultRoot)
                     {
-                        _logger.LogInformation(
-                            "SFX trim for {Model}: onset {OnsetMs:F1}ms, peak {Peak}, {OutputFrames} frames @ {SampleRate}Hz",
-                            model, trim.Info?.OnsetMs ?? 0, trim.Info?.Peak ?? 0,
-                            trim.Info?.OutputFrames ?? 0, trim.Info?.SampleRate ?? 0);
-                        responseBody = resultRoot.ToJsonString();
+                        var target = resultRoot["result"] is JsonObject inner ? inner : resultRoot;
+                        var trim = AudioSfxPostProcessor.TrimResult(target, sfx, win.RequestedSec, win.WindowSec);
+                        if (trim.Status == AudioSfxTrimStatus.Silent && attempt < retrySeeds.Count)
+                        {
+                            _logger.LogWarning(
+                                "SFX trim for {Model}: silent at seed {Seed} ({Detail}); retrying with seed {RetrySeed}",
+                                model, currentSeed, trim.Message ?? "silence", retrySeeds[attempt]);
+                            continue;
+                        }
+                        if (trim.Status == AudioSfxTrimStatus.Silent)
+                        {
+                            var message = $"The model returned only silence after {retrySeeds.Count + 1} attempt(s). Try another seed or a shorter description.";
+                            _logger.LogWarning("SFX trim for {Model}: {Detail}", model, trim.Message ?? message);
+                            if (logId != Guid.Empty) { try { await _requestLogger.LogErrorAsync(logId, message, 502); } catch { } }
+                            return Error(502, message);
+                        }
+                        if (trim.Status == AudioSfxTrimStatus.Trimmed)
+                        {
+                            _logger.LogInformation(
+                                "SFX trim for {Model}: onset {OnsetMs:F1}ms, peak {Peak}, {OutputFrames} frames @ {SampleRate}Hz",
+                                model, trim.Info?.OnsetMs ?? 0, trim.Info?.Peak ?? 0,
+                                trim.Info?.OutputFrames ?? 0, trim.Info?.SampleRate ?? 0);
+                            responseBody = resultRoot.ToJsonString();
+                        }
+                        else
+                        {
+                            _logger.LogWarning("SFX trim for {Model} skipped ({Status}): {Detail}",
+                                model, trim.Status, trim.Message ?? "no detail");
+                        }
                     }
+
+                    if (logId != Guid.Empty)
+                    {
+                        try { await _requestLogger.LogCompletionAsync(logId, server, preset, new RouteResponse { TotalLatencyMs = sw.Elapsed.TotalMilliseconds }, 200, "audio.cpp response", requestBodyMayBeStreaming, false); } catch { }
+                    }
+                    try { await _usage.RecordAsync(routeRequest.ApiKeyId, preset.Name, preset.Id, 0, 0); } catch { }
+
+                    http.Response.StatusCode = (int)statusCode;
+                    foreach (var (key, values) in passthroughHeaders)
+                        http.Response.Headers[key] = values;
+                    if (!string.IsNullOrWhiteSpace(contentType))
+                        http.Response.ContentType = contentType;
                     else
-                    {
-                        _logger.LogWarning("SFX trim for {Model} skipped ({Status}): {Detail}",
-                            model, trim.Status, trim.Message ?? "no detail");
-                    }
+                        http.Response.ContentType = "application/json; charset=utf-8";
+                    http.Response.Headers.CacheControl = "no-cache";
+                    var bytes = Encoding.UTF8.GetBytes(responseBody);
+                    http.Response.ContentLength = bytes.Length;
+                    await http.Response.Body.WriteAsync(bytes, backendCts.Token);
+                    return Results.Empty;
                 }
 
                 if (logId != Guid.Empty)
@@ -284,29 +329,10 @@ public class AudioGateway
                 }
                 try { await _usage.RecordAsync(routeRequest.ApiKeyId, preset.Name, preset.Id, 0, 0); } catch { }
 
-                http.Response.StatusCode = (int)statusCode;
-                foreach (var (key, values) in passthroughHeaders)
-                    http.Response.Headers[key] = values;
-                if (!string.IsNullOrWhiteSpace(contentType))
-                    http.Response.ContentType = contentType;
-                else
-                    http.Response.ContentType = "application/json; charset=utf-8";
-                http.Response.Headers.CacheControl = "no-cache";
-                var bytes = Encoding.UTF8.GetBytes(responseBody);
-                http.Response.ContentLength = bytes.Length;
-                await http.Response.Body.WriteAsync(bytes, backendCts.Token);
+                await CopyResponseAsync(response, http.Response, backendCts.Token);
+                response.Dispose();
                 return Results.Empty;
             }
-
-            if (logId != Guid.Empty)
-            {
-                try { await _requestLogger.LogCompletionAsync(logId, server, preset, new RouteResponse { TotalLatencyMs = sw.Elapsed.TotalMilliseconds }, 200, "audio.cpp response", requestBodyMayBeStreaming, false); } catch { }
-            }
-            try { await _usage.RecordAsync(routeRequest.ApiKeyId, preset.Name, preset.Id, 0, 0); } catch { }
-
-            await CopyResponseAsync(response, http.Response, backendCts.Token);
-            response.Dispose();
-            return Results.Empty;
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {

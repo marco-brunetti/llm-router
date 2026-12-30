@@ -302,105 +302,143 @@ public static class PlaygroundAudioEndpoints
 
             await Send("status", new { phase = "generating", server = server.Name, task, family, mode, streaming = useStreaming });
 
-            var json = payload.ToJsonString();
-            var response = await provider.SendBackendAsync(
-                HttpMethod.Post, backendPath,
-                new StringContent(json, Encoding.UTF8, "application/json"),
-                HttpCompletionOption.ResponseHeadersRead, backendCts.Token);
-
-            if (!response.IsSuccessStatusCode)
-            {
-                var errorBody = await response.Content.ReadAsStringAsync(backendCts.Token);
-                response.Dispose();
-                var message = AudioCppProvider.AudioError(errorBody) ?? $"audio.cpp returned {(int)response.StatusCode}.";
-                await SendErrorAsync(requestLogger, logId, message, (int)response.StatusCode);
-                await Send("error", new { message });
-                return;
-            }
-
+            var retrySeeds = sfx is not null && sfxWindow is { } seedWin
+                ? AudioSfxPostProcessor.RetrySeedsFor(seedWin.Seed, sfx)
+                : Array.Empty<long>();
+            var currentSeed = sfxWindow?.Seed ?? 0;
             JsonObject? result = null;
-            if (useStreaming && response.Content.Headers.ContentType?.MediaType == "text/event-stream")
+            AudioSfxTrimResult? sfxTrim = null;
+
+            for (var attempt = 0; ; attempt++)
             {
-                await using var stream = await response.Content.ReadAsStreamAsync(backendCts.Token);
-                using var reader = new StreamReader(stream);
-                var lastPartialText = "";
-                var sentStreamingStatus = false;
-                while (!ct.IsCancellationRequested)
+                if (attempt > 0)
                 {
-                    var line = await reader.ReadLineAsync(backendCts.Token);
-                    if (line is null) break;
-                    if (!line.StartsWith("data:", StringComparison.OrdinalIgnoreCase)) continue;
-                    var data = line[5..].Trim();
-                    if (data.Length == 0 || data == "[DONE]") continue;
-                    JsonNode? node;
-                    try { node = JsonNode.Parse(data); } catch { continue; }
-                    if (node is not JsonObject obj) continue;
-                    var type = obj["type"]?.GetValue<string>();
-                    if (type == "error")
+                    var retrySeed = retrySeeds[attempt - 1];
+                    AudioSfxPostProcessor.SetSeed(request, retrySeed);
+                    currentSeed = retrySeed;
+                    logger.LogInformation(
+                        "SFX retry for {Preset}: attempt {Attempt}, seed {Seed}",
+                        preset.Name, attempt + 1, retrySeed);
+                    await Send("status", new
                     {
-                        var message = AudioCppProvider.AudioError(data) ?? "audio.cpp streaming error.";
-                        await Send("error", new { message });
+                        phase = "generating", server = server.Name, task, family, mode,
+                        streaming = useStreaming, attempt = attempt + 1, seed = retrySeed,
+                    });
+                }
+
+                var json = payload.ToJsonString();
+                var response = await provider.SendBackendAsync(
+                    HttpMethod.Post, backendPath,
+                    new StringContent(json, Encoding.UTF8, "application/json"),
+                    HttpCompletionOption.ResponseHeadersRead, backendCts.Token);
+
+                if (!response.IsSuccessStatusCode)
+                {
+                    var errorBody = await response.Content.ReadAsStringAsync(backendCts.Token);
+                    response.Dispose();
+                    var message = AudioCppProvider.AudioError(errorBody) ?? $"audio.cpp returned {(int)response.StatusCode}.";
+                    await SendErrorAsync(requestLogger, logId, message, (int)response.StatusCode);
+                    await Send("error", new { message });
+                    return;
+                }
+
+                result = null;
+                if (useStreaming && response.Content.Headers.ContentType?.MediaType == "text/event-stream")
+                {
+                    await using var stream = await response.Content.ReadAsStreamAsync(backendCts.Token);
+                    using var reader = new StreamReader(stream);
+                    var lastPartialText = "";
+                    var sentStreamingStatus = false;
+                    while (!ct.IsCancellationRequested)
+                    {
+                        var line = await reader.ReadLineAsync(backendCts.Token);
+                        if (line is null) break;
+                        if (!line.StartsWith("data:", StringComparison.OrdinalIgnoreCase)) continue;
+                        var data = line[5..].Trim();
+                        if (data.Length == 0 || data == "[DONE]") continue;
+                        JsonNode? node;
+                        try { node = JsonNode.Parse(data); } catch { continue; }
+                        if (node is not JsonObject obj) continue;
+                        var type = obj["type"]?.GetValue<string>();
+                        if (type == "error")
+                        {
+                            var message = AudioCppProvider.AudioError(data) ?? "audio.cpp streaming error.";
+                            await Send("error", new { message });
+                            await SendErrorAsync(requestLogger, logId, message, 502);
+                            response.Dispose();
+                            return;
+                        }
+                        if (type == "task.stream.event" && obj["event"] is JsonObject evt)
+                        {
+                            var partial = evt["partial_text"] is JsonObject pt ? pt["text"]?.GetValue<string>() : null;
+                            if (!string.IsNullOrEmpty(partial))
+                            {
+                                var delta = partial.StartsWith(lastPartialText, StringComparison.Ordinal)
+                                    ? partial[lastPartialText.Length..]
+                                    : partial;
+                                lastPartialText = partial;
+                                if (delta.Length > 0) await Send("text", new { delta, text = partial });
+                            }
+                            if (evt["audio"] is JsonValue av && av.TryGetValue<string>(out var chunk) && chunk.Length > 0)
+                            {
+                                if (!sentStreamingStatus)
+                                {
+                                    sentStreamingStatus = true;
+                                    await Send("status", new { phase = "streaming", server = server.Name, task });
+                                }
+                                await Send("audioChunk", new { audio = chunk, mime = "audio/wav" });
+                            }
+                        }
+                        else if (type == "task.stream.done" && obj["result"] is JsonObject res)
+                        {
+                            result = res;
+                        }
+                    }
+                }
+                else
+                {
+                    var body = await response.Content.ReadAsStringAsync(backendCts.Token);
+                    try
+                    {
+                        if (JsonNode.Parse(body) is JsonObject obj)
+                            result = obj.TryGetPropertyValue("result", out var inner) && inner is JsonObject innerObj ? innerObj : obj;
+                    }
+                    catch (JsonException ex)
+                    {
+                        var message = $"audio.cpp returned invalid JSON: {ex.Message}";
                         await SendErrorAsync(requestLogger, logId, message, 502);
+                        await Send("error", new { message });
                         response.Dispose();
                         return;
                     }
-                    if (type == "task.stream.event" && obj["event"] is JsonObject evt)
-                    {
-                        var partial = evt["partial_text"] is JsonObject pt ? pt["text"]?.GetValue<string>() : null;
-                        if (!string.IsNullOrEmpty(partial))
-                        {
-                            var delta = partial.StartsWith(lastPartialText, StringComparison.Ordinal)
-                                ? partial[lastPartialText.Length..]
-                                : partial;
-                            lastPartialText = partial;
-                            if (delta.Length > 0) await Send("text", new { delta, text = partial });
-                        }
-                        if (evt["audio"] is JsonValue av && av.TryGetValue<string>(out var chunk) && chunk.Length > 0)
-                        {
-                            if (!sentStreamingStatus)
-                            {
-                                sentStreamingStatus = true;
-                                await Send("status", new { phase = "streaming", server = server.Name, task });
-                            }
-                            await Send("audioChunk", new { audio = chunk, mime = "audio/wav" });
-                        }
-                    }
-                    else if (type == "task.stream.done" && obj["result"] is JsonObject res)
-                    {
-                        result = res;
-                    }
                 }
-            }
-            else
-            {
-                var body = await response.Content.ReadAsStringAsync(backendCts.Token);
-                try
+                response.Dispose();
+
+                if (result is null)
                 {
-                    if (JsonNode.Parse(body) is JsonObject obj)
-                        result = obj.TryGetPropertyValue("result", out var inner) && inner is JsonObject innerObj ? innerObj : obj;
-                }
-                catch (JsonException ex)
-                {
-                    var message = $"audio.cpp returned invalid JSON: {ex.Message}";
+                    const string message = "audio.cpp returned no result.";
                     await SendErrorAsync(requestLogger, logId, message, 502);
                     await Send("error", new { message });
-                    response.Dispose();
                     return;
                 }
-            }
-            response.Dispose();
 
-            if (result is null)
-            {
-                const string message = "audio.cpp returned no result.";
-                await SendErrorAsync(requestLogger, logId, message, 502);
-                await Send("error", new { message });
-                return;
+                if (sfx is not null && sfxWindow is { } win)
+                {
+                    sfxTrim = AudioSfxPostProcessor.TrimResult(result, sfx, win.RequestedSec, win.WindowSec);
+                    if (sfxTrim.Status == AudioSfxTrimStatus.Silent && attempt < retrySeeds.Count)
+                    {
+                        logger.LogWarning(
+                            "SFX trim for {Preset}: silent at seed {Seed} ({Detail}); retrying with seed {RetrySeed}",
+                            preset.Name, currentSeed, sfxTrim.Message ?? "silence", retrySeeds[attempt]);
+                        continue;
+                    }
+                }
+                break;
             }
 
-            if (sfx is not null && sfxWindow is { } win)
+            if (sfx is not null && sfxWindow is { } finalWin)
             {
-                var trim = AudioSfxPostProcessor.TrimResult(result, sfx, win.RequestedSec, win.WindowSec);
+                var trim = sfxTrim ?? AudioSfxPostProcessor.TrimResult(result!, sfx, finalWin.RequestedSec, finalWin.WindowSec);
                 switch (trim.Status)
                 {
                     case AudioSfxTrimStatus.Trimmed:
@@ -411,7 +449,7 @@ public static class PlaygroundAudioEndpoints
                         break;
                     case AudioSfxTrimStatus.Silent:
                     {
-                        var message = "The model returned only silence for this prompt/seed. Try another seed or a shorter description.";
+                        var message = $"The model returned only silence after {retrySeeds.Count + 1} attempt(s). Try another seed or a shorter description.";
                         logger.LogWarning("SFX trim for {Preset}: {Detail}", preset.Name, trim.Message ?? message);
                         await SendErrorAsync(requestLogger, logId, message, 502);
                         await Send("error", new { message });

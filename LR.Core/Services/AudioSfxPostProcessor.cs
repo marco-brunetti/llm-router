@@ -16,7 +16,7 @@ public enum AudioSfxTrimStatus
     UnsupportedFormat,
 }
 
-public readonly record struct AudioSfxWindow(double RequestedSec, double WindowSec);
+public readonly record struct AudioSfxWindow(double RequestedSec, double WindowSec, long Seed);
 
 public sealed record AudioSfxTrimInfo(
     double OnsetMs,
@@ -61,7 +61,29 @@ public static class AudioSfxPostProcessor
         if (effectiveWindow > requested)
             options["duration_sec"] = effectiveWindow;
 
-        return new AudioSfxWindow(requested, effectiveWindow);
+        var seed = ReadSeed(options["seed"]) ?? settings.DefaultSeed;
+        if (options["seed"] is null)
+            options["seed"] = seed;
+
+        return new AudioSfxWindow(requested, effectiveWindow, seed);
+    }
+
+    /// <summary>Retry seeds for a request, excluding the primary seed, capped by the preset retry count.</summary>
+    public static IReadOnlyList<long> RetrySeedsFor(long primarySeed, AudioSfxSettings settings)
+    {
+        if (settings.SilenceRetryCount <= 0) return [];
+        return settings.SilenceRetrySeeds
+            .Where(seed => seed != primarySeed)
+            .Take(settings.SilenceRetryCount)
+            .ToList();
+    }
+
+    /// <summary>Sets the request's seed option (used before retrying a silent result).</summary>
+    public static void SetSeed(JsonObject request, long seed)
+    {
+        if (request["options"] is not JsonObject options)
+            throw new InvalidOperationException("options must be a JSON object.");
+        options["seed"] = seed;
     }
 
     /// <summary>
@@ -249,6 +271,27 @@ public static class AudioSfxPostProcessor
         BinaryPrimitives.WriteInt16LittleEndian(buffer.AsSpan(34, 2), 16);
         Encoding.ASCII.GetBytes("data", buffer.AsSpan(36, 4));
         BinaryPrimitives.WriteInt32LittleEndian(buffer.AsSpan(40, 4), dataBytes);
+    }
+
+    private static long? ReadSeed(JsonNode? node)
+    {
+        if (node is null) return null;
+        if (node is JsonValue value)
+        {
+            long seed;
+            if (value.TryGetValue<long>(out var l)) seed = l;
+            else if (value.TryGetValue<int>(out var i)) seed = i;
+            else if (value.TryGetValue<double>(out var d) && d == Math.Floor(d)) seed = (long)d;
+            else if (value.TryGetValue<string>(out var s) &&
+                     long.TryParse(s, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed))
+                seed = parsed;
+            else
+                throw new InvalidOperationException("seed must be a whole number between 0 and 4294967295.");
+            if (seed < 0 || seed > uint.MaxValue)
+                throw new InvalidOperationException("seed must be a whole number between 0 and 4294967295.");
+            return seed;
+        }
+        throw new InvalidOperationException("seed must be a whole number between 0 and 4294967295.");
     }
 
     private static double? ReadDuration(JsonNode? node)

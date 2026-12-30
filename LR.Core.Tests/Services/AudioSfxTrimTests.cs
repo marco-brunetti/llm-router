@@ -22,8 +22,10 @@ public class AudioSfxTrimTests
 
     private static AudioSfxSettings Settings(
         double pad = 3, double min = 4, double max = 30, double defaultDuration = 10,
-        double thresholdDb = -50, int preRollMs = 20) =>
-        new(pad, min, max, defaultDuration, thresholdDb, preRollMs);
+        double thresholdDb = -50, int preRollMs = 20, long defaultSeed = 0,
+        int retryCount = 1, IReadOnlyList<long>? retrySeeds = null) =>
+        new(pad, min, max, defaultDuration, thresholdDb, preRollMs, defaultSeed,
+            retryCount, retrySeeds ?? new long[] { 42, 2 });
 
     private static byte[] Wav(int sampleRate, int channels, int frames, Action<int, short[]> writeFrame)
     {
@@ -85,6 +87,9 @@ public class AudioSfxTrimTests
         Assert.Equal(10, s.DefaultDurationSec);
         Assert.Equal(-50, s.OnsetThresholdDbfs);
         Assert.Equal(20, s.PreRollMs);
+        Assert.Equal(0, s.DefaultSeed);
+        Assert.Equal(1, s.SilenceRetryCount);
+        Assert.Equal(new long[] { 42, 2 }, s.SilenceRetrySeeds);
     }
 
     [Fact]
@@ -113,13 +118,32 @@ public class AudioSfxTrimTests
             (AudioPresetSettings.SfxMaxWindowSec, "12"),
             (AudioPresetSettings.SfxDefaultDurationSec, "0.5"),
             (AudioPresetSettings.SfxOnsetThresholdDbfs, "-40"),
-            (AudioPresetSettings.SfxPreRollMs, "50")))!;
+            (AudioPresetSettings.SfxPreRollMs, "50"),
+            (AudioPresetSettings.SfxDefaultSeed, "42"),
+            (AudioPresetSettings.SfxSilenceRetryCount, "2"),
+            (AudioPresetSettings.SfxSilenceRetrySeeds, "2, 42, 7")))!;
         Assert.Equal(1.5, s.WindowPadSec);
         Assert.Equal(2, s.MinWindowSec);
         Assert.Equal(12, s.MaxWindowSec);
         Assert.Equal(0.5, s.DefaultDurationSec);
         Assert.Equal(-40, s.OnsetThresholdDbfs);
         Assert.Equal(50, s.PreRollMs);
+        Assert.Equal(42, s.DefaultSeed);
+        Assert.Equal(2, s.SilenceRetryCount);
+        Assert.Equal(new long[] { 2, 42, 7 }, s.SilenceRetrySeeds);
+    }
+
+    [Fact]
+    public void SfxSettingsOf_RejectsInvalidSeeds()
+    {
+        Assert.Throws<InvalidOperationException>(() =>
+            AudioPresetSettings.SfxSettingsOf(Preset(
+                (AudioPresetSettings.SfxTrimLeadingSilence, "true"),
+                (AudioPresetSettings.SfxDefaultSeed, "-1"))));
+        Assert.Throws<InvalidOperationException>(() =>
+            AudioPresetSettings.SfxSettingsOf(Preset(
+                (AudioPresetSettings.SfxTrimLeadingSilence, "true"),
+                (AudioPresetSettings.SfxSilenceRetrySeeds, "42,nope"))));
     }
 
     [Theory]
@@ -142,6 +166,51 @@ public class AudioSfxTrimTests
         Assert.Equal(requested, window.RequestedSec);
         Assert.Equal(expectedWindow, window.WindowSec);
         Assert.Equal(expectedWindow, request["options"]!["duration_sec"]!.GetValue<double>());
+        Assert.Equal(0, window.Seed);
+        Assert.Equal(0, request["options"]!["seed"]!.GetValue<long>());
+    }
+
+    [Fact]
+    public void ApplyWindow_SetsDefaultSeedAndPreservesExplicitSeed()
+    {
+        var settings = Settings(defaultSeed: 42);
+
+        var omitted = new JsonObject { ["options"] = new JsonObject { ["duration_sec"] = 0.5 } };
+        var a = AudioSfxPostProcessor.ApplyWindow(omitted, settings);
+        Assert.Equal(42, a.Seed);
+        Assert.Equal(42, omitted["options"]!["seed"]!.GetValue<long>());
+
+        var explicitSeed = new JsonObject { ["options"] = new JsonObject { ["duration_sec"] = 0.5, ["seed"] = 7L } };
+        var b = AudioSfxPostProcessor.ApplyWindow(explicitSeed, settings);
+        Assert.Equal(7, b.Seed);
+        Assert.Equal(7, explicitSeed["options"]!["seed"]!.GetValue<long>());
+
+        Assert.Throws<InvalidOperationException>(() =>
+            AudioSfxPostProcessor.ApplyWindow(
+                new JsonObject { ["options"] = new JsonObject { ["seed"] = -1 } }, settings));
+        Assert.Throws<InvalidOperationException>(() =>
+            AudioSfxPostProcessor.ApplyWindow(
+                new JsonObject { ["options"] = new JsonObject { ["seed"] = "abc" } }, settings));
+    }
+
+    [Fact]
+    public void RetrySeedsFor_ExcludesPrimaryAndHonorsCount()
+    {
+        Assert.Equal(new long[] { 42 },
+            AudioSfxPostProcessor.RetrySeedsFor(0, Settings(retryCount: 1)));
+        Assert.Equal(new long[] { 2 },
+            AudioSfxPostProcessor.RetrySeedsFor(42, Settings(retryCount: 1)));
+        Assert.Equal(new long[] { 42, 2 },
+            AudioSfxPostProcessor.RetrySeedsFor(7, Settings(retryCount: 3)));
+        Assert.Empty(AudioSfxPostProcessor.RetrySeedsFor(0, Settings(retryCount: 0)));
+    }
+
+    [Fact]
+    public void SetSeed_UpdatesRequestOptions()
+    {
+        var request = new JsonObject { ["options"] = new JsonObject { ["seed"] = 0 } };
+        AudioSfxPostProcessor.SetSeed(request, 42);
+        Assert.Equal(42, request["options"]!["seed"]!.GetValue<long>());
     }
 
     [Fact]
