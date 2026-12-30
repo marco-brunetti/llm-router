@@ -267,6 +267,15 @@ public static class PlaygroundAudioEndpoints
             var request = BuildTaskRequest(input, task, family);
             var hasAudioInput = !string.IsNullOrEmpty(input.AudioBase64);
             var useStreaming = mode == "streaming" && !hasAudioInput && task is "gen" or "tts" or "clon";
+            var sfx = useStreaming ? null : AudioPresetSettings.SfxSettingsOf(preset);
+            AudioSfxWindow? sfxWindow = null;
+            if (sfx is not null)
+            {
+                sfxWindow = AudioSfxPostProcessor.ApplyWindow(request, sfx);
+                logger.LogInformation(
+                    "SFX window for {Preset}: requested {Requested}s, sending {Window}s",
+                    preset.Name, sfxWindow.Value.RequestedSec, sfxWindow.Value.WindowSec);
+            }
             var backendPath = useStreaming ? "/v1/tasks/stream" : "/v1/tasks/run";
             var payload = new JsonObject
             {
@@ -387,6 +396,32 @@ public static class PlaygroundAudioEndpoints
                 await SendErrorAsync(requestLogger, logId, message, 502);
                 await Send("error", new { message });
                 return;
+            }
+
+            if (sfx is not null && sfxWindow is { } win)
+            {
+                var trim = AudioSfxPostProcessor.TrimResult(result, sfx, win.RequestedSec, win.WindowSec);
+                switch (trim.Status)
+                {
+                    case AudioSfxTrimStatus.Trimmed:
+                        logger.LogInformation(
+                            "SFX trim for {Preset}: onset {OnsetMs:F1}ms, peak {Peak}, {OutputFrames} frames @ {SampleRate}Hz",
+                            preset.Name, trim.Info?.OnsetMs ?? 0, trim.Info?.Peak ?? 0,
+                            trim.Info?.OutputFrames ?? 0, trim.Info?.SampleRate ?? 0);
+                        break;
+                    case AudioSfxTrimStatus.Silent:
+                    {
+                        var message = "The model returned only silence for this prompt/seed. Try another seed or a shorter description.";
+                        logger.LogWarning("SFX trim for {Preset}: {Detail}", preset.Name, trim.Message ?? message);
+                        await SendErrorAsync(requestLogger, logId, message, 502);
+                        await Send("error", new { message });
+                        return;
+                    }
+                    default:
+                        logger.LogWarning("SFX trim for {Preset} skipped ({Status}): {Detail}",
+                            preset.Name, trim.Status, trim.Message ?? "no detail");
+                        break;
+                }
             }
 
             var saved = await SaveResultMediaAsync(result, mediaStore, preset, task, input.FileNamesJson(), ct);

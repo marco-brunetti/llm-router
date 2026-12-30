@@ -141,6 +141,7 @@ public class AudioGateway
         bool isGet = false, string? modelOverride = null)
     {
         string? model = modelOverride;
+        JsonObject? parsedRoot = null;
         if (model is null)
         {
             try
@@ -148,6 +149,7 @@ public class AudioGateway
                 if (JsonNode.Parse(body) is not JsonObject root || root["model"] is not JsonValue mv || !mv.TryGetValue<string>(out var name) || string.IsNullOrWhiteSpace(name))
                     return Error(400, "Missing 'model' in request body.");
                 model = name;
+                parsedRoot = root;
             }
             catch (JsonException)
             {
@@ -157,6 +159,28 @@ public class AudioGateway
 
         var (preset, error) = ResolveAudioPreset(model);
         if (error is not null) return error;
+
+        var sfx = string.Equals(publicPath, TasksRunPath, StringComparison.Ordinal)
+            ? AudioPresetSettings.SfxSettingsOf(preset!)
+            : null;
+        AudioSfxWindow? sfxWindow = null;
+        var outboundBody = body;
+        if (sfx is not null && parsedRoot is not null)
+        {
+            try
+            {
+                var requestObj = parsedRoot["request"] as JsonObject ?? parsedRoot;
+                sfxWindow = AudioSfxPostProcessor.ApplyWindow(requestObj, sfx);
+                outboundBody = parsedRoot.ToJsonString();
+                _logger.LogInformation(
+                    "SFX window for {Model}: requested {Requested}s, sending {Window}s",
+                    model, sfxWindow.Value.RequestedSec, sfxWindow.Value.WindowSec);
+            }
+            catch (InvalidOperationException ex)
+            {
+                return Error(400, ex.Message);
+            }
+        }
 
         var routeRequest = new RouteRequest
         {
@@ -194,7 +218,7 @@ public class AudioGateway
             var response = await provider.SendBackendAsync(
                 isGet ? HttpMethod.Get : HttpMethod.Post,
                 backendPath,
-                isGet ? null : new StringContent(AudioCppProvider.RewriteJsonModel(body), Encoding.UTF8, "application/json"),
+                isGet ? null : new StringContent(AudioCppProvider.RewriteJsonModel(outboundBody), Encoding.UTF8, "application/json"),
                 HttpCompletionOption.ResponseHeadersRead,
                 backendCts.Token);
 
@@ -208,6 +232,70 @@ public class AudioGateway
                     try { await _requestLogger.LogErrorAsync(logId, message, (int)response.StatusCode); } catch { }
                 }
                 return Error((int)response.StatusCode is >= 400 and < 600 ? (int)response.StatusCode : 502, message);
+            }
+
+            if (sfx is not null && sfxWindow is { } win && parsedRoot is not null)
+            {
+                var rawBody = await response.Content.ReadAsStringAsync(backendCts.Token);
+                var statusCode = response.StatusCode;
+                var contentType = response.Content.Headers.ContentType?.ToString();
+                var passthroughHeaders = response.Headers
+                    .Where(h => h.Key.StartsWith("X-AudioCPP-", StringComparison.OrdinalIgnoreCase) ||
+                                h.Key.Equals("Content-Disposition", StringComparison.OrdinalIgnoreCase))
+                    .ToDictionary(h => h.Key, h => h.Value.ToArray());
+                response.Dispose();
+
+                var responseBody = rawBody;
+                JsonNode? parsedResponse = null;
+                try { parsedResponse = JsonNode.Parse(rawBody); }
+                catch (JsonException ex)
+                {
+                    _logger.LogWarning(ex, "SFX trim for {Model}: backend returned non-JSON audio response; passing it through unchanged", model);
+                }
+                if (parsedResponse is JsonObject resultRoot)
+                {
+                    var target = resultRoot["result"] is JsonObject inner ? inner : resultRoot;
+                    var trim = AudioSfxPostProcessor.TrimResult(target, sfx, win.RequestedSec, win.WindowSec);
+                    if (trim.Status == AudioSfxTrimStatus.Silent)
+                    {
+                        const string message = "The model returned only silence for this prompt/seed. Try another seed or a shorter description.";
+                        _logger.LogWarning("SFX trim for {Model}: {Detail}", model, trim.Message ?? message);
+                        if (logId != Guid.Empty) { try { await _requestLogger.LogErrorAsync(logId, message, 502); } catch { } }
+                        return Error(502, message);
+                    }
+                    if (trim.Status == AudioSfxTrimStatus.Trimmed)
+                    {
+                        _logger.LogInformation(
+                            "SFX trim for {Model}: onset {OnsetMs:F1}ms, peak {Peak}, {OutputFrames} frames @ {SampleRate}Hz",
+                            model, trim.Info?.OnsetMs ?? 0, trim.Info?.Peak ?? 0,
+                            trim.Info?.OutputFrames ?? 0, trim.Info?.SampleRate ?? 0);
+                        responseBody = resultRoot.ToJsonString();
+                    }
+                    else
+                    {
+                        _logger.LogWarning("SFX trim for {Model} skipped ({Status}): {Detail}",
+                            model, trim.Status, trim.Message ?? "no detail");
+                    }
+                }
+
+                if (logId != Guid.Empty)
+                {
+                    try { await _requestLogger.LogCompletionAsync(logId, server, preset, new RouteResponse { TotalLatencyMs = sw.Elapsed.TotalMilliseconds }, 200, "audio.cpp response", requestBodyMayBeStreaming, false); } catch { }
+                }
+                try { await _usage.RecordAsync(routeRequest.ApiKeyId, preset.Name, preset.Id, 0, 0); } catch { }
+
+                http.Response.StatusCode = (int)statusCode;
+                foreach (var (key, values) in passthroughHeaders)
+                    http.Response.Headers[key] = values;
+                if (!string.IsNullOrWhiteSpace(contentType))
+                    http.Response.ContentType = contentType;
+                else
+                    http.Response.ContentType = "application/json; charset=utf-8";
+                http.Response.Headers.CacheControl = "no-cache";
+                var bytes = Encoding.UTF8.GetBytes(responseBody);
+                http.Response.ContentLength = bytes.Length;
+                await http.Response.Body.WriteAsync(bytes, backendCts.Token);
+                return Results.Empty;
             }
 
             if (logId != Guid.Empty)

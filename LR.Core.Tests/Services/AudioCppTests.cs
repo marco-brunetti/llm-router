@@ -155,6 +155,21 @@ public class AudioCppTests
     }
 
     [Fact]
+    public void ServeArgs_IgnoresRouterSfxSettings()
+    {
+        var baseline = AudioPresetSettings.ServeArgs(AcePreset(), "127.0.0.1", 8080);
+        var withSfx = AudioPresetSettings.ServeArgs(AcePreset(
+            (AudioPresetSettings.SfxTrimLeadingSilence, "true"),
+            (AudioPresetSettings.SfxWindowPadSec, "3"),
+            (AudioPresetSettings.SfxMinWindowSec, "4"),
+            (AudioPresetSettings.SfxMaxWindowSec, "30"),
+            (AudioPresetSettings.SfxDefaultDurationSec, "10"),
+            (AudioPresetSettings.SfxOnsetThresholdDbfs, "-50"),
+            (AudioPresetSettings.SfxPreRollMs, "20")), "127.0.0.1", 8080);
+        Assert.Equal(baseline, withSfx);
+    }
+
+    [Fact]
     public void RewriteJsonModel_ReplacesClientModelWithAlias()
     {
         var rewritten = AudioCppProvider.RewriteJsonModel("{\"model\":\"ACE-Music\",\"input\":\"hello\"}");
