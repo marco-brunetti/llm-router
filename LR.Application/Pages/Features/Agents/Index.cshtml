@@ -5,6 +5,7 @@
 @{
     ViewData["Title"] = "Nodes";
     var anyPackage = Model.Packages.Any(p => p.Entry is not null);
+    var btn = "text-xs px-2.5 py-1 rounded-md transition-all font-medium";
 }
 
 <div class="max-w-6xl mx-auto px-4 py-6">
@@ -188,6 +189,7 @@
                             <th class="text-left px-4 py-3 text-text-secondary font-medium">Servers</th>
                             <th class="text-left px-4 py-3 text-text-secondary font-medium">Models</th>
                             <th class="text-left px-4 py-3 text-text-secondary font-medium">Last seen</th>
+                            <th class="text-right px-4 py-3 text-text-secondary font-medium">Actions</th>
                         </tr>
                     </thead>
                     <tbody>
@@ -255,6 +257,12 @@
                                     else if (a.LastSeenAt is { } seen) { @Html.Timestamp(seen, "datetime") }
                                     else { <text>never</text> }
                                 </td>
+                                <td class="px-4 py-3 text-right whitespace-nowrap space-x-1">
+                                    <button type="button" data-id="@a.Id" data-name="@a.Name" data-enable="@(!a.IsEnabled)" onclick="toggleAgent(this)"
+                                            class="@btn @(a.IsEnabled ? "bg-gray-700/30 text-text-secondary hover:bg-gray-700/50" : "bg-neon-cyan/10 text-neon-cyan hover:bg-neon-cyan/20")">@(a.IsEnabled ? "Disable" : "Enable")</button>
+                                    <button type="button" data-id="@a.Id" data-name="@a.Name" onclick="deleteAgentRow(this)"
+                                            class="@btn bg-red-500/10 text-neon-red hover:bg-red-500/20">Delete</button>
+                                </td>
                             </tr>
                         }
                     </tbody>
@@ -311,6 +319,23 @@
 
     window.decideTakeover = async function (takeoverId, approve) {
         const result = await postAction({ Command: approve ? 'approvetakeover' : 'rejecttakeover', TakeoverId: takeoverId });
+        if (result.success) { alert(result.message); location.reload(); }
+        else alert(result.message || 'Failed.');
+    };
+
+    // Row actions reuse the detail page's commands (setenabled / delete). The table re-renders
+    // every 5s via hx-select, so the handlers live on window and read their targets from
+    // data attributes instead of inline string arguments.
+    window.toggleAgent = async function (btn) {
+        const enable = btn.dataset.enable === 'true';
+        if (!enable && !confirm(`Disable "${btn.dataset.name}"? It will be disconnected and its servers can't start.`)) return;
+        const result = await postAction({ Command: 'setenabled', AgentId: btn.dataset.id, Flag: enable });
+        if (result.success) location.reload(); else alert(result.message || 'Failed.');
+    };
+
+    window.deleteAgentRow = async function (btn) {
+        if (!confirm(`Delete "${btn.dataset.name}"? Its engine and model records are removed (files stay on the machine). Servers on it must be deleted first.`)) return;
+        const result = await postAction({ Command: 'delete', AgentId: btn.dataset.id });
         if (result.success) { alert(result.message); location.reload(); }
         else alert(result.message || 'Failed.');
     };

@@ -265,6 +265,7 @@
                             data-node-state="@(nodeState?.State.ToString() ?? "Offline")"
                             data-target-name="@(nodeState?.TargetLabel ?? "")"
                             data-target-url="@(nodeState?.TargetUrl ?? "")"
+                            data-direct-takeover="@(Model.CanDirectTakeover(server.AgentId) ? "true" : "false")"
                             class="px-3 py-1.5 rounded-lg bg-neon-green/10 text-neon-green border border-neon-green/20 hover:bg-neon-green/20 transition-all text-xs font-medium flex items-center gap-1"
                             title="@nodeState?.ServerReason Click for details and how to bring the node online.">
                         <span>Start</span>
@@ -368,12 +369,13 @@
             <p class="text-xs text-text-secondary">
                 A takeover request asks <strong id="nodeUnavailableTargetName2"></strong> to confirm disconnecting this node from that main.
                 After approval it stops running servers/jobs cleanly and reconnects here automatically — no code copying needed.
+                If that main is unavailable and this main has connected to the node before, you can force reclaim it directly without asking.
             </p>
             <div class="flex items-center gap-2 flex-wrap">
                 <button type="button" id="nodeUnavailableRequestBtn" onclick="requestNodeTakeover()"
-                        class="px-3 py-2 rounded-lg bg-neon-green/10 text-neon-green border border-neon-green/20 hover:bg-neon-green/20 transition-all text-xs font-medium">
-                    Request node from <span id="nodeUnavailableTargetName3"></span>
-                </button>
+                        class="px-3 py-2 rounded-lg bg-neon-green/10 text-neon-green border border-neon-green/20 hover:bg-neon-green/20 transition-all text-xs font-medium">Request node from <span id="nodeUnavailableTargetName3"></span></button>
+                <button type="button" id="nodeUnavailableForceBtn" onclick="requestNodeTakeover(true)"
+                        class="hidden px-3 py-2 rounded-lg bg-neon-red/10 text-neon-red border border-neon-red/20 hover:bg-neon-red/20 transition-all text-xs font-medium">Force reclaim without asking <span id="nodeUnavailableForceTargetName"></span></button>
                 <a id="nodeUnavailableTargetLink2" href="#" target="_blank" rel="noopener" class="text-xs text-neon-cyan hover:underline">Open target dashboard →</a>
             </div>
             <p id="nodeUnavailableStatus" class="text-xs text-text-secondary" role="status"></p>
@@ -751,7 +753,9 @@
         const targetName = btn.dataset.targetName || 'another main';
         const targetUrl = btn.dataset.targetUrl || '';
         const agentId = btn.dataset.agentId || '';
-        unavailableContext = { agentId, targetName, targetUrl, expiresAt: 0 };
+        const nodeLabel = btn.dataset.nodeLabel || 'this node';
+        const directTakeover = btn.dataset.directTakeover === 'true';
+        unavailableContext = { agentId, targetName, targetUrl, nodeLabel, directTakeover, expiresAt: 0 };
         if (unavailablePoll) { clearInterval(unavailablePoll); unavailablePoll = null; }
         document.getElementById('nodeUnavailableTitle').textContent = btn.dataset.nodeLabel || 'Node unavailable';
         document.getElementById('nodeUnavailableReason').textContent = btn.dataset.nodeReason || '';
@@ -761,7 +765,7 @@
         document.getElementById('nodeUnavailableNodeLink').href = agentId ? '/Features/Agents/Detail?id=' + agentId : '/Features/Agents/Index';
         document.getElementById('nodeUnavailableDetails').href = agentId ? '/Features/Agents/Detail?id=' + agentId : '/Features/Agents/Index';
         if (state === 'Standby') {
-            for (const id of ['nodeUnavailableTargetName', 'nodeUnavailableTargetName2', 'nodeUnavailableTargetName3']) {
+            for (const id of ['nodeUnavailableTargetName', 'nodeUnavailableTargetName2', 'nodeUnavailableTargetName3', 'nodeUnavailableForceTargetName']) {
                 document.getElementById(id).textContent = targetName;
             }
             const targetBase = (targetUrl || '').replace(/\/+$/, '');
@@ -771,11 +775,8 @@
             document.getElementById('nodeUnavailableTargetLink2').textContent = targetBase
                 ? 'Open ' + targetName + ' dashboard (' + targetBase + ') →'
                 : 'Open target dashboard →';
-            const requestBtn = document.getElementById('nodeUnavailableRequestBtn');
-            requestBtn.disabled = false;
-            requestBtn.classList.remove('opacity-50');
-            requestBtn.querySelector('span').textContent = targetName;
-            requestBtn.firstChild.textContent = 'Request node from ';
+            resetTakeoverButtons(unavailableContext);
+            document.getElementById('nodeUnavailableForceBtn').classList.toggle('hidden', !directTakeover);
             document.getElementById('nodeUnavailableStatus').textContent = '';
         }
         modal.classList.remove('hidden');
@@ -789,20 +790,38 @@
         if (unavailablePoll) { clearInterval(unavailablePoll); unavailablePoll = null; }
     };
 
-    window.requestNodeTakeover = async function () {
+    function resetTakeoverButtons(ctx) {
+        const requestBtn = document.getElementById('nodeUnavailableRequestBtn');
+        const forceBtn = document.getElementById('nodeUnavailableForceBtn');
+        for (const btn of [requestBtn, forceBtn]) {
+            btn.disabled = false;
+            btn.classList.remove('opacity-50');
+        }
+        requestBtn.firstChild.textContent = 'Request node from ';
+        requestBtn.querySelector('span').textContent = ctx.targetName;
+        forceBtn.firstChild.textContent = 'Force reclaim without asking ';
+        forceBtn.querySelector('span').textContent = ctx.targetName;
+    }
+
+    window.requestNodeTakeover = async function (force = false) {
         if (!unavailableContext) return;
         const ctx = unavailableContext;
-        const btn = document.getElementById('nodeUnavailableRequestBtn');
+        const requestBtn = document.getElementById('nodeUnavailableRequestBtn');
+        const forceBtn = document.getElementById('nodeUnavailableForceBtn');
+        if (force && !confirm(`Force reclaim ${ctx.nodeLabel}?\n\n${ctx.targetName} will not be asked. Any servers or jobs on the node will be stopped and it will reconnect to this main.`)) return;
+        const btn = force ? forceBtn : requestBtn;
         const status = document.getElementById('nodeUnavailableStatus');
-        btn.disabled = true;
-        btn.classList.add('opacity-50');
-        btn.firstChild.textContent = 'Sending request… ';
+        requestBtn.disabled = true;
+        forceBtn.disabled = true;
+        requestBtn.classList.add('opacity-50');
+        forceBtn.classList.add('opacity-50');
+        btn.firstChild.textContent = force ? 'Sending reclaim... ' : 'Sending request... ';
         btn.querySelector('span').textContent = '';
-        status.textContent = 'Contacting ' + ctx.targetName + '…';
+        status.textContent = force ? 'Contacting the node directly...' : 'Contacting ' + ctx.targetName + '...';
         if (unavailablePoll) { clearInterval(unavailablePoll); unavailablePoll = null; }
         try {
             const body = new URLSearchParams({
-                Command: 'requesttakeover',
+                Command: force ? 'forcetakeover' : 'requesttakeover',
                 AgentId: ctx.agentId,
                 __RequestVerificationToken: authToken(),
             });
@@ -814,21 +833,21 @@
             const result = await resp.json();
             if (!result.success) {
                 status.textContent = result.message || 'Could not send the takeover request.';
-                btn.disabled = false;
-                btn.classList.remove('opacity-50');
-                btn.firstChild.textContent = 'Request node from ';
-                btn.querySelector('span').textContent = ctx.targetName;
+                resetTakeoverButtons(ctx);
                 return;
             }
             ctx.expiresAt = new Date(result.expiresAt).getTime();
-            btn.textContent = 'Request sent';
-            status.textContent = result.message + ' Approve it on ' + (result.targetName || ctx.targetName) + '; this page will reload when the node connects.';
+            const direct = result.mode === 'direct';
+            const sentBtn = btn;
+            sentBtn.firstChild.textContent = direct ? 'Reclaim sent ' : 'Request sent ';
+            sentBtn.querySelector('span').textContent = '';
+            status.textContent = result.message + (direct ? '' : ' Approve it on ' + (result.targetName || ctx.targetName) + '; this page will reload when the node connects.');
             const targetBase = (result.targetUrl || ctx.targetUrl || '').replace(/\/+$/, '');
             if (targetBase) {
                 const href = targetBase + '/Features/Agents';
                 document.getElementById('nodeUnavailableTargetLink').href = href;
                 document.getElementById('nodeUnavailableTargetLink2').href = href;
-                document.getElementById('nodeUnavailableTargetLink2').textContent = 'Open ' + (result.targetName || ctx.targetName) + ' dashboard (' + targetBase + ') →';
+                document.getElementById('nodeUnavailableTargetLink2').textContent = 'Open ' + (result.targetName || ctx.targetName) + ' dashboard (' + targetBase + ')';
             }
             unavailablePoll = setInterval(async () => {
                 try {
@@ -839,7 +858,7 @@
                         if (node && node.state === 'online') {
                             clearInterval(unavailablePoll);
                             unavailablePoll = null;
-                            status.textContent = 'Node connected! Reloading…';
+                            status.textContent = 'Node connected! Reloading...';
                             location.reload();
                             return;
                         }
@@ -849,18 +868,12 @@
                     clearInterval(unavailablePoll);
                     unavailablePoll = null;
                     status.textContent = 'The request expired or was declined. You can try again.';
-                    btn.disabled = false;
-                    btn.classList.remove('opacity-50');
-                    btn.firstChild.textContent = 'Request node from ';
-                    btn.querySelector('span').textContent = ctx.targetName;
+                    resetTakeoverButtons(ctx);
                 }
             }, 2000);
         } catch (err) {
             status.textContent = 'Could not send the takeover request: ' + err.message;
-            btn.disabled = false;
-            btn.classList.remove('opacity-50');
-            btn.firstChild.textContent = 'Request node from ';
-            btn.querySelector('span').textContent = ctx.targetName;
+            resetTakeoverButtons(ctx);
         }
     };
 

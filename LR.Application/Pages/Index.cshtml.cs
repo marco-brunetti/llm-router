@@ -31,6 +31,9 @@ public class DashboardModel : PageModel
     /// <summary>Effective online/offline/moving/standby state per remote agent.</summary>
     public Dictionary<Guid, AgentUiState> AgentStates { get; set; } = new();
 
+    /// <summary>Agents whose authenticated direct-takeover endpoint this main has learned.</summary>
+    public HashSet<Guid> DirectTakeoverAgents { get; set; } = new();
+
     /// <summary>
     /// Name of each server's active preset, keyed by preset ID — <see cref="IServerManager.GetAllInstances"/>
     /// doesn't populate the ActivePreset navigation, so this is fetched separately for display.
@@ -101,12 +104,19 @@ public class DashboardModel : PageModel
     public AgentUiState? NodeState(Guid? agentId) =>
         agentId is { } id && AgentStates.TryGetValue(id, out var state) ? state : null;
 
+    public bool CanDirectTakeover(Guid? agentId) =>
+        agentId is { } id && DirectTakeoverAgents.Contains(id);
+
     public async Task OnGetAsync()
     {
         Servers = _serverManager.GetAllInstances();
         var agents = await _context.RemoteAgents.AsNoTracking().ToListAsync();
         AgentNames = agents.ToDictionary(a => a.Id, a => a.Name);
         AgentStates = agents.ToDictionary(a => a.Id, a => AgentUiState.From(a, _connections.IsAgentOnline(a.Id)));
+        DirectTakeoverAgents = agents
+            .Where(a => a.DirectPort is > 0 && !string.IsNullOrWhiteSpace(a.DirectToken))
+            .Select(a => a.Id)
+            .ToHashSet();
 
         var activePresetIds = Servers
             .Where(s => s.ActivePresetId.HasValue)

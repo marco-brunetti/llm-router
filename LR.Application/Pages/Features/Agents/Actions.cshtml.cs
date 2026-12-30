@@ -63,7 +63,8 @@ public class AgentActionsModel : PageModel
                 "requestmove" => new { success = true, message = await RequestMoveAsync() },
                 "approveclaim" => await DecideClaimAsync(approve: true),
                 "rejectclaim" => await DecideClaimAsync(approve: false),
-                "requesttakeover" => await RequestTakeoverAsync(),
+                "requesttakeover" => await RequestTakeoverAsync(force: false),
+                "forcetakeover" => await RequestTakeoverAsync(force: true),
                 "approvetakeover" => await DecideTakeoverAsync(approve: true),
                 "rejecttakeover" => await DecideTakeoverAsync(approve: false),
                 "setenabled" => await SetEnabledAsync(),
@@ -237,7 +238,7 @@ public class AgentActionsModel : PageModel
         return new { success = true, message = "Router name saved." };
     }
 
-    private async Task<object> RequestTakeoverAsync()
+    private async Task<object> RequestTakeoverAsync(bool force = false)
     {
         var agent = await _context.RemoteAgents.FindAsync(AgentId)
             ?? throw new InvalidOperationException("Node not found.");
@@ -248,6 +249,9 @@ public class AgentActionsModel : PageModel
         if (!Uri.TryCreate(agent.HandoffTargetUrl, UriKind.Absolute, out var targetUri)
             || (targetUri.Scheme != Uri.UriSchemeHttp && targetUri.Scheme != Uri.UriSchemeHttps))
             throw new InvalidOperationException("The current owner's address is invalid.");
+        if (force && (agent.DirectPort is not > 0 || string.IsNullOrWhiteSpace(agent.DirectToken)))
+            throw new InvalidOperationException(
+                "This node has no saved direct endpoint token on this main yet. It must connect to this main once before it can be force-reclaimed.");
         var settings = await _settings.GetAsync();
         var requesterUrl = AgentSettingsService.ResolveRouterUrl(settings, Request);
         var requesterName = AgentSettingsService.ResolveRouterName(settings);
@@ -264,54 +268,64 @@ public class AgentActionsModel : PageModel
         _context.AgentHandoffCodes.Add(handoff);
         await _context.SaveChangesAsync(HttpContext.RequestAborted);
         string? ownerError = null;
-        try
+        if (!force)
         {
-            using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(4) };
-            var requestUri = new Uri(new Uri(agent.HandoffTargetUrl.TrimEnd('/') + "/"),
-                AgentProtocol.TakeoverRequestPath.TrimStart('/'));
-            using var response = await http.PostAsJsonAsync(requestUri, new AgentTakeoverRequest
+            try
             {
-                AgentId = agent.Id,
-                RequesterName = requesterName,
-                RequesterUrl = requesterUrl,
-                HandoffCode = code,
-            }, AgentProtocol.JsonOptions, HttpContext.RequestAborted);
-            var text = await response.Content.ReadAsStringAsync(HttpContext.RequestAborted);
-            AgentTakeoverRequestResponse? result = null;
-            try { result = JsonSerializer.Deserialize<AgentTakeoverRequestResponse>(text, AgentProtocol.JsonOptions); }
-            catch (JsonException) { }
-            if (!response.IsSuccessStatusCode || result?.Success != true)
-                throw new InvalidOperationException(result?.Message ?? $"The current owner returned HTTP {(int)response.StatusCode}.");
-            return new
+                using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(4) };
+                var requestUri = new Uri(new Uri(agent.HandoffTargetUrl.TrimEnd('/') + "/"),
+                    AgentProtocol.TakeoverRequestPath.TrimStart('/'));
+                using var response = await http.PostAsJsonAsync(requestUri, new AgentTakeoverRequest
+                {
+                    AgentId = agent.Id,
+                    RequesterName = requesterName,
+                    RequesterUrl = requesterUrl,
+                    HandoffCode = code,
+                }, AgentProtocol.JsonOptions, HttpContext.RequestAborted);
+                var text = await response.Content.ReadAsStringAsync(HttpContext.RequestAborted);
+                AgentTakeoverRequestResponse? result = null;
+                try { result = JsonSerializer.Deserialize<AgentTakeoverRequestResponse>(text, AgentProtocol.JsonOptions); }
+                catch (JsonException) { }
+                if (!response.IsSuccessStatusCode || result?.Success != true)
+                    throw new InvalidOperationException(result?.Message ?? $"The current owner returned HTTP {(int)response.StatusCode}.");
+                return new
+                {
+                    success = true,
+                    mode = "owner",
+                    targetName = string.IsNullOrWhiteSpace(result.OwnerName) ? agent.HandoffTargetName : result.OwnerName,
+                    targetUrl = agent.HandoffTargetUrl.TrimEnd('/'),
+                    expiresAt = result.ExpiresAt,
+                    message = $"Request sent to {result.OwnerName ?? agent.HandoffTargetName}. Approve the disconnect there; the node will reconnect here automatically.",
+                };
+            }
+            catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or InvalidOperationException)
             {
-                success = true,
-                targetName = string.IsNullOrWhiteSpace(result.OwnerName) ? agent.HandoffTargetName : result.OwnerName,
-                targetUrl = agent.HandoffTargetUrl.TrimEnd('/'),
-                expiresAt = result.ExpiresAt,
-                message = $"Request sent to {result.OwnerName ?? agent.HandoffTargetName}. Approve the disconnect there; the node will reconnect here automatically.",
-            };
-        }
-        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or InvalidOperationException)
-        {
-            ownerError = ex.Message;
+                ownerError = ex.Message;
+            }
         }
 
-        // The current main is unreachable (or could not accept the prompt): ask the node directly
-        // through its authenticated LAN listener, which still has to complete the auto-approved
-        // claim against this receiving router.
+        // The current main is unreachable (or could not accept the prompt), or the operator chose
+        // to force a reclaim: ask the node directly through its authenticated LAN listener. The
+        // node still has to complete the auto-approved claim against this receiving router.
         string? directError = null;
         try
         {
             var directOk = await TryDirectTakeoverAsync(agent, code, HttpContext.RequestAborted);
             if (directOk)
             {
+                _connections.Log(agent.Id, "warning", force
+                    ? $"Force reclaim sent directly to {agent.Name}; skipped {agent.HandoffTargetName}."
+                    : $"Direct takeover sent to {agent.Name}; {agent.HandoffTargetName} could not be reached.");
                 return new
                 {
                     success = true,
+                    mode = "direct",
                     targetName = agent.HandoffTargetName,
                     targetUrl = agent.HandoffTargetUrl.TrimEnd('/'),
                     expiresAt = handoff.ExpiresAt,
-                    message = $"Could not reach {agent.HandoffTargetName} ({ownerError}); sent a direct handoff request to the node. It will reconnect here automatically.",
+                    message = force
+                        ? $"Force reclaim sent directly to the node; skipped {agent.HandoffTargetName}. It will reconnect here automatically."
+                        : $"Could not reach {agent.HandoffTargetName} ({ownerError}); sent a direct handoff request to the node. It will reconnect here automatically.",
                 };
             }
         }
@@ -322,37 +336,67 @@ public class AgentActionsModel : PageModel
 
         _context.AgentHandoffCodes.Remove(handoff);
         await _context.SaveChangesAsync(CancellationToken.None);
-        throw new InvalidOperationException(
-            $"Could not reach {agent.HandoffTargetName} ({ownerError}) or the node directly ({directError ?? "direct endpoint unavailable"}). " +
-            "The node needs to have connected to this main once so its direct endpoint token is known.");
+        throw new InvalidOperationException(force
+            ? $"Could not reach the node directly ({directError ?? "direct endpoint unavailable"}). " +
+              "The node needs to have connected to this main once so its direct endpoint token is known."
+            : $"Could not reach {agent.HandoffTargetName} ({ownerError}) or the node directly ({directError ?? "direct endpoint unavailable"}). " +
+              "The node needs to have connected to this main once so its direct endpoint token is known.");
     }
 
     private static async Task<bool> TryDirectTakeoverAsync(RemoteAgent agent, string handoffCode, CancellationToken ct)
     {
         if (agent.DirectPort is not > 0 || string.IsNullOrWhiteSpace(agent.DirectToken))
             throw new InvalidOperationException("this node has no direct endpoint registered yet");
-        var host = !string.IsNullOrWhiteSpace(agent.HostOverride) ? agent.HostOverride.Trim()
-            : !string.IsNullOrWhiteSpace(agent.LastRemoteAddress) ? agent.LastRemoteAddress.Trim()
-            : null;
-        if (string.IsNullOrWhiteSpace(host))
+        var hosts = DirectTakeoverAddresses.Build(agent, Environment.MachineName);
+        if (hosts.Count == 0)
             throw new InvalidOperationException("node address is unknown");
-        if (host.Equals("127.0.0.1", StringComparison.Ordinal) || host.Equals("::1", StringComparison.Ordinal))
-            host = agent.Hostname ?? host;
-        var formattedHost = host.Contains(':') && !host.StartsWith('[') ? $"[{host}]" : host;
-        var uri = new Uri($"http://{formattedHost}:{agent.DirectPort}/agent/direct/handoff");
-        using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(8) };
-        using var request = new HttpRequestMessage(HttpMethod.Post, uri);
-        request.Headers.TryAddWithoutValidation(AgentProtocol.DirectTokenHeader, agent.DirectToken);
-        // StringContent computes Content-Length; the agent's minimal LAN listener does not parse chunked bodies.
-        var requestBody = JsonSerializer.Serialize(new AgentDirectHandoffRequest { HandoffCode = handoffCode },
-            AgentProtocol.JsonOptions);
-        request.Content = new StringContent(requestBody, Encoding.UTF8, "application/json");
-        using var response = await http.SendAsync(request, ct);
-        if ((int)response.StatusCode is 200 or 202)
-            return true;
-        var body = await response.Content.ReadAsStringAsync(ct);
-        throw new InvalidOperationException($"direct endpoint returned HTTP {(int)response.StatusCode}: {body}");
+
+        var failures = new List<string>();
+        foreach (var host in hosts)
+        {
+            ct.ThrowIfCancellationRequested();
+            var formattedHost = host.Contains(':') && !host.StartsWith('[') ? $"[{host}]" : host;
+            Uri uri;
+            try
+            {
+                uri = new Uri($"http://{formattedHost}:{agent.DirectPort}/agent/direct/handoff");
+            }
+            catch (UriFormatException)
+            {
+                failures.Add($"{host}: invalid address");
+                continue;
+            }
+
+            try
+            {
+                using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(3) };
+                using var request = new HttpRequestMessage(HttpMethod.Post, uri);
+                request.Headers.TryAddWithoutValidation(AgentProtocol.DirectTokenHeader, agent.DirectToken);
+                // StringContent computes Content-Length; the agent's minimal LAN listener does not parse chunked bodies.
+                var requestBody = JsonSerializer.Serialize(new AgentDirectHandoffRequest { HandoffCode = handoffCode },
+                    AgentProtocol.JsonOptions);
+                request.Content = new StringContent(requestBody, Encoding.UTF8, "application/json");
+                using var response = await http.SendAsync(request, ct);
+                var status = (int)response.StatusCode;
+                if (status is 200 or 202)
+                    return true;
+                var body = await response.Content.ReadAsStringAsync(ct);
+                if (status is 401 or 403)
+                    throw new InvalidOperationException($"direct endpoint at {host} rejected the stored token (HTTP {status}).");
+                var detail = string.IsNullOrWhiteSpace(body) ? string.Empty : $" {Truncate(body, 160)}";
+                failures.Add($"{host}: HTTP {status}{detail}");
+            }
+            catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException && !ct.IsCancellationRequested)
+            {
+                failures.Add($"{host}: {ex.Message}");
+            }
+        }
+
+        throw new InvalidOperationException($"direct endpoint unreachable or refused ({string.Join("; ", failures)})");
     }
+
+    private static string Truncate(string value, int maxLength) =>
+        value.Length <= maxLength ? value : value[..maxLength] + "…";
 
     private async Task<object> DecideTakeoverAsync(bool approve)
     {
