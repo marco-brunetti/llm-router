@@ -91,4 +91,28 @@ public class ModelCapabilitiesInfo
     /// <summary>Resident / Offload / Batch placement policy.</summary>
     [JsonPropertyName("admission_class")]
     public string AdmissionClass { get; set; } = "Resident";
+
+    /// <summary>text, audio or image — the Playground/routing modality of the preset's server.</summary>
+    [JsonPropertyName("modality")]
+    public string Modality { get; set; } = "text";
+
+    /// <summary>Engine enum name (LlamaCpp, AudioCpp, StableDiffusionCpp, ...).</summary>
+    [JsonPropertyName("engine")]
+    public string? Engine { get; set; }
+
+    /// <summary>Audio task (gen, tts, clon, asr, vc, ...) or image/chat kind.</summary>
+    [JsonPropertyName("task")]
+    public string? Task { get; set; }
+
+    /// <summary>audio.cpp family (ace_music, kokoro_tts, ...), when applicable.</summary>
+    [JsonPropertyName("family")]
+    public string? Family { get; set; }
+
+    /// <summary>Declared input kinds (text, audio, image).</summary>
+    [JsonPropertyName("inputs")]
+    public IReadOnlyList<string> Inputs { get; set; } = [];
+
+    /// <summary>Declared output kinds (text, audio, image, video, artifact).</summary>
+    [JsonPropertyName("outputs")]
+    public IReadOnlyList<string> Outputs { get; set; } = [];
 }

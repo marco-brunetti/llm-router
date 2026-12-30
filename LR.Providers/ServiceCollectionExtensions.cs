@@ -2,6 +2,7 @@ using Microsoft.Extensions.DependencyInjection;
 
 using LR.Core.Interfaces;
 using LR.Core.Services;
+using LR.Providers.AudioCpp;
 using LR.Providers.Basalt;
 using LR.Providers.LlamaCpp;
 using LR.Providers.StableDiffusionCpp;
@@ -29,6 +30,7 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<IEngineDescriptor, TensorFoldEngineDescriptor>();
         services.AddSingleton<IEngineDescriptor, TransformersEngineDescriptor>();
         services.AddSingleton<IEngineDescriptor, BasaltEngineDescriptor>();
+        services.AddSingleton<IEngineDescriptor, AudioCppEngineDescriptor>();
 
         services.AddSingleton<IEngineCatalog, EngineCatalog>();
         services.AddSingleton<IBackendProviderFactory, BackendProviderFactory>();

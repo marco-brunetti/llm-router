@@ -53,6 +53,48 @@ public static class OpenAiEndpoints
                 return await systemOne.HandleAsync(httpRequest, ct);
             });
 
+        group.MapPost(AudioGateway.SpeechPath, async (
+                AudioGateway audio,
+                HttpRequest httpRequest,
+                CancellationToken ct) =>
+                await audio.HandleSpeechAsync(httpRequest, ct));
+
+        group.MapPost(AudioGateway.TranscriptionsPath, async (
+                AudioGateway audio,
+                HttpRequest httpRequest,
+                CancellationToken ct) =>
+                await audio.HandleTranscriptionAsync(httpRequest, ct));
+
+        group.MapPost(AudioGateway.TranscriptionsDetailsPath, async (
+                AudioGateway audio,
+                HttpRequest httpRequest,
+                CancellationToken ct) =>
+                await audio.HandleTranscriptionDetailsAsync(httpRequest, ct));
+
+        group.MapPost(AudioGateway.TasksRunPath, async (
+                AudioGateway audio,
+                HttpRequest httpRequest,
+                CancellationToken ct) =>
+                await audio.HandleTasksRunAsync(httpRequest, ct));
+
+        group.MapPost(AudioGateway.TasksStreamPath, async (
+                AudioGateway audio,
+                HttpRequest httpRequest,
+                CancellationToken ct) =>
+                await audio.HandleTasksStreamAsync(httpRequest, ct));
+
+        group.MapPost(AudioGateway.TasksBatchPath, async (
+                AudioGateway audio,
+                HttpRequest httpRequest,
+                CancellationToken ct) =>
+                await audio.HandleTasksBatchAsync(httpRequest, ct));
+
+        group.MapGet(AudioGateway.VoicesPath, async (
+                AudioGateway audio,
+                HttpRequest httpRequest,
+                CancellationToken ct) =>
+                await audio.HandleVoicesAsync(httpRequest, ct));
+
         group.MapGet("/v1/models", async (
                 OpenAiHandler handler) =>
             {

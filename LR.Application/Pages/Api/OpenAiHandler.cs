@@ -9,6 +9,7 @@ using LR.Core.Interfaces;
 using LR.Core.Models;
 using LR.Core.Models.OpenAI;
 using LR.Core.Services;
+using LR.Core.Services.EngineBuilds;
 
 namespace LR.Application.Pages.Api;
 
@@ -99,10 +100,15 @@ public class OpenAiHandler : IProtocolHandler
     /// </summary>
     public async Task<object> HandleListModelCapabilitiesAsync()
     {
-        // Chat models only — the capabilities shape (context, tools, vision) is meaningless for image models.
+        // All modalities (chat/vision, audio, image) are listed with modality metadata so clients
+        // can filter; chat-only fields remain meaningful/defaulted for non-chat entries.
         var instances = (await _serverManager.GetAllInstancesAsync()).Where(i => i.IsEnabled).ToList();
-        var presets = (await _presetManager.GetAllPresetsAsync()).Where(p => p.IsModelAvailable).ForChat(instances, _engines);
         var instancesById = instances.ToDictionary(i => i.Id);
+        var presets = (await _presetManager.GetAllPresetsAsync())
+            .Where(p => p.IsModelAvailable && instancesById.ContainsKey(p.ServerInstanceId))
+            .Where(p => _engines.ModalityOf(instancesById[p.ServerInstanceId].Engine) != EngineModality.Text ||
+                        !ModelKindClassifier.IsDecisionOnly(p.GgufDecisionType))
+            .ToList();
         var models = _apiKeyContext.FilterAllowed(presets)
             .GroupBy(p => p.Name, StringComparer.Ordinal)
             .Select(g => g.OrderBy(p => p.Priority ?? (instancesById.TryGetValue(p.ServerInstanceId, out var i) ? i.Priority : int.MaxValue)).First())
@@ -115,6 +121,30 @@ public class OpenAiHandler : IProtocolHandler
     private ModelCapabilitiesInfo BuildCapabilities(ModelPreset preset, ServerInstance? instance)
     {
         var loadState = PresetLoadState.Of(instance, preset.Id);
+        var modality = instance is null ? EngineModality.Text : _engines.ModalityOf(instance.Engine);
+        var isText = modality == EngineModality.Text;
+        var audioTask = modality == EngineModality.Audio ? AudioPresetSettings.TaskOf(preset) : null;
+        var audioKind = modality == EngineModality.Audio ? AudioPresetSettings.KindOfTask(audioTask) : (AudioTaskKind?)null;
+        var inputs = modality switch
+        {
+            EngineModality.Audio => audioKind switch
+            {
+                AudioTaskKind.Speech => audioTask == "clon" ? new[] { "text", "audio" } : new[] { "text" },
+                AudioTaskKind.Music => new[] { "text" },
+                AudioTaskKind.Transcription => new[] { "audio" },
+                _ => new[] { "audio", "text" },
+            },
+            EngineModality.Image => new[] { "text", "image" },
+            _ => !string.IsNullOrEmpty(preset.Mmproj) || !string.IsNullOrEmpty(preset.MmprojUrl)
+                ? new[] { "text", "image" } : new[] { "text" },
+        };
+        var outputs = modality switch
+        {
+            EngineModality.Audio => audioKind == AudioTaskKind.Transcription
+                ? new[] { "text" } : new[] { "audio", "text", "artifact" },
+            EngineModality.Image => new[] { "image", "video" },
+            _ => new[] { "text" },
+        };
 
         // When the preset's server is running, its live /props modalities are the most accurate
         // source for vision/audio support — fall back to preset data otherwise.
@@ -124,14 +154,14 @@ public class OpenAiHandler : IProtocolHandler
         // else the configured -c / --max-model-len — is the figure clients should budget against;
         // GgufContextLength is only the model's native maximum. (llama.cpp's /props isn't used:
         // its default_generation_settings.n_ctx is the per-slot slice, i.e. -c divided by -np.)
-        var contextLength = preset.ServedContextSize(_serverManager) ?? preset.GgufContextLength ?? 4096;
+        var contextLength = isText ? preset.ServedContextSize(_serverManager) ?? preset.GgufContextLength ?? 4096 : 0;
 
         // PredictN (-n) is an explicit generation cap when set and positive. Otherwise fall back
         // to a fraction of the context window, since llama.cpp has no fixed output limit of its
         // own and a client still needs a concrete number to budget against.
-        var maxOutputTokens = preset.PredictN is > 0
-            ? preset.PredictN.Value
-            : Math.Max(contextLength / 2, 1024);
+        var maxOutputTokens = isText
+            ? (preset.PredictN is > 0 ? preset.PredictN.Value : Math.Max(contextLength / 2, 1024))
+            : 0;
 
         return new ModelCapabilitiesInfo
         {
@@ -142,19 +172,27 @@ public class OpenAiHandler : IProtocolHandler
             // Prefer the running server's declared modalities; else a projector must be
             // explicitly configured (file or URL) for this preset to accept image input —
             // MmprojAuto alone doesn't guarantee one exists for the model.
-            Vision = props?.Vision ?? (!string.IsNullOrEmpty(preset.Mmproj) || !string.IsNullOrEmpty(preset.MmprojUrl)),
-            Audio = props?.Audio ?? false,
+            Vision = modality != EngineModality.Image && (props?.Vision ?? (!string.IsNullOrEmpty(preset.Mmproj) || !string.IsNullOrEmpty(preset.MmprojUrl))),
+            Audio = modality == EngineModality.Audio || (props?.Audio ?? false),
             // Tool calling relies on llama.cpp's jinja template rendering; only an explicit
             // Jinja=false rules it out, since null means "use llama.cpp's default".
-            ToolCalling = preset.Jinja != false,
+            ToolCalling = isText && preset.Jinja != false,
             ParameterSize = preset.GgufParameterSize,
             Quantization = preset.GgufQuantizationLevel,
-            SupportsReasoningEffort = ReasoningCapabilityDetector.SupportsReasoningEffort(preset.GgufChatTemplate, _templateVariableExtractor),
+            SupportsReasoningEffort = isText && ReasoningCapabilityDetector.SupportsReasoningEffort(preset.GgufChatTemplate, _templateVariableExtractor),
             ReasoningEffort = preset.ReasoningEffort,
-            ReasoningEffortOptions = ReasoningCapabilityDetector.GetReasoningEffortOptions(preset.GgufChatTemplate, _templateVariableExtractor),
+            ReasoningEffortOptions = isText
+                ? ReasoningCapabilityDetector.GetReasoningEffortOptions(preset.GgufChatTemplate, _templateVariableExtractor)
+                : [],
             Loaded = loadState == PresetLoadState.Loaded,
             LoadState = loadState,
-            AdmissionClass = preset.AdmissionClass.ToString()
+            AdmissionClass = preset.AdmissionClass.ToString(),
+            Modality = modality.ToString().ToLowerInvariant(),
+            Engine = instance?.Engine.ToString(),
+            Task = modality == EngineModality.Audio ? audioTask : modality == EngineModality.Image ? "image" : "chat",
+            Family = modality == EngineModality.Audio ? AudioPresetSettings.FamilyOf(preset) : null,
+            Inputs = inputs,
+            Outputs = outputs,
         };
     }
 

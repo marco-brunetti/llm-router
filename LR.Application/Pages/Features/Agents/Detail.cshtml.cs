@@ -95,6 +95,7 @@ public class AgentDetailModel : PageModel
         ServerEngine.Vllm => "vLLM",
         ServerEngine.TensorFold => "TensorFold",
         ServerEngine.Basalt => "Basalt",
+        ServerEngine.AudioCpp => "audio.cpp",
         _ => engine.ToString(),
     };
 }

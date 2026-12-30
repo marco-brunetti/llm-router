@@ -87,6 +87,9 @@ public static class PresetPreview
         if (engine == ServerEngine.Basalt)
             return BuildBasalt(preset);
 
+        if (engine == ServerEngine.AudioCpp)
+            return BuildAudioCpp(preset);
+
         var args = new LlamaCppArgBuilder { Port = 8080 }.Build(preset);
         var commandLine = "llama-server " + string.Join(' ', args.Select(QuoteIfNeeded));
 
@@ -205,6 +208,22 @@ public static class PresetPreview
         }
 
         return new Result("basalt " + string.Join(' ', args.Select(QuoteIfNeeded)), args);
+    }
+
+    /// <summary>An audio.cpp preset: the one-model <c>audiocpp_server</c> launch (port assigned at start).</summary>
+    private static Result BuildAudioCpp(ModelPreset preset)
+    {
+        List<string> args;
+        try
+        {
+            args = AudioPresetSettings.ServeArgs(preset, "127.0.0.1", 8080);
+        }
+        catch (InvalidOperationException ex)
+        {
+            return new Result(ex.Message, Array.Empty<string>());
+        }
+
+        return new Result("audiocpp_server " + string.Join(' ', args.Select(QuoteIfNeeded)), args);
     }
 
     /// <summary>A stable-diffusion.cpp preset: the <c>sd-server</c> launch (the port is assigned at start).</summary>

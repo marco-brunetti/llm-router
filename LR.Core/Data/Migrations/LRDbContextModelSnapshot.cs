@@ -1467,6 +1467,9 @@ namespace LR.Core.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("Attachments")
+                        .HasColumnType("TEXT");
+
                     b.Property<int?>("CachedTokens")
                         .HasColumnType("INTEGER");
 
@@ -1502,8 +1505,23 @@ namespace LR.Core.Migrations
                         .HasMaxLength(256)
                         .HasColumnType("TEXT");
 
+                    b.Property<double?>("MediaDurationMs")
+                        .HasColumnType("REAL");
+
+                    b.Property<string>("MediaId")
+                        .HasMaxLength(64)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("MediaMime")
+                        .HasMaxLength(128)
+                        .HasColumnType("TEXT");
+
                     b.Property<int>("MessageCount")
                         .HasColumnType("INTEGER");
+
+                    b.Property<string>("Modality")
+                        .HasMaxLength(32)
+                        .HasColumnType("TEXT");
 
                     b.Property<string>("ModelFile")
                         .HasMaxLength(512)
@@ -1550,6 +1568,10 @@ namespace LR.Core.Migrations
                         .HasColumnType("TEXT");
 
                     b.Property<string>("SettingsSnapshot")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Task")
+                        .HasMaxLength(64)
                         .HasColumnType("TEXT");
 
                     b.Property<double?>("TimeToFirstTokenMs")

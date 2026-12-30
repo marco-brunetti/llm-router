@@ -8,6 +8,7 @@ using LR.Core.Data;
 using LR.Core.Interfaces;
 using LR.Core.Models;
 using LR.Core.Services;
+using LR.Core.Services.EngineBuilds;
 using LR.Application.Pages.Features.Presets;
 
 namespace LR.Application.Pages.Api;
@@ -24,45 +25,142 @@ public static class PlaygroundEndpoints
     {
         var group = app.MapGroup("/api/playground");
 
-        // Presets the Playground can chat with, plus whether each one's model is loaded right now —
-        // the page re-reads this before every send to flag runs that include a model (re)load.
-        group.MapGet("/presets", (IPresetManager presetManager, IServerManager serverManager, IEngineCatalog engines, IChatTemplateVariableExtractor templateVariableExtractor) =>
+        // All Playground-capable presets (chat/vision, audio, image/video), plus loaded state,
+        // capabilities and the most recently active preset for automatic selection.
+        group.MapGet("/presets", async (IPresetManager presetManager, IServerManager serverManager, IEngineCatalog engines,
+            IChatTemplateVariableExtractor templateVariableExtractor, IServerConcurrencyLimiter limiter, LRDbContext db) =>
         {
             var servers = serverManager.GetAllInstances().ToDictionary(s => s.Id);
-            var presets = presetManager.GetAllPresets()
-                .ForChat(servers.Values, engines)
-                .OrderBy(p => p.Name, StringComparer.OrdinalIgnoreCase)
-                .Select(p =>
+            var presets = presetManager.GetAllPresets();
+            var activity = new Dictionary<Guid, DateTimeOffset>();
+
+            var runActivity = await db.PlaygroundRuns.AsNoTracking()
+                .Where(r => r.PresetId != null)
+                .OrderByDescending(r => r.Timestamp)
+                .Take(1000)
+                .Select(r => new { r.PresetId, r.Timestamp })
+                .ToListAsync();
+            foreach (var r in runActivity)
+                if (r.PresetId is { } id && (!activity.TryGetValue(id, out var old) || r.Timestamp > old)) activity[id] = r.Timestamp;
+
+            var logActivity = await db.ApiRequestLogs.AsNoTracking()
+                .Where(l => l.PresetId != null)
+                .OrderByDescending(l => l.Timestamp)
+                .Take(2000)
+                .Select(l => new { l.PresetId, l.Timestamp })
+                .ToListAsync();
+            foreach (var l in logActivity)
+                if (l.PresetId is { } id && (!activity.TryGetValue(id, out var old) || l.Timestamp > old)) activity[id] = l.Timestamp;
+
+            foreach (var server in servers.Values.Where(s => s.IsEnabled && s.ActivePresetId is not null))
+            {
+                if (limiter.LastActivity(server.Id) is { } touched && server.ActivePresetId is { } id &&
+                    (!activity.TryGetValue(id, out var old) || touched > old))
+                    activity[id] = touched;
+            }
+
+            var rows = new List<object>();
+            DateTimeOffset? latest = null;
+            var listed = new List<(ModelPreset Preset, ServerInstance Server, EngineModality Modality, DateTimeOffset? LastActive)>();
+            foreach (var p in presets.Where(p => p.IsModelAvailable))
+            {
+                if (!servers.TryGetValue(p.ServerInstanceId, out var server) || !server.IsEnabled) continue;
+                var modality = engines.ModalityOf(server.Engine);
+                if (modality == EngineModality.Text && ModelKindClassifier.IsDecisionOnly(p.GgufDecisionType)) continue;
+                DateTimeOffset? last = activity.TryGetValue(p.Id, out var t) ? t : null;
+                if (last is { } ts && (latest is null || ts > latest)) latest = ts;
+                listed.Add((p, server, modality, last));
+            }
+
+            foreach (var (p, server, modality, last) in listed.OrderBy(x => x.Preset.Name, StringComparer.OrdinalIgnoreCase))
+            {
+                var audioTask = modality == EngineModality.Audio ? AudioPresetSettings.TaskOf(p) ?? "" : null;
+                var audioKind = modality == EngineModality.Audio ? AudioPresetSettings.KindOfTask(audioTask).ToString() : null;
+                var vision = !string.IsNullOrEmpty(p.Mmproj) || !string.IsNullOrEmpty(p.MmprojUrl);
+                string[] inputs = modality switch
                 {
-                    servers.TryGetValue(p.ServerInstanceId, out var server);
-                    return new
+                    EngineModality.Audio => audioKind switch
                     {
-                        id = p.Id,
-                        name = p.Name,
-                        serverName = server?.Name,
-                        serverStatus = server?.Status.ToString(),
-                        loaded = server is { Status: ServerStatus.Running } && server.ActivePresetId == p.Id,
-                        contextSize = p.ServedContextSize(serverManager) ?? p.GgufContextLength,
-                        parameterSize = p.GgufParameterSize,
-                        quantization = p.GgufQuantizationLevel,
-                        // The preset's own sampling values, keyed by request parameter name — shown
-                        // as placeholders so it's clear what a blank override field falls back to.
-                        defaults = new Dictionary<string, object?>
+                        nameof(AudioTaskKind.Speech) => audioTask == "clon" ? ["text", "audio"] : ["text"],
+                        nameof(AudioTaskKind.Music) => ["text"],
+                        nameof(AudioTaskKind.Transcription) => ["audio"],
+                        _ => ["audio", "text"],
+                    },
+                    EngineModality.Image => ["text", "image"],
+                    _ => vision ? ["text", "image"] : ["text"],
+                };
+                string[] outputs = modality switch
+                {
+                    EngineModality.Audio => audioKind == nameof(AudioTaskKind.Transcription) ? ["text"] : ["audio", "text"],
+                    EngineModality.Image => ["image", "video"],
+                    _ => ["text"],
+                };
+                rows.Add(new
+                {
+                    id = p.Id,
+                    name = p.Name,
+                    serverName = server.Name,
+                    serverStatus = server.Status.ToString(),
+                    loaded = server is { Status: ServerStatus.Running } && server.ActivePresetId == p.Id,
+                    engine = server.Engine.ToString(),
+                    modality = modality.ToString().ToLowerInvariant(),
+                    task = modality == EngineModality.Audio ? audioTask : modality == EngineModality.Image ? "image" : "chat",
+                    audioKind,
+                    family = modality == EngineModality.Audio ? AudioPresetSettings.FamilyOf(p) : null,
+                    audioMode = modality == EngineModality.Audio ? AudioPresetSettings.ModeOf(p) : null,
+                    modes = modality == EngineModality.Audio
+                        ? new[] { AudioPresetSettings.ModeOf(p) }
+                        : modality == EngineModality.Image ? new[] { "image", "video" } : new[] { "chat" },
+                    inputs,
+                    outputs,
+                    supportsVision = vision,
+                    supportsAudioInput = modality == EngineModality.Audio && inputs.Contains("audio"),
+                    supportsStreaming = modality == EngineModality.Audio && AudioPresetSettings.ModeOf(p) == "streaming",
+                    contextSize = p.ServedContextSize(serverManager) ?? p.GgufContextLength,
+                    parameterSize = p.GgufParameterSize,
+                    quantization = p.GgufQuantizationLevel,
+                    lastActiveAt = last?.UtcDateTime.ToString("O"),
+                    isLastActive = last is not null && last == latest,
+                    defaults = new Dictionary<string, object?>
+                    {
+                        ["temperature"] = p.Temperature,
+                        ["top_p"] = p.TopP,
+                        ["top_k"] = p.TopK,
+                        ["min_p"] = p.MinP,
+                        ["max_tokens"] = p.PredictN,
+                        ["seed"] = p.Seed,
+                        ["reasoning_effort"] = p.ReasoningEffort,
+                    },
+                    audio = modality == EngineModality.Audio ? new
+                    {
+                        family = AudioPresetSettings.FamilyOf(p),
+                        task = audioTask,
+                        mode = AudioPresetSettings.ModeOf(p),
+                        sessionOptions = AudioPresetSettings.SessionOptionsOf(p),
+                        requestOptions = AudioPresetSettings.RequestOptionsOf(p),
+                        engineSettings = p.EngineSettings,
+                    } : null,
+                    image = modality == EngineModality.Image ? new
+                    {
+                        defaults = new Dictionary<string, string?>
                         {
-                            ["temperature"] = p.Temperature,
-                            ["top_p"] = p.TopP,
-                            ["top_k"] = p.TopK,
-                            ["min_p"] = p.MinP,
-                            ["max_tokens"] = p.PredictN,
-                            ["seed"] = p.Seed,
-                            ["reasoning_effort"] = p.ReasoningEffort,
+                            ["width"] = Setting(p, StableDiffusionPresetSettings.Width),
+                            ["height"] = Setting(p, StableDiffusionPresetSettings.Height),
+                            ["sample_steps"] = Setting(p, StableDiffusionPresetSettings.Steps),
+                            ["txt_cfg"] = Setting(p, StableDiffusionPresetSettings.CfgScale),
+                            ["distilled_guidance"] = Setting(p, StableDiffusionPresetSettings.Guidance),
+                            ["sample_method"] = Setting(p, StableDiffusionPresetSettings.SamplingMethod),
+                            ["scheduler"] = Setting(p, StableDiffusionPresetSettings.Scheduler),
+                            ["seed"] = Setting(p, StableDiffusionPresetSettings.Seed),
+                            ["negative_prompt"] = Setting(p, StableDiffusionPresetSettings.NegativePrompt),
                         },
-                        reasoningEffortOptions = ReasoningCapabilityDetector.SupportsReasoningEffort(p.GgufChatTemplate, templateVariableExtractor)
-                            ? ReasoningCapabilityDetector.GetReasoningEffortOptions(p.GgufChatTemplate, templateVariableExtractor)
-                            : null,
-                    };
+                    } : null,
+                    reasoningEffortOptions = ReasoningCapabilityDetector.SupportsReasoningEffort(p.GgufChatTemplate, templateVariableExtractor)
+                        ? ReasoningCapabilityDetector.GetReasoningEffortOptions(p.GgufChatTemplate, templateVariableExtractor)
+                        : null,
                 });
-            return Results.Json(presets);
+            }
+            return Results.Json(rows);
         });
 
         // Chat goes through the exact same pipeline as /v1/chat/completions (routing, model
@@ -106,6 +204,12 @@ public static class PlaygroundEndpoints
                 GenTokensPerSec = input.GenTokensPerSec,
                 DraftAccepted = input.DraftAccepted,
                 DraftGenerated = input.DraftGenerated,
+                Modality = input.Modality,
+                Task = input.Task,
+                MediaId = input.MediaId,
+                MediaMime = input.MediaMime,
+                MediaDurationMs = input.MediaDurationMs,
+                Attachments = input.Attachments,
             };
 
             if (!string.IsNullOrEmpty(preset.ModelPath))
@@ -122,6 +226,9 @@ public static class PlaygroundEndpoints
 
         // Image and video presets (the Generate page).
         group.MapPlaygroundGenerationEndpoints();
+
+        // Audio.cpp Playground endpoints (capabilities, voices, audio run SSE, media store).
+        group.MapPlaygroundAudioEndpoints();
 
         // Decision presets (the Decide page), plus whether each one's model is loaded right now.
         group.MapGet("/decision/presets", (IPresetManager presetManager, IServerManager serverManager, IEngineCatalog engines) =>
@@ -197,7 +304,7 @@ public static class PlaygroundEndpoints
     private static string BuildCsv(IEnumerable<PlaygroundRun> runs)
     {
         var sb = new StringBuilder();
-        sb.AppendLine("timestamp,preset,server,engine,model_file,settings_hash,label,session_id,cold_start,message_count," +
+        sb.AppendLine("timestamp,preset,server,engine,model_file,settings_hash,label,session_id,modality,task,media_id,media_mime,media_duration_ms,cold_start,message_count," +
                       "ttft_ms,total_ms,prompt_tokens,cached_tokens,completion_tokens,prompt_ms,prompt_tps,generation_ms,gen_tps," +
                       "draft_accepted,draft_generated,finish_reason,error,request_params,settings,prompt");
 
@@ -206,7 +313,8 @@ public static class PlaygroundEndpoints
             string[] fields =
             [
                 r.Timestamp.UtcDateTime.ToString("O"), r.PresetName, r.ServerName ?? "", r.Engine?.ToString() ?? "",
-                r.ModelFile ?? "", r.SettingsHash ?? "", r.Label ?? "", r.SessionId.ToString(), r.ColdStart ? "true" : "false",
+                r.ModelFile ?? "", r.SettingsHash ?? "", r.Label ?? "", r.SessionId.ToString(), r.Modality ?? "", r.Task ?? "",
+                r.MediaId ?? "", r.MediaMime ?? "", Num(r.MediaDurationMs), r.ColdStart ? "true" : "false",
                 Num(r.MessageCount), Num(r.TimeToFirstTokenMs), Num(r.TotalMs), Num(r.PromptTokens), Num(r.CachedTokens),
                 Num(r.CompletionTokens), Num(r.PromptMs), Num(r.PromptTokensPerSec), Num(r.GenerationMs), Num(r.GenTokensPerSec),
                 Num(r.DraftAccepted), Num(r.DraftGenerated), r.FinishReason ?? "", r.Error ?? "", r.RequestParams ?? "",
@@ -223,6 +331,9 @@ public static class PlaygroundEndpoints
         static string Csv(string value) =>
             value.IndexOfAny([',', '"', '\n', '\r']) >= 0 ? "\"" + value.Replace("\"", "\"\"") + "\"" : value;
     }
+
+    private static string? Setting(ModelPreset preset, string key) =>
+        preset.EngineSettings.GetValueOrDefault(key) is { Length: > 0 } value ? value : null;
 
     public sealed record DeleteRunsInput(List<Guid> Ids);
 
@@ -250,5 +361,11 @@ public static class PlaygroundEndpoints
         public double? GenTokensPerSec { get; init; }
         public int? DraftAccepted { get; init; }
         public int? DraftGenerated { get; init; }
+        public string? Modality { get; init; }
+        public string? Task { get; init; }
+        public string? MediaId { get; init; }
+        public string? MediaMime { get; init; }
+        public double? MediaDurationMs { get; init; }
+        public string? Attachments { get; init; }
     }
 }

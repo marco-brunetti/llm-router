@@ -46,6 +46,13 @@ public static class PresetMemoryEstimator
         if (engine == ServerEngine.Transformers)
             return 2048 * Mb;
 
+        if (engine == ServerEngine.AudioCpp)
+        {
+            // audio.cpp packages are self-contained GGUFs; weights plus decoder/compute headroom.
+            long audioWeights = ModelFileBytes(preset.ModelPath, fileSize);
+            return audioWeights > 0 ? audioWeights + ComputeBufferBytes : 8192 * Mb;
+        }
+
         // A TensorFold model is a repo id or a checkpoint folder, not a GGUF: the preset's own figure, else the
         // linked library checkpoint's size (its weights load as stored) plus overhead, else just the buffers.
         if (engine == ServerEngine.TensorFold)

@@ -39,4 +39,10 @@ public enum ServerEngine
     /// Anthropic-compatible HTTP API and llama.cpp-style <c>/props</c>/<c>/slots</c> endpoints.
     /// </summary>
     Basalt = 7,
+
+    /// <summary>
+    /// audio.cpp (github.com/0xShug0/audio.cpp) — native C++/CUDA audio inference server for
+    /// music, speech, transcription and audio-to-audio models in self-contained GGUF packages.
+    /// </summary>
+    AudioCpp = 8,
 }

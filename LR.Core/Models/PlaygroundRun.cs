@@ -87,6 +87,30 @@ public class PlaygroundRun
     /// <summary>Error message when the turn failed or was stopped early.</summary>
     public string? Error { get; set; }
 
+    // --- Multimodal / generation metadata ---
+
+    /// <summary>Playground mode that produced this run: chat, music, speech, transcribe, audiotransform, image, video.</summary>
+    [MaxLength(32)]
+    public string? Modality { get; set; }
+
+    /// <summary>Engine task or generation kind, e.g. gen, tts, asr, vc, img_gen.</summary>
+    [MaxLength(64)]
+    public string? Task { get; set; }
+
+    /// <summary>Id of a generated media file in the Playground media store (WAV/image/video).</summary>
+    [MaxLength(64)]
+    public string? MediaId { get; set; }
+
+    [MaxLength(128)]
+    public string? MediaMime { get; set; }
+
+    /// <summary>Generated audio/video duration in milliseconds, when known.</summary>
+    public double? MediaDurationMs { get; set; }
+
+    /// <summary>JSON array describing uploaded attachments (names/sizes/kinds; no file bytes).</summary>
+    [Column(TypeName = "TEXT")]
+    public string? Attachments { get; set; }
+
     // --- Client-measured latency (browser clock, includes router + network overhead) ---
 
     /// <summary>Time from sending the request to the first content or reasoning token.</summary>

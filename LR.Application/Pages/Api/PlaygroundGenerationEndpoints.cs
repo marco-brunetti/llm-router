@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
+using LR.Application.Services;
 using LR.Core.Interfaces;
 using LR.Core.Models;
 using LR.Core.Services;
@@ -96,6 +97,7 @@ public static class PlaygroundGenerationEndpoints
         IServiceScopeFactory scopeFactory,
         IEngineCatalog engines,
         IApiRequestLogger requestLogger,
+        PlaygroundMediaStore mediaStore,
         ILoggerFactory loggerFactory)
     {
         var ct = http.RequestAborted;
@@ -151,10 +153,28 @@ public static class PlaygroundGenerationEndpoints
                     switch (status)
                     {
                         case "completed":
+                        {
+                            var savedMedia = await SaveGenerationMediaAsync(job["result"], mediaStore, kind, preset, input.Request, ct);
+                            var resultNode = job["result"]?.DeepClone() ?? new JsonObject();
+                            SanitizeGenerationResult(resultNode, savedMedia);
                             await Send("result", new
                             {
                                 kind = kind == GenerationJobKind.Video ? "video" : "image",
-                                result = job["result"],
+                                result = resultNode,
+                                media = savedMedia.Select(m => new
+                                {
+                                    mediaId = m.MediaId,
+                                    url = m.Url,
+                                    downloadUrl = m.DownloadUrl,
+                                    mime = m.Mime,
+                                    kind = m.Kind,
+                                    index = m.Index,
+                                    bytes = m.Bytes,
+                                    width = m.Width,
+                                    height = m.Height,
+                                    fps = m.Fps,
+                                    frameCount = m.FrameCount,
+                                }),
                                 server = server.Name,
                                 coldStart,
                                 loadMs,
@@ -163,6 +183,7 @@ public static class PlaygroundGenerationEndpoints
                             });
                             await LogOutcomeAsync(requestLogger, logId, server, preset, job, totalMs, null);
                             break;
+                        }
                         case "failed":
                             var message = Text(job["error"]?["message"]) ?? "Generation failed.";
                             await Send("error", new { message });
@@ -280,6 +301,149 @@ public static class PlaygroundGenerationEndpoints
                 lastPreview = frame;
             }
         }
+    }
+
+    private sealed record SavedGenerationMedia(string MediaId, string Url, string DownloadUrl, string Mime, string Kind,
+        int? Index, long Bytes, int? Width, int? Height, int? Fps, int? FrameCount);
+
+    private static async Task<List<SavedGenerationMedia>> SaveGenerationMediaAsync(
+        JsonNode? result, PlaygroundMediaStore store, GenerationJobKind kind, ModelPreset preset,
+        JsonObject? request, CancellationToken ct)
+    {
+        var saved = new List<SavedGenerationMedia>();
+        if (result is null) return saved;
+
+        var meta = new Dictionary<string, string>
+        {
+            ["preset"] = preset.Name,
+            ["presetId"] = preset.Id.ToString(),
+            ["modality"] = "image",
+            ["kind"] = kind == GenerationJobKind.Video ? "video" : "image",
+        };
+        if (request is not null)
+        {
+            foreach (var key in new[] { "prompt", "negative_prompt", "seed", "width", "height", "video_frames", "fps", "output_format", "batch_count" })
+            {
+                if (request[key] is JsonValue v && v.TryGetValue<string>(out var text) && text.Length > 0)
+                    meta[key] = text.Length > 2000 ? text[..2000] : text;
+                else if (request[key] is not null and not JsonObject and not JsonArray)
+                    meta[key] = request[key]!.ToJsonString().Trim('"');
+            }
+        }
+
+        int? width = request?["width"] is JsonValue wv && wv.TryGetValue<int>(out var wi) ? wi : null;
+        int? height = request?["height"] is JsonValue hv && hv.TryGetValue<int>(out var hi) ? hi : null;
+        int? fps = request?["fps"] is JsonValue fv && fv.TryGetValue<int>(out var fi) ? fi : null;
+
+        async Task Add(string? b64, string? mimeHint, string? formatHint, int? index, int? frameCount)
+        {
+            if (string.IsNullOrWhiteSpace(b64)) return;
+            byte[] bytes;
+            try
+            {
+                var comma = b64.StartsWith("data:", StringComparison.OrdinalIgnoreCase) ? b64.IndexOf(',') : -1;
+                bytes = Convert.FromBase64String(comma >= 0 ? b64[(comma + 1)..] : b64);
+            }
+            catch (FormatException) { return; }
+            if (bytes.Length == 0) return;
+            var (ext, mime, mediaKind) = DetectGeneratedFormat(bytes, mimeHint, formatHint, kind);
+            var itemMeta = new Dictionary<string, string>(meta);
+            if (index is not null) itemMeta["index"] = index.Value.ToString();
+            if (width is not null) itemMeta["width"] = width.Value.ToString();
+            if (height is not null) itemMeta["height"] = height.Value.ToString();
+            if (fps is not null) itemMeta["fps"] = fps.Value.ToString();
+            if (frameCount is not null) itemMeta["frameCount"] = frameCount.Value.ToString();
+            var id = await store.SaveAsync(bytes, ext, mime, $"generated-{mediaKind}{(index is null ? "" : "-" + (index + 1))}{ext}", itemMeta, ct);
+            saved.Add(new SavedGenerationMedia(id, $"/api/playground/media/{id}", $"/api/playground/media/{id}?download=1",
+                mime, mediaKind, index, bytes.LongLength, width, height, fps, frameCount));
+        }
+
+        if (kind == GenerationJobKind.Video)
+        {
+            var format = Text(result["output_format"]);
+            var mime = Text(result["mime_type"]);
+            var frames = result["frame_count"] is JsonValue fc && fc.TryGetValue<int>(out var fci) ? fci : (int?)null;
+            await Add(Text(result["b64_json"]), mime, format, null, frames);
+            if (saved.Count == 0 && result["video"] is JsonValue vv && vv.TryGetValue<string>(out var direct) && direct.Length > 0)
+                await Add(direct, mime, format, null, frames);
+        }
+        else if (result["images"] is JsonArray images)
+        {
+            var format = Text(result["output_format"]);
+            for (var i = 0; i < images.Count; i++)
+            {
+                if (images[i] is JsonObject item)
+                    await Add(Text(item["b64_json"]) ?? Text(item["data"]), Text(item["mime_type"]), format,
+                        item["index"] is JsonValue iv && iv.TryGetValue<int>(out var ii) ? ii : i, null);
+                else if (images[i] is JsonValue iv2 && iv2.TryGetValue<string>(out var direct))
+                    await Add(direct, null, format, i, null);
+            }
+        }
+        else
+        {
+            var format = Text(result["output_format"]);
+            await Add(Text(result["b64_json"]) ?? Text(result["video"]), Text(result["mime_type"]), format, 0, null);
+        }
+        return saved;
+    }
+
+    private static (string Extension, string Mime, string Kind) DetectGeneratedFormat(byte[] bytes, string? mimeHint, string? formatHint, GenerationJobKind jobKind)
+    {
+        var hint = (mimeHint ?? "").ToLowerInvariant();
+        var fmt = (formatHint ?? "").ToLowerInvariant();
+        if (bytes.Length >= 8 && bytes[0] == 0x89 && bytes[1] == 0x50 && bytes[2] == 0x4E && bytes[3] == 0x47)
+            return (".png", "image/png", "image");
+        if (bytes.Length >= 3 && bytes[0] == 0xFF && bytes[1] == 0xD8 && bytes[2] == 0xFF)
+            return (".jpg", "image/jpeg", "image");
+        if (bytes.Length >= 12 && bytes[0] == 'R' && bytes[1] == 'I' && bytes[2] == 'F' && bytes[3] == 'F' &&
+            bytes[8] == 'W' && bytes[9] == 'E' && bytes[10] == 'B' && bytes[11] == 'P')
+            return (".webp", "image/webp", "image");
+        if (bytes.Length >= 6 && bytes[0] == 'G' && bytes[1] == 'I' && bytes[2] == 'F')
+            return (".gif", "image/gif", "image");
+        if (bytes.Length >= 4 && bytes[0] == 0x1A && bytes[1] == 0x45 && bytes[2] == 0xDF && bytes[3] == 0xA3)
+            return (".webm", "video/webm", "video");
+        if (bytes.Length >= 12 && bytes[4] == 'f' && bytes[5] == 't' && bytes[6] == 'y' && bytes[7] == 'p')
+            return (".mp4", "video/mp4", "video");
+        if (bytes.Length >= 4 && bytes[0] == 'R' && bytes[1] == 'I' && bytes[2] == 'F' && bytes[3] == 'F' &&
+            bytes[8] == 'A' && bytes[9] == 'V' && bytes[10] == 'I')
+            return (".avi", "video/x-msvideo", "video");
+        if (hint.Contains("webm")) return (".webm", "video/webm", "video");
+        if (hint.Contains("mp4")) return (".mp4", "video/mp4", "video");
+        if (hint.Contains("avi")) return (".avi", "video/x-msvideo", "video");
+        if (hint.Contains("webp")) return (".webp", "image/webp", "image");
+        if (hint.Contains("jpeg") || hint.Contains("jpg")) return (".jpg", "image/jpeg", "image");
+        if (hint.Contains("png")) return (".png", "image/png", "image");
+        if (fmt is "webm") return (".webm", "video/webm", "video");
+        if (fmt is "mp4") return (".mp4", "video/mp4", "video");
+        if (fmt is "avi") return (".avi", "video/x-msvideo", "video");
+        if (fmt is "webp") return (".webp", "image/webp", jobKind == GenerationJobKind.Video ? "video" : "image");
+        if (fmt is "jpg" or "jpeg") return (".jpg", "image/jpeg", "image");
+        return jobKind == GenerationJobKind.Video ? (".mp4", "video/mp4", "video") : (".png", "image/png", "image");
+    }
+
+    private static void SanitizeGenerationResult(JsonNode? result, List<SavedGenerationMedia> media)
+    {
+        if (result is null || media.Count == 0) return;
+        var queue = new Queue<SavedGenerationMedia>(media);
+        void Walk(JsonNode? node)
+        {
+            if (node is JsonObject obj)
+            {
+                if (obj["b64_json"] is JsonValue bv && bv.TryGetValue<string>(out var b64) && !string.IsNullOrEmpty(b64) && queue.Count > 0)
+                {
+                    var m = queue.Dequeue();
+                    obj["b64_json"] = null;
+                    obj["url"] = m.Url;
+                    obj["mime"] = m.Mime;
+                }
+                foreach (var (_, child) in obj.ToList()) Walk(child);
+            }
+            else if (node is JsonArray arr)
+            {
+                foreach (var child in arr.ToList()) Walk(child);
+            }
+        }
+        Walk(result);
     }
 
     private static async Task LogOutcomeAsync(

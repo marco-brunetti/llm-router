@@ -52,6 +52,13 @@ if (OperatingSystem.IsWindows())
 
 // Razor Pages with vertical slice structure
 builder.Services.AddRazorPages();
+builder.Services.Configure<Microsoft.AspNetCore.Http.Features.FormOptions>(options =>
+{
+    // Audio/image uploads for transcription and the Playground media endpoints.
+    options.MultipartBodyLengthLimit = 512L * 1024 * 1024;
+    options.ValueCountLimit = 2048;
+    options.ValueLengthLimit = int.MaxValue;
+});
 
 // SignalR for real-time server lifecycle events
 builder.Services.AddSignalR();
@@ -179,8 +186,9 @@ builder.Services.AddScoped<LR.Application.Services.WrapperReconciliationService>
 // API Request Logger (Scoped — needs DbContext for reads/writes)
 builder.Services.AddScoped<IApiRequestLogger, ApiRequestLogger>();
 
-// API Request Logger (Scoped — needs DbContext for reads/writes)
-builder.Services.AddScoped<IApiRequestLogger, ApiRequestLogger>();
+// Generated Playground audio/image/video files on local data disk
+builder.Services.AddSingleton<PlaygroundMediaStore>();
+builder.Services.AddHostedService<PlaygroundMediaCleanupService>();
 
 // Responses API conversation-chain reconstruction (Scoped — needs DbContext) and the
 // singleton registry of in-flight background responses' cancellation tokens.
@@ -235,6 +243,7 @@ builder.Services.AddScoped<ServerLifecycleService>();
 // Protocol handlers (scoped — need DbContext access via preset manager)
 builder.Services.AddScoped<LR.Application.Pages.Api.EmbeddingsGateway>();
 builder.Services.AddScoped<LR.Application.Pages.Api.ImagesGateway>();
+builder.Services.AddScoped<LR.Application.Pages.Api.AudioGateway>();
 builder.Services.AddScoped<LR.Application.Pages.Api.SystemOneGateway>();
 builder.Services.AddScoped<LR.Application.Pages.Api.OpenAiHandler>();
 builder.Services.AddScoped<LR.Application.Pages.Api.ClaudeHandler>();

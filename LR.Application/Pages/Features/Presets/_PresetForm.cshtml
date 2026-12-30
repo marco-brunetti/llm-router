@@ -9,6 +9,7 @@
     var engineSectionsJson = System.Text.Json.JsonSerializer.Serialize(
         EngineCatalog.All.Select(e => e.PresetFormSection).OfType<string>().Distinct());
     string Strata(string key) => Model.ViewModel.EngineSettings.GetValueOrDefault(key) ?? "";
+    string Audio(string key) => Model.ViewModel.EngineSettings.GetValueOrDefault(key) ?? "";
     string Basalt(string key) => Model.ViewModel.EngineSettings.GetValueOrDefault(key) ?? "";
     string Sd(string key) => Model.ViewModel.EngineSettings.GetValueOrDefault(key) ?? "";
     bool SdFlag(string key) => bool.TryParse(Sd(key), out var on) && on;
@@ -397,6 +398,145 @@
                     <input id="strata-parallel" name="ViewModel.EngineSettings[@StrataPresetSettings.Parallel]" value="@Strata(StrataPresetSettings.Parallel)"
                            type="number" min="1" placeholder="1" class="@inpCls" />
                     <p class="text-xs text-text-secondary mt-1">Each extra slot leaves fewer experts in VRAM.</p>
+                </div>
+            </div>
+        </div>
+
+        <!-- ==================== AUDIO.CPP (audio.cpp servers only) ==================== -->
+        <div id="section-audio" class="hidden bg-cyber-card rounded-xl p-6 border border-neon-cyan/10 space-y-6 scroll-mt-24">
+            <div class="space-y-1">
+                <h2 class="text-lg font-semibold text-text-primary">audio.cpp</h2>
+                <p class="text-xs text-text-secondary">
+                    Runs one audio.cpp GGUF package through <span class="font-mono">audiocpp_server</span>: music, speech,
+                    transcription, voice cloning/conversion and other audio tasks. The model library picker lists audio.cpp packages.
+                </p>
+            </div>
+
+            <div class="grid grid-cols-1 md:grid-cols-4 gap-4">
+                <div>
+                    <label for="audio-family" class="block text-sm font-medium text-text-secondary mb-1">Family</label>
+                    <input id="audio-family" name="ViewModel.EngineSettings[@AudioPresetSettings.Family]" value="@Audio(AudioPresetSettings.Family)"
+                           placeholder="ace_music" class="@inpCls font-mono text-sm" />
+                    <p class="text-xs text-text-secondary mt-1">e.g. ace_music, kokoro_tts, qwen3_asr.</p>
+                </div>
+                <div>
+                    <label for="audio-task" class="block text-sm font-medium text-text-secondary mb-1">Task</label>
+                    <select id="audio-task" name="ViewModel.EngineSettings[@AudioPresetSettings.Task]" class="@selCls">
+                        <option value="" selected="@(string.IsNullOrEmpty(Audio(AudioPresetSettings.Task)))">— Select task —</option>
+                        @foreach (var t in AudioPresetSettings.TaskValues)
+                        {
+                            <option value="@t" selected="@(Audio(AudioPresetSettings.Task) == t)">@t</option>
+                        }
+                    </select>
+                </div>
+                <div>
+                    <label for="audio-mode" class="block text-sm font-medium text-text-secondary mb-1">Mode</label>
+                    <select id="audio-mode" name="ViewModel.EngineSettings[@AudioPresetSettings.Mode]" class="@selCls">
+                        @foreach (var m in AudioPresetSettings.ModeValues)
+                        {
+                            <option value="@m" selected="@((Audio(AudioPresetSettings.Mode) is { Length: > 0 } cur ? cur : "offline") == m)">@m</option>
+                        }
+                    </select>
+                </div>
+                <div>
+                    <label for="audio-backend" class="block text-sm font-medium text-text-secondary mb-1">Backend</label>
+                    <select id="audio-backend" name="ViewModel.EngineSettings[@AudioPresetSettings.Backend]" class="@selCls">
+                        @foreach (var b in AudioPresetSettings.BackendValues)
+                        {
+                            <option value="@b" selected="@((Audio(AudioPresetSettings.Backend) is { Length: > 0 } curB ? curB : "cuda") == b)">@b</option>
+                        }
+                    </select>
+                </div>
+            </div>
+
+            <div class="grid grid-cols-1 md:grid-cols-4 gap-4">
+                <div>
+                    <label for="audio-device" class="block text-sm font-medium text-text-secondary mb-1">Device</label>
+                    <input id="audio-device" name="ViewModel.EngineSettings[@AudioPresetSettings.Device]" value="@Audio(AudioPresetSettings.Device)"
+                           placeholder="0" class="@inpCls" />
+                </div>
+                <div>
+                    <label for="audio-threads" class="block text-sm font-medium text-text-secondary mb-1">CPU threads</label>
+                    <input id="audio-threads" name="ViewModel.EngineSettings[@AudioPresetSettings.Threads]" value="@Audio(AudioPresetSettings.Threads)"
+                           type="number" min="1" placeholder="preset threads or 4" class="@inpCls" />
+                </div>
+                <div>
+                    <label for="audio-busy-timeout" class="block text-sm font-medium text-text-secondary mb-1">Busy timeout (ms)</label>
+                    <input id="audio-busy-timeout" name="ViewModel.EngineSettings[@AudioPresetSettings.BusyTimeoutMs]" value="@Audio(AudioPresetSettings.BusyTimeoutMs)"
+                           type="number" min="0" placeholder="300000" class="@inpCls" />
+                    <p class="text-xs text-text-secondary mt-1">Requests waiting for a busy model fail after this.</p>
+                </div>
+                <div>
+                    <label for="audio-max-loaded" class="block text-sm font-medium text-text-secondary mb-1">Max loaded models</label>
+                    <input id="audio-max-loaded" name="ViewModel.EngineSettings[@AudioPresetSettings.MaxLoadedModels]" value="@Audio(AudioPresetSettings.MaxLoadedModels)"
+                           type="number" min="0" placeholder="1" class="@inpCls" />
+                </div>
+            </div>
+
+            <div class="grid grid-cols-1 md:grid-cols-4 gap-4">
+                <div>
+                    <label for="audio-lora" class="block text-sm font-medium text-text-secondary mb-1">LoRA adapter (ACE Music)</label>
+                    <input id="audio-lora" name="ViewModel.EngineSettings[@AudioPresetSettings.Lora]" value="@Audio(AudioPresetSettings.Lora)"
+                           placeholder="path to adapter .safetensors" class="@inpCls font-mono text-sm" />
+                    <p class="text-xs text-text-secondary mt-1">Maps to <span class="font-mono">ace_music.lora</span>.</p>
+                </div>
+                <div>
+                    <label for="audio-lora-scale" class="block text-sm font-medium text-text-secondary mb-1">LoRA scale</label>
+                    <input id="audio-lora-scale" name="ViewModel.EngineSettings[@AudioPresetSettings.LoraScale]" value="@Audio(AudioPresetSettings.LoraScale)"
+                           type="number" step="any" min="0" placeholder="1" class="@inpCls" />
+                    <p class="text-xs text-text-secondary mt-1">Maps to <span class="font-mono">ace_music.lora_scale</span>.</p>
+                </div>
+                <div>
+                    <label for="audio-memsaver" class="block text-sm font-medium text-text-secondary mb-1">Memory saver level (ACE Music)</label>
+                    <select id="audio-memsaver" name="ViewModel.EngineSettings[@AudioPresetSettings.MemSaverLevel]" class="@selCls">
+                        <option value="" selected="@(string.IsNullOrEmpty(Audio(AudioPresetSettings.MemSaverLevel)))">Engine default (0)</option>
+                        <option value="1" selected="@(Audio(AudioPresetSettings.MemSaverLevel) == "1")">1 — CPU text encoding + 64-frame VAE tiles</option>
+                        <option value="2" selected="@(Audio(AudioPresetSettings.MemSaverLevel) == "2")">2 — also release stages offline</option>
+                    </select>
+                    <p class="text-xs text-text-secondary mt-1">Maps to <span class="font-mono">ace_music.mem_saver_level</span>.</p>
+                </div>
+                <div>
+                    <label for="audio-perf" class="block text-sm font-medium text-text-secondary mb-1">Performance mode (ACE Music)</label>
+                    <select id="audio-perf" name="ViewModel.EngineSettings[@AudioPresetSettings.PerfMode]" class="@selCls">
+                        <option value="" selected="@(string.IsNullOrEmpty(Audio(AudioPresetSettings.PerfMode)))">Engine default (off)</option>
+                        <option value="off" selected="@(Audio(AudioPresetSettings.PerfMode) == "off")">off</option>
+                        <option value="cuda_perf" selected="@(Audio(AudioPresetSettings.PerfMode) == "cuda_perf")">cuda_perf</option>
+                    </select>
+                    <p class="text-xs text-text-secondary mt-1">Maps to <span class="font-mono">ace_music.perf_mode</span>.</p>
+                </div>
+                <div>
+                    <label asp-for="ViewModel.Temperature" class="block text-sm font-medium text-text-secondary mb-1">Temperature default</label>
+                    <input asp-for="ViewModel.Temperature" type="number" step="any" placeholder="model default" class="@inpCls" />
+                </div>
+            </div>
+
+            <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+                <div>
+                    <label for="audio-session-options" class="block text-sm font-medium text-text-secondary mb-1">Session options</label>
+                    <textarea id="audio-session-options" name="ViewModel.EngineSettings[@AudioPresetSettings.SessionOptions]" rows="4" placeholder="ace_music.mem_saver_level=1&#10;ace_music.perf_mode=cuda_perf" class="@inpCls font-mono text-sm">@Audio(AudioPresetSettings.SessionOptions)</textarea>
+                    <p class="text-xs text-text-secondary mt-1">One <span class="font-mono">key=value</span> per line → <span class="font-mono">--session-option</span>.</p>
+                </div>
+                <div>
+                    <label for="audio-request-options" class="block text-sm font-medium text-text-secondary mb-1">Default request options</label>
+                    <textarea id="audio-request-options" name="ViewModel.EngineSettings[@AudioPresetSettings.RequestOptions]" rows="4" placeholder="duration_sec=30&#10;loop_depth=2" class="@inpCls font-mono text-sm">@Audio(AudioPresetSettings.RequestOptions)</textarea>
+                    <p class="text-xs text-text-secondary mt-1">One <span class="font-mono">key=value</span> per line → <span class="font-mono">--request-option</span>.</p>
+                </div>
+                <div>
+                    <label for="audio-load-options" class="block text-sm font-medium text-text-secondary mb-1">Load options</label>
+                    <textarea id="audio-load-options" name="ViewModel.EngineSettings[@AudioPresetSettings.LoadOptions]" rows="4" placeholder="key=value" class="@inpCls font-mono text-sm">@Audio(AudioPresetSettings.LoadOptions)</textarea>
+                    <p class="text-xs text-text-secondary mt-1">One <span class="font-mono">key=value</span> per line → <span class="font-mono">--load-option</span>.</p>
+                </div>
+            </div>
+
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div>
+                    <label for="audio-extra" class="block text-sm font-medium text-text-secondary mb-1">Extra arguments</label>
+                    <textarea id="audio-extra" name="ViewModel.EngineSettings[@AudioPresetSettings.ExtraArgs]" rows="3" placeholder="--min-free-memory-mb 2048" class="@inpCls font-mono text-sm">@Audio(AudioPresetSettings.ExtraArgs)</textarea>
+                    <p class="text-xs text-text-secondary mt-1">One token per line; router-owned flags are rejected.</p>
+                </div>
+                <div>
+                    <label for="audio-env" class="block text-sm font-medium text-text-secondary mb-1">Environment</label>
+                    <textarea id="audio-env" name="ViewModel.EngineSettings[@AudioPresetSettings.Environment]" rows="3" placeholder="NAME=value" class="@inpCls font-mono text-sm">@Audio(AudioPresetSettings.Environment)</textarea>
                 </div>
             </div>
         </div>

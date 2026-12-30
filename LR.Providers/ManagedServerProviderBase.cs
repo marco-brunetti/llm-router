@@ -1697,6 +1697,12 @@ public abstract class ManagedServerProviderBase : IBackendProvider, IWrapperDiag
         return request;
     }
 
+    /// <summary>The shared backend HTTP client, for engine-specific raw/binary/multipart/SSE requests.</summary>
+    protected HttpClient BackendHttpClient => _httpClient;
+
+    /// <summary>Base URL of the running backend, for engine-specific raw requests (nullable before start).</summary>
+    protected string? BackendBaseUrl => ServerUrl;
+
     /// <summary>
     /// Sends <paramref name="method"/> <paramref name="path"/> (with an optional JSON body) to the
     /// running server and returns the status and response body, whatever the status — for

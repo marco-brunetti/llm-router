@@ -200,3 +200,6 @@ textarea:focus-visible, summary:focus-visible, [tabindex]:focus-visible {
     .border-tint-magenta { border-color: color-mix(in srgb, var(--neon-magenta) 55%, transparent); }
     .ring-tint-cyan { box-shadow: 0 0 0 1px color-mix(in srgb, var(--neon-cyan) 40%, transparent); }
 }
+
+/* Native media controls follow the active dark theme. */
+html.dark audio, html.dark video { color-scheme: dark; }

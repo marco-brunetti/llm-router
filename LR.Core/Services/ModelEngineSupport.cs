@@ -32,6 +32,8 @@ public static class ModelEngineSupport
         var type = ModelKindClassifier.Classify(model);
         if (type is ModelType.Image or ModelType.ImageComponent)
             return [ServerEngine.StableDiffusionCpp];
+        if (type == ModelType.Audio)
+            return [ServerEngine.AudioCpp];
         if (type == ModelType.Chat && IsStrataModel(model))
             return [ServerEngine.LlamaCpp, ServerEngine.Strata];
         return [ServerEngine.LlamaCpp];

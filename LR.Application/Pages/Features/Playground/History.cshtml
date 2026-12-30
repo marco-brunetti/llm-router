@@ -227,6 +227,12 @@
                                         <div class="space-y-3">
                                             <dl class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1">
                                                 <dt class="text-text-secondary">Server</dt><dd>@(r.ServerName ?? "—") @(r.Engine is null ? "" : $"({r.Engine})")</dd>
+                                                <dt class="text-text-secondary">Mode</dt><dd>@(r.Modality ?? "chat")@(r.Task is null ? "" : $" · {r.Task}")</dd>
+                                                @if (!string.IsNullOrEmpty(r.MediaId))
+                                                {
+                                                    <dt class="text-text-secondary">Output</dt>
+                                                    <dd><a class="text-neon-cyan hover:underline" href="/api/playground/media/@r.MediaId" target="_blank" rel="noopener">Download @(r.MediaMime ?? "media")</a>@(r.MediaDurationMs is > 0 ? $" ({r.MediaDurationMs / 1000:F1} s)" : "")</dd>
+                                                }
                                                 <dt class="text-text-secondary">Model file</dt><dd class="font-mono break-all">@(r.ModelFile ?? "—")</dd>
                                                 <dt class="text-text-secondary">Prompt time</dt><dd class="font-mono">@Ms(r.PromptMs)</dd>
                                                 <dt class="text-text-secondary">Generation time</dt><dd class="font-mono">@Ms(r.GenerationMs)</dd>

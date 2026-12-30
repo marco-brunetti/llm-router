@@ -32,6 +32,8 @@ public enum ModelType
     Projector = 5,
     /// <summary>A diffusion model's VAE, text encoder, TAESD or LoRA.</summary>
     ImageComponent = 6,
+    /// <summary>An audio.cpp GGUF package (music, TTS, ASR, voice conversion, separation, ...).</summary>
+    Audio = 7,
 }
 
 /// <summary>The Models page's filter tabs: each <see cref="ModelType"/> files under one.</summary>
@@ -41,6 +43,7 @@ public enum ModelTypeCategory
     Embedding,
     Decision,
     Image,
+    Audio,
 }
 
 /// <summary>
@@ -86,6 +89,10 @@ public static class ModelKindClassifier
         if (!string.IsNullOrWhiteSpace(model.DecisionType))
             return ModelType.Decision;
 
+        // audio.cpp packages identify themselves with general.architecture = "audiocpp".
+        if (string.Equals(model.Architecture, "audiocpp", StringComparison.OrdinalIgnoreCase))
+            return ModelType.Audio;
+
         // llama.cpp only loads GGUF, so any other weights file is stable-diffusion.cpp's; a GGUF
         // is when its architecture is a diffusion one (city96's converter).
         var isDiffusion = DiffusionExtensions.Contains(Path.GetExtension(fileName))
@@ -118,6 +125,7 @@ public static class ModelKindClassifier
         ModelType.Embedding or ModelType.Reranker => ModelTypeCategory.Embedding,
         ModelType.Decision => ModelTypeCategory.Decision,
         ModelType.Image or ModelType.ImageComponent => ModelTypeCategory.Image,
+        ModelType.Audio => ModelTypeCategory.Audio,
         _ => ModelTypeCategory.Chat,
     };
 
@@ -136,6 +144,7 @@ public static class ModelKindClassifier
         ModelType.Decision => "Decision",
         ModelType.Image => "Image",
         ModelType.Projector => "Projector",
+        ModelType.Audio => "Audio",
         _ => "Component",
     };
 
@@ -159,6 +168,7 @@ public static class ModelKindClassifier
         ModelTypeCategory.Chat => "Chat",
         ModelTypeCategory.Embedding => "Embedding & Rerank",
         ModelTypeCategory.Decision => "Decision",
+        ModelTypeCategory.Audio => "Audio",
         _ => "Image",
     };
 
