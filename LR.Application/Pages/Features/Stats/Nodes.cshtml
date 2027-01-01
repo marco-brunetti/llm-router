@@ -18,8 +18,8 @@
     </div>
 
     <!-- Time Range Selector -->
-    <div class="flex gap-2 mb-6">
-        @foreach (var range in new[] { "1h", "6h", "24h", "7d" })
+    <div class="flex flex-wrap gap-2 mb-6">
+        @foreach (var range in new[] { "5m", "10m", "30m", "1h", "6h", "24h", "7d" })
         {
             var activeClass = range == "24h"
                 ? "bg-neon-cyan/20 text-neon-cyan border-neon-cyan shadow-neon-cyan"
@@ -101,11 +101,20 @@
         Chart.defaults.plugins.tooltip.borderWidth = 1;
 
         const timeRanges = {
+            '5m': { minutes: 5 },
+            '10m': { minutes: 10 },
+            '30m': { minutes: 30 },
             '1h': { hours: 1 },
             '6h': { hours: 6 },
             '24h': { hours: 24 },
             '7d': { hours: 168 }
         };
+
+        function timeRangeMs(range) {
+            return range.minutes !== undefined
+                ? range.minutes * 60 * 1000
+                : range.hours * 60 * 60 * 1000;
+        }
 
         let activeRange = document.querySelector('.node-time-btn[aria-pressed="true"]')?.dataset.range
             || document.querySelector('.node-time-btn')?.dataset.range
@@ -183,7 +192,7 @@
             if (rangeKey === '7d') {
                 return d.toLocaleString('en-GB', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false });
             }
-            if (rangeKey === '1h') {
+            if (rangeKey === '5m' || rangeKey === '10m' || rangeKey === '30m' || rangeKey === '1h') {
                 return d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false });
             }
             return d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', hour12: false });
@@ -288,7 +297,10 @@
         window.__nodeCharts = nodeCharts;
 
         function buildChartModel(data) {
-            const bucketSizeMs = Math.max(1, Number(data && data.bucketSeconds) || 60) * 1000;
+            // Short windows return raw 5 s samples with a computed bucketSeconds down to 1 s.
+            // A 6 s minimum keeps consecutive samples in adjacent buckets so a single missed
+            // bucket really means missing data instead of an artificial null gap.
+            const bucketSizeMs = Math.max(6, Number(data && data.bucketSeconds) || 60) * 1000;
             const nodes = Array.isArray(data && data.nodes) ? data.nodes : [];
             const fromDate = parseTime(data && data.from);
             const toDate = parseTime(data && data.to);
@@ -542,7 +554,7 @@
             const range = timeRanges[rangeKey] ? rangeKey : '24h';
             activeRange = range;
             const to = new Date();
-            const from = new Date(to.getTime() - timeRanges[range].hours * 60 * 60 * 1000);
+            const from = new Date(to.getTime() - timeRangeMs(timeRanges[range]));
             const params = new URLSearchParams({ from: from.toISOString(), to: to.toISOString() });
 
             if (inFlightController) {

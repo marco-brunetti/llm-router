@@ -19,8 +19,8 @@
     </div>
 
     <!-- Time Range Selector -->
-    <div class="flex gap-2 mb-6">
-        @foreach (var range in new[] { "1h", "6h", "24h", "7d" })
+    <div class="flex flex-wrap gap-2 mb-6">
+        @foreach (var range in new[] { "5m", "10m", "30m", "1h", "6h", "24h", "7d" })
         {
             var activeClass = range == "24h"
                 ? "bg-neon-cyan/20 text-neon-cyan border-neon-cyan shadow-neon-cyan"
@@ -111,11 +111,20 @@ Chart.defaults.plugins.tooltip.borderColor = cssVar('--neon-cyan') + '4d'; // ~3
 Chart.defaults.plugins.tooltip.borderWidth = 1;
 
 const timeRanges = {
+    '5m': { minutes: 5 },
+    '10m': { minutes: 10 },
+    '30m': { minutes: 30 },
     '1h': { hours: 1 },
     '6h': { hours: 6 },
     '24h': { hours: 24 },
     '7d': { hours: 168 }
 };
+
+function timeRangeMs(range) {
+    return range.minutes !== undefined
+        ? range.minutes * 60 * 1000
+        : range.hours * 60 * 60 * 1000;
+}
 
 let charts = {};
 
@@ -140,8 +149,8 @@ const chartColorsAlpha = chartColors.map(c => {
 });
 
 function getFromTimestamp(rangeKey) {
-    const range = timeRanges[rangeKey];
-    return new Date(Date.now() - range.hours * 60 * 60 * 1000).toISOString();
+    const range = timeRanges[rangeKey] || timeRanges['24h'];
+    return new Date(Date.now() - timeRangeMs(range)).toISOString();
 }
 
 async function loadPromptThroughput(rangeKey = '24h') {
