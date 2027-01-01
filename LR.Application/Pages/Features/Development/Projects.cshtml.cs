@@ -27,6 +27,7 @@ public sealed class ProjectsModel : DevelopmentPageModel
     public JsonObject? Selected { get; private set; }
     public JsonObject? Effective { get; private set; }
     public List<(string Field, string Value, string Source)> EffectiveRows { get; private set; } = [];
+    public List<(string Value, string Label)> TargetOptions { get; private set; } = [];
 
     [BindProperty(SupportsGet = true)] public string? ProjectId { get; set; }
     [BindProperty(SupportsGet = true)] public string? Search { get; set; }
@@ -37,6 +38,9 @@ public sealed class ProjectsModel : DevelopmentPageModel
     [BindProperty] public string? ImplementationPreset { get; set; }
     [BindProperty] public string? FastPreset { get; set; }
     [BindProperty] public string? ReviewPreset { get; set; }
+    [BindProperty] public string? ImplementationTarget { get; set; }
+    [BindProperty] public string? FastTarget { get; set; }
+    [BindProperty] public string? ReviewTarget { get; set; }
     [BindProperty] public string? Integration { get; set; }
     [BindProperty] public string? MaxAttempts { get; set; }
     [BindProperty] public string? TaskDeadlineSeconds { get; set; }
@@ -62,6 +66,30 @@ public sealed class ProjectsModel : DevelopmentPageModel
     {
         var settings = await GetSettingsAsync();
         FeatureEnabled = settings.Enabled;
+        try
+        {
+            var settingsResp = await _service.GetSettingsResponseAsync(_connections.IsAgentOnline, HttpContext.RequestAborted);
+            TargetOptions = [];
+            var selectors = settingsResp.Selectors;
+            if (selectors["presets"] is JsonArray presets)
+            {
+                foreach (var p in presets.OfType<JsonObject>())
+                {
+                    var name = p["name"]?.GetValue<string>();
+                    if (!string.IsNullOrWhiteSpace(name)) TargetOptions.Add(("local:" + name, "local:" + name));
+                }
+            }
+            if (selectors["externalTargets"] is JsonArray ext)
+            {
+                foreach (var t in ext.OfType<JsonObject>())
+                {
+                    var alias = t["alias"]?.GetValue<string>();
+                    if (!string.IsNullOrWhiteSpace(alias))
+                        TargetOptions.Add(("external:" + alias, $"external:{alias} ({t["provider"]?.GetValue<string>()}/{t["model"]?.GetValue<string>()})" + (t["enabled"]?.GetValue<bool>() == true ? "" : " (disabled)")));
+                }
+            }
+        }
+        catch { TargetOptions = []; }
         var admin = new DevelopmentPrincipal(true, null, null, "dashboard");
         if (FeatureEnabled)
         {
@@ -104,6 +132,15 @@ public sealed class ProjectsModel : DevelopmentPageModel
         ImplementationPreset = o["implementationPreset"]?.GetValue<string?>();
         FastPreset = o["fastPreset"]?.GetValue<string?>();
         ReviewPreset = o["reviewPreset"]?.GetValue<string?>();
+        ImplementationTarget = o["implementationTarget"]?.GetValue<string?>();
+        if (string.IsNullOrWhiteSpace(ImplementationTarget) && !string.IsNullOrWhiteSpace(ImplementationPreset))
+            ImplementationTarget = "local:" + ImplementationPreset;
+        FastTarget = o["fastTarget"]?.GetValue<string?>();
+        if (string.IsNullOrWhiteSpace(FastTarget) && !string.IsNullOrWhiteSpace(FastPreset))
+            FastTarget = "local:" + FastPreset;
+        ReviewTarget = o["reviewTarget"]?.GetValue<string?>();
+        if (string.IsNullOrWhiteSpace(ReviewTarget) && !string.IsNullOrWhiteSpace(ReviewPreset))
+            ReviewTarget = "local:" + ReviewPreset;
         Integration = o["integration"]?.GetValue<string?>();
         MaxAttempts = o["maxAttempts"]?.ToJsonString();
         TaskDeadlineSeconds = o["taskDeadlineSeconds"]?.ToJsonString();
@@ -132,9 +169,30 @@ public sealed class ProjectsModel : DevelopmentPageModel
         }
         AddString("mode", Mode);
         AddString("quality", Quality);
-        AddString("implementationPreset", ImplementationPreset);
-        AddString("fastPreset", FastPreset);
-        AddString("reviewPreset", ReviewPreset);
+        static string? LocalPresetFromTarget(string? target)
+        {
+            if (string.IsNullOrWhiteSpace(target)) return null;
+            var t = target.Trim();
+            return t.StartsWith("local:", StringComparison.Ordinal) ? t[6..] : null;
+        }
+        var implTargetValue = string.IsNullOrWhiteSpace(ImplementationTarget) ? null : ImplementationTarget!.Trim();
+        var fastTargetValue = string.IsNullOrWhiteSpace(FastTarget) ? null : FastTarget!.Trim();
+        var reviewTargetValue = string.IsNullOrWhiteSpace(ReviewTarget) ? null : ReviewTarget!.Trim();
+        if (implTargetValue is not null || fastTargetValue is not null || reviewTargetValue is not null)
+        {
+            AddString("implementationTarget", implTargetValue);
+            AddString("fastTarget", fastTargetValue);
+            AddString("reviewTarget", reviewTargetValue);
+            AddString("implementationPreset", LocalPresetFromTarget(implTargetValue));
+            AddString("fastPreset", LocalPresetFromTarget(fastTargetValue));
+            AddString("reviewPreset", LocalPresetFromTarget(reviewTargetValue));
+        }
+        else
+        {
+            AddString("implementationPreset", ImplementationPreset);
+            AddString("fastPreset", FastPreset);
+            AddString("reviewPreset", ReviewPreset);
+        }
         AddString("integration", Integration);
         AddInt("maxAttempts", MaxAttempts);
         AddInt("taskDeadlineSeconds", TaskDeadlineSeconds);

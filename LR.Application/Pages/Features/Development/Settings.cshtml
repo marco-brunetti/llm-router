@@ -8,7 +8,7 @@
     <div class="flex flex-wrap items-end justify-between gap-3">
         <div>
             <h1 class="text-3xl font-bold text-neon-cyan">Guided Development</h1>
-            <p class="text-sm text-text-secondary mt-1">Phase 1 · Teacher-led. The feature is off by default; normal sessions remain unguided until explicitly activated.</p>
+            <p class="text-sm text-text-secondary mt-1">Phase 1.5 · Teacher-led with typed local/external student targets and usage &amp; savings history. The feature is off by default; normal sessions remain unguided until explicitly activated.</p>
         </div>
         <span class="text-xs px-2 py-1 rounded border @(Model.Settings["enabled"]?.GetValue<bool>() == true ? "border-neon-green text-neon-green" : "border-gray-700/50 text-text-secondary")">
             @(Model.Settings["enabled"]?.GetValue<bool>() == true ? "Enabled" : "Disabled")
@@ -25,6 +25,7 @@
     }
 
     <form method="post" hx-boost="false" class="space-y-6">
+        <input type="hidden" name="FormVersion" value="2" />
         <section class="bg-cyber-card rounded-xl border border-gray-700/30 p-6 space-y-4">
             <h2 class="text-lg font-semibold text-neon-cyan">Feature &amp; defaults</h2>
             <label class="flex items-center gap-3 text-sm">
@@ -49,39 +50,68 @@
                         }
                     </select>
                 </div>
+                @{
+                    string NormTarget(string? target, string? preset) =>
+                        !string.IsNullOrWhiteSpace(target) ? target! : (!string.IsNullOrWhiteSpace(preset) ? "local:" + preset : "");
+                    var curImplTarget = NormTarget(Model.ImplementationTarget, Model.ImplementationPreset);
+                    var curFastTarget = NormTarget(Model.FastTarget, Model.FastPreset);
+                    var curReviewTarget = NormTarget(Model.ReviewTarget, Model.ReviewPreset);
+                }
                 <div>
-                    <label class="block text-text-secondary mb-1" for="ImplementationPreset">Implementation preset (Basalt preferred)</label>
-                    <select id="ImplementationPreset" name="ImplementationPreset" class="w-full rounded-lg px-3 py-2 bg-cyber-surface border border-gray-600">
+                    <label class="block text-text-secondary mb-1" for="ImplementationTarget">Implementation target (local preset or authorized external alias)</label>
+                    <select id="ImplementationTarget" name="ImplementationTarget" class="w-full rounded-lg px-3 py-2 bg-cyber-surface border border-gray-600">
                         <option value="">— select required —</option>
                         @foreach (var p in Model.Presets)
                         {
                             var name = p["name"]?.GetValue<string>() ?? "";
                             var avail = p["available"]?.GetValue<bool>() == true;
                             var reason = p["unavailableReason"]?.GetValue<string>();
-                            <option value="@name" selected="@(Model.ImplementationPreset == name)">@name @(avail ? "" : $"(unavailable: {reason})")</option>
+                            var value = "local:" + name;
+                            <option value="@value" selected="@(curImplTarget == value)">@value @(avail ? "" : $"(unavailable: {reason})")</option>
+                        }
+                        @foreach (var t in Model.ExternalTargets)
+                        {
+                            var alias = t["alias"]?.GetValue<string>() ?? "";
+                            var value = "external:" + alias;
+                            var enabled = t["enabled"]?.GetValue<bool>() == true;
+                            <option value="@value" selected="@(curImplTarget == value)">@value · @(t["provider"]?.GetValue<string>())/@(t["model"]?.GetValue<string>()) @(enabled ? "" : "(disabled)")</option>
                         }
                     </select>
-                    <p class="text-xs text-text-secondary mt-1">No silent substitution: an unavailable or missing preset blocks worker execution.</p>
+                    <p class="text-xs text-text-secondary mt-1">No silent substitution: an unavailable, disabled, unconsented or missing target blocks worker execution. External targets require explicit host registration and are off by default.</p>
                 </div>
                 <div>
-                    <label class="block text-text-secondary mb-1" for="FastPreset">Fast role preset (blank = inherit implementation)</label>
-                    <select id="FastPreset" name="FastPreset" class="w-full rounded-lg px-3 py-2 bg-cyber-surface border border-gray-600">
-                        <option value="">— inherit implementation preset —</option>
+                    <label class="block text-text-secondary mb-1" for="FastTarget">Fast role target (blank = inherit implementation)</label>
+                    <select id="FastTarget" name="FastTarget" class="w-full rounded-lg px-3 py-2 bg-cyber-surface border border-gray-600">
+                        <option value="">— inherit implementation target —</option>
                         @foreach (var p in Model.Presets)
                         {
                             var name = p["name"]?.GetValue<string>() ?? "";
-                            <option value="@name" selected="@(Model.FastPreset == name)">@name</option>
+                            var value = "local:" + name;
+                            <option value="@value" selected="@(curFastTarget == value)">@value</option>
+                        }
+                        @foreach (var t in Model.ExternalTargets)
+                        {
+                            var alias = t["alias"]?.GetValue<string>() ?? "";
+                            var value = "external:" + alias;
+                            <option value="@value" selected="@(curFastTarget == value)">@value · @(t["provider"]?.GetValue<string>())/@(t["model"]?.GetValue<string>())</option>
                         }
                     </select>
                 </div>
                 <div>
-                    <label class="block text-text-secondary mb-1" for="ReviewPreset">Review role preset (blank = inherit implementation)</label>
-                    <select id="ReviewPreset" name="ReviewPreset" class="w-full rounded-lg px-3 py-2 bg-cyber-surface border border-gray-600">
-                        <option value="">— inherit implementation preset —</option>
+                    <label class="block text-text-secondary mb-1" for="ReviewTarget">Review role target (blank = inherit implementation)</label>
+                    <select id="ReviewTarget" name="ReviewTarget" class="w-full rounded-lg px-3 py-2 bg-cyber-surface border border-gray-600">
+                        <option value="">— inherit implementation target —</option>
                         @foreach (var p in Model.Presets)
                         {
                             var name = p["name"]?.GetValue<string>() ?? "";
-                            <option value="@name" selected="@(Model.ReviewPreset == name)">@name</option>
+                            var value = "local:" + name;
+                            <option value="@value" selected="@(curReviewTarget == value)">@value</option>
+                        }
+                        @foreach (var t in Model.ExternalTargets)
+                        {
+                            var alias = t["alias"]?.GetValue<string>() ?? "";
+                            var value = "external:" + alias;
+                            <option value="@value" selected="@(curReviewTarget == value)">@value · @(t["provider"]?.GetValue<string>())/@(t["model"]?.GetValue<string>())</option>
                         }
                     </select>
                 </div>
@@ -93,6 +123,54 @@
                     </select>
                 </div>
             </div>
+        </section>
+
+        <section class="bg-cyber-card rounded-xl border border-gray-700/30 p-6 space-y-4">
+            <h2 class="text-lg font-semibold text-neon-cyan">External student targets &amp; disclosure</h2>
+            <label class="flex items-center gap-3 text-sm">
+                <input type="checkbox" name="ExternalEnabled" value="true" checked="@Model.ExternalEnabled" />
+                <span>Allow external student targets on this router (off by default; also requires the host switch, host registration and explicit local operator consent per project/provider/model/read scope)</span>
+            </label>
+            <p class="text-xs text-text-secondary">External targets run the same isolated OpenCode worker through the host-side HTTPS adapter and relay. Endpoints, TLS settings and secret references stay in the local host registry (mode 600) and are never shown here. If prompts leave the machine: prompts, approved file-scope filenames/source, tool outputs and diagnostics are disclosed; secrets and out-of-scope files stay excluded. External runs do not load or switch local models. Register targets locally with <code>python3 scripts/guided.py targets register ...</code> and grant consent with <code>consent grant --yes</code>.</p>
+            <div class="overflow-x-auto">
+                <table class="w-full text-xs">
+                    <thead><tr class="text-left text-text-secondary"><th>Alias</th><th>Provider</th><th>Model</th><th>Enabled</th><th>Limits (requests / bytes / elapsed / retries)</th><th>Disclosure</th></tr></thead>
+                    <tbody>
+                        @foreach (var t in Model.ExternalTargets)
+                        {
+                            var limits = t["limits"] as System.Text.Json.Nodes.JsonObject;
+                            var disclosure = t["disclosure"] as System.Text.Json.Nodes.JsonObject;
+                            <tr class="border-t border-gray-700/20">
+                                <td class="font-mono py-1">@(t["alias"]?.GetValue<string>())</td>
+                                <td class="py-1">@(t["provider"]?.GetValue<string>())</td>
+                                <td class="py-1">@(t["model"]?.GetValue<string>())</td>
+                                <td class="py-1">@(t["enabled"]?.GetValue<bool>() == true ? "yes" : "no")</td>
+                                <td class="font-mono py-1">@(limits?["maxRequestsPerRun"]?.GetValue<int>()) / @(limits?["maxRequestBytes"]?.GetValue<int>()) / @(limits?["maxElapsedSeconds"]?.GetValue<int>())s / @(limits?["maxRetries"]?.GetValue<int>())</td>
+                                <td class="py-1">@(disclosure?["summary"]?.GetValue<string>() ?? "Prompts, approved file scope filenames/source, tool outputs and diagnostics leave the machine.")</td>
+                            </tr>
+                        }
+                        @if (Model.ExternalTargets.Count == 0)
+                        {
+                            <tr><td colspan="6" class="py-3 text-text-secondary">No external targets registered on this router. Local-only use needs no provider credentials.</td></tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        </section>
+
+        <section class="bg-cyber-card rounded-xl border border-gray-700/30 p-6 space-y-4">
+            <h2 class="text-lg font-semibold text-neon-cyan">Usage &amp; savings history</h2>
+            <label class="flex items-center gap-3 text-sm">
+                <input type="checkbox" name="UsageHistoryEnabled" value="true" checked="@Model.UsageHistoryEnabled" />
+                <span>Record durable per-attempt usage history (opt out to stop creating new records; existing history remains until deleted or cleaned up)</span>
+            </label>
+            <div class="grid grid-cols-1 md:grid-cols-3 gap-4 text-sm">
+                <div>
+                    <label class="block text-text-secondary mb-1" for="UsageHistoryRetentionDays">Usage history retention (days, 0 = keep until manual deletion)</label>
+                    <input id="UsageHistoryRetentionDays" name="UsageHistoryRetentionDays" type="number" min="0" max="3650" value="@Model.UsageHistoryRetentionDays" class="w-full rounded-lg px-3 py-2 bg-cyber-surface border border-gray-600" />
+                </div>
+            </div>
+            <p class="text-xs text-text-secondary">Usage history retention is independent of local artifact GC. Usage records contain only opaque IDs and token counts (no prompts, code, paths or secrets). Teacher usage is manually entered or imported as validated counters and labelled user-reported. Synthetic test records are excluded from real totals. See <a class="text-neon-cyan underline" href="/Features/Development/Usage">Usage &amp; Savings</a>.</p>
         </section>
 
         <section class="bg-cyber-card rounded-xl border border-gray-700/30 p-6 space-y-4">
@@ -158,7 +236,7 @@
                 <input type="checkbox" name="AllowLanAdmin" value="true" checked="@Model.AllowLanAdmin" />
                 <span>Allow LAN administration (still requires authentication and Host/Origin validation; loopback is the default)</span>
             </label>
-            <p class="text-xs text-text-secondary">Tokens are reported from worker events when the provider supplies them; they are not a hard cap. Native teacher usage is unknown unless supplied by the client.</p>
+            <p class="text-xs text-text-secondary">Tokens are reported from worker events or external provider usage when supplied; they are not a hard cap. Teacher usage is user-reported or imported; missing teacher data leaves local history usable and savings unavailable.</p>
             <div class="flex gap-3">
                 <button type="submit" name="action" value="save" class="px-4 py-2 rounded-lg bg-neon-cyan/10 text-neon-cyan border border-neon-cyan/30 hover:bg-neon-cyan/20 text-sm font-medium">Save settings</button>
                 <button type="submit" name="action" value="reset" class="px-4 py-2 rounded-lg border border-gray-600 text-text-secondary hover:text-red-400 text-sm">Reset to defaults</button>

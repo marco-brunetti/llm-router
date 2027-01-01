@@ -605,6 +605,8 @@ app.MapBenchmarkEndpoints();
 
 // Guided Development control API (authenticated local admin + scoped bridge credentials)
 app.MapDevelopmentEndpoints();
+app.MapDevelopmentTargetEndpoints();
+app.MapDevelopmentUsageEndpoints();
 
 // Map stats API endpoints (Razor Pages return JSON via JsonResult)
 // These are accessible at /api/stats/* routes

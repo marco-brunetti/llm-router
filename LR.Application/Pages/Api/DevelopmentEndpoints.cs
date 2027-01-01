@@ -245,7 +245,7 @@ public static class DevelopmentEndpoints
         return app;
     }
 
-    private static async Task<DevelopmentPrincipal?> AuthAsync(HttpContext http, DevelopmentService svc, CancellationToken ct)
+    public static async Task<DevelopmentPrincipal?> AuthAsync(HttpContext http, DevelopmentService svc, CancellationToken ct)
     {
         return await svc.AuthenticateAsync(http.Request.Headers.Authorization.FirstOrDefault(), ct);
     }

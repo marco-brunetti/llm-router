@@ -14,6 +14,9 @@ public class DevelopmentSettings
     [Key]
     public int Id { get; set; } = 1;
 
+    [MaxLength(64)]
+    public string RouterId { get; set; } = string.Empty;
+
     public bool Enabled { get; set; }
 
     [MaxLength(64)]
@@ -30,6 +33,24 @@ public class DevelopmentSettings
 
     [MaxLength(256)]
     public string? ReviewPreset { get; set; }
+
+    [MaxLength(320)]
+    public string? ImplementationTarget { get; set; }
+
+    [MaxLength(320)]
+    public string? FastTarget { get; set; }
+
+    [MaxLength(320)]
+    public string? ReviewTarget { get; set; }
+
+    /// <summary>External student targets are off by default; local-only use needs no credentials.</summary>
+    public bool ExternalEnabled { get; set; }
+
+    /// <summary>Usage history collection is enabled by default; opt out to stop new records.</summary>
+    public bool UsageHistoryEnabled { get; set; } = true;
+
+    /// <summary>0 = keep until manual deletion. Independent of local artifact retention.</summary>
+    public int UsageHistoryRetentionDays { get; set; } = 365;
 
     [MaxLength(64)]
     public string Integration { get; set; } = "review-before-apply";
@@ -232,6 +253,28 @@ public class DevelopmentTaskAttempt
 
     [MaxLength(256)]
     public string? WorkerPreset { get; set; }
+
+    [MaxLength(32)]
+    public string? AttemptRole { get; set; }
+
+    [MaxLength(32)]
+    public string? TargetKind { get; set; }
+
+    [MaxLength(128)]
+    public string? TargetAlias { get; set; }
+
+    [MaxLength(64)]
+    public string? Provider { get; set; }
+
+    [MaxLength(256)]
+    public string? Model { get; set; }
+
+    public string? TargetSnapshotJson { get; set; }
+
+    public Guid? UsageRecordId { get; set; }
+
+    /// <summary>True for synthetic/test runs; kept separate from real usage history totals.</summary>
+    public bool Synthetic { get; set; }
 
     public bool? ProcessSuccess { get; set; }
 

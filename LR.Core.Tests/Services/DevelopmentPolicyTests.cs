@@ -82,4 +82,61 @@ public class DevelopmentPolicyTests
         var mode = Assert.Throws<DevelopmentApiException>(() => DevelopmentPolicy.ValidateGlobalUpdate(Obj("{\"defaultMode\":\"router-led\"}")));
         Assert.Equal("mode_unavailable", mode.Code);
     }
+
+    [Fact]
+    public void ValidateOverrides_TypedTargetsAcceptCanonicalAliasesAndRejectUnsafeValues()
+    {
+        var ok = DevelopmentPolicy.ValidateOverrides(Obj("{\"implementationTarget\":\"local:basalt-Agent-Venus-35B-A3B-NVFP4\",\"fastTarget\":\"external:fake-deepseek\",\"reviewTarget\":\"other-alias\"}"), "task");
+        Assert.Equal("local:basalt-Agent-Venus-35B-A3B-NVFP4", ok["implementationTarget"]!.GetValue<string>());
+        Assert.Equal("external:fake-deepseek", ok["fastTarget"]!.GetValue<string>());
+        Assert.Equal("other-alias", ok["reviewTarget"]!.GetValue<string>());
+        foreach (var bad in new[] { "https://evil.example/v1", "cmd:rm", "key:secret", "/etc/passwd", "..", "has space", "local:", "external:" })
+        {
+            var ex = Assert.Throws<DevelopmentApiException>(() => DevelopmentPolicy.ValidateOverrides(new JsonObject { ["implementationTarget"] = bad }, "task"));
+            Assert.Equal("invalid_target", ex.Code);
+        }
+    }
+
+    [Fact]
+    public void Resolve_LegacyPresetsMigrateToLocalTargetsAndInheritRoles()
+    {
+        var policy = DevelopmentPolicy.Resolve(Obj("{\"implementationPreset\":\"basalt-A\",\"fastPreset\":\"basalt-B\"}"), null, null, null, true, new HashSet<string> { "basalt-A", "basalt-B" });
+        Assert.Equal("local:basalt-A", policy["implementationTarget"]!.GetValue<string>());
+        Assert.Equal("local:basalt-B", policy["fastTarget"]!.GetValue<string>());
+        Assert.Equal("local:basalt-A", policy["reviewTarget"]!.GetValue<string>());
+        Assert.Equal("basalt-A", policy["implementationPreset"]!.GetValue<string>());
+        Assert.Equal("local", policy["targets"]!["implementation"]!["kind"]!.GetValue<string>());
+        Assert.False(policy["targets"]!["implementation"]!["disclosure"]!["leavesMachine"]!.GetValue<bool>());
+        Assert.Equal("implementationPreset", policy["sources"]!["reviewTarget"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public void Resolve_ExternalTargetsRequireBothSwitchAndRegistrationWithLimitsAndDisclosure()
+    {
+        var targets = new Dictionary<string, JsonObject>
+        {
+            ["fake"] = Obj("{\"alias\":\"fake\",\"provider\":\"fakedeepseek\",\"model\":\"deepseek-v4.1-flash\",\"enabled\":true,\"limits\":{\"maxRequestsPerRun\":4,\"maxOutputTokens\":1024},\"disclosure\":{\"items\":[\"prompts\"],\"summary\":\"Prompts leave.\"}}"),
+            ["off"] = Obj("{\"alias\":\"off\",\"provider\":\"p\",\"model\":\"m\",\"enabled\":false}")
+        };
+        var presets = new HashSet<string> { "basalt-A" };
+        var disabled = Assert.Throws<DevelopmentApiException>(() => DevelopmentPolicy.Resolve(Obj("{\"implementationPreset\":\"basalt-A\",\"implementationTarget\":\"external:fake\"}"), null, null, null, true, presets, null, false, targets, false));
+        Assert.Equal("external_disabled", disabled.Code);
+        var missing = Assert.Throws<DevelopmentApiException>(() => DevelopmentPolicy.Resolve(Obj("{\"implementationPreset\":\"basalt-A\",\"implementationTarget\":\"external:nope\"}"), null, null, null, true, presets, null, false, targets, true));
+        Assert.Equal("external_target_not_registered", missing.Code);
+        var off = Assert.Throws<DevelopmentApiException>(() => DevelopmentPolicy.Resolve(Obj("{\"implementationPreset\":\"basalt-A\",\"implementationTarget\":\"external:off\"}"), null, null, null, true, presets, null, false, targets, true));
+        Assert.Equal("external_target_disabled", off.Code);
+        var policy = DevelopmentPolicy.Resolve(Obj("{\"implementationPreset\":\"basalt-A\",\"implementationTarget\":\"external:fake\"}"), null, Obj("{\"fastTarget\":\"local:basalt-A\"}"), null, true, presets, null, false, targets, true);
+        var impl = policy["targets"]!["implementation"]!;
+        Assert.Equal("external:fake", impl["target"]!.GetValue<string>());
+        Assert.Equal("external", impl["kind"]!.GetValue<string>());
+        Assert.Equal("fakedeepseek", impl["provider"]!.GetValue<string>());
+        Assert.Equal("deepseek-v4.1-flash", impl["model"]!.GetValue<string>());
+        Assert.Equal(4, impl["limits"]!["maxRequestsPerRun"]!.GetValue<int>());
+        Assert.True(impl["consentRequired"]!.GetValue<bool>());
+        Assert.True(impl["disclosure"]!["leavesMachine"]!.GetValue<bool>());
+        Assert.Equal("external:fake", policy["reviewTarget"]!.GetValue<string>());
+        Assert.Equal("local:basalt-A", policy["fastTarget"]!.GetValue<string>());
+        Assert.Null(policy["implementationPreset"]);
+        Assert.Equal("session", policy["targets"]!["fast"]!["source"]!.GetValue<string>());
+    }
 }

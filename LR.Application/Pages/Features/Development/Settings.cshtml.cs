@@ -26,6 +26,7 @@ public sealed class SettingsModel : DevelopmentPageModel
     public JsonObject Selectors { get; private set; } = new();
     public JsonObject Effective { get; private set; } = new();
     public List<JsonObject> Presets { get; private set; } = [];
+    public List<JsonObject> ExternalTargets { get; private set; } = [];
     public List<(string Field, string Value, string Source)> EffectiveRows { get; private set; } = [];
 
     [BindProperty] public bool EnableFeature { get; set; }
@@ -34,6 +35,12 @@ public sealed class SettingsModel : DevelopmentPageModel
     [BindProperty] public string? ImplementationPreset { get; set; }
     [BindProperty] public string? FastPreset { get; set; }
     [BindProperty] public string? ReviewPreset { get; set; }
+    [BindProperty] public string? ImplementationTarget { get; set; }
+    [BindProperty] public string? FastTarget { get; set; }
+    [BindProperty] public string? ReviewTarget { get; set; }
+    [BindProperty] public bool ExternalEnabled { get; set; }
+    [BindProperty] public bool UsageHistoryEnabled { get; set; } = true;
+    [BindProperty] public int UsageHistoryRetentionDays { get; set; } = 365;
     [BindProperty] public string Integration { get; set; } = "review-before-apply";
     [BindProperty] public int MaxAttempts { get; set; } = 3;
     [BindProperty] public int TaskDeadlineSeconds { get; set; } = 1800;
@@ -65,6 +72,7 @@ public sealed class SettingsModel : DevelopmentPageModel
         Selectors = response.Selectors;
         Effective = response.EffectiveGlobal;
         Presets = (Selectors["presets"] as JsonArray)?.OfType<JsonObject>().ToList() ?? [];
+        ExternalTargets = (Selectors["externalTargets"] as JsonArray)?.OfType<JsonObject>().ToList() ?? [];
         EffectiveRows = [];
         if (Effective["sources"] is JsonObject sources)
         {
@@ -86,6 +94,18 @@ public sealed class SettingsModel : DevelopmentPageModel
         ImplementationPreset = Settings["implementationPreset"]?.GetValue<string?>();
         FastPreset = Settings["fastPreset"]?.GetValue<string?>();
         ReviewPreset = Settings["reviewPreset"]?.GetValue<string?>();
+        ImplementationTarget = Settings["implementationTarget"]?.GetValue<string?>();
+        if (string.IsNullOrWhiteSpace(ImplementationTarget) && !string.IsNullOrWhiteSpace(ImplementationPreset))
+            ImplementationTarget = "local:" + ImplementationPreset;
+        FastTarget = Settings["fastTarget"]?.GetValue<string?>();
+        if (string.IsNullOrWhiteSpace(FastTarget) && !string.IsNullOrWhiteSpace(FastPreset))
+            FastTarget = "local:" + FastPreset;
+        ReviewTarget = Settings["reviewTarget"]?.GetValue<string?>();
+        if (string.IsNullOrWhiteSpace(ReviewTarget) && !string.IsNullOrWhiteSpace(ReviewPreset))
+            ReviewTarget = "local:" + ReviewPreset;
+        ExternalEnabled = Settings["externalEnabled"]?.GetValue<bool>() ?? false;
+        UsageHistoryEnabled = Settings["usageHistoryEnabled"]?.GetValue<bool>() ?? true;
+        UsageHistoryRetentionDays = Settings["usageHistoryRetentionDays"]?.GetValue<int>() ?? 365;
         Integration = Settings["integration"]?.GetValue<string>() ?? "review-before-apply";
         MaxAttempts = Settings["maxAttempts"]?.GetValue<int>() ?? 3;
         TaskDeadlineSeconds = Settings["taskDeadlineSeconds"]?.GetValue<int>() ?? 1800;
@@ -135,14 +155,29 @@ public sealed class SettingsModel : DevelopmentPageModel
                 TempData["StatusMessage"] = "Settings reset to built-in defaults (feature disabled).";
                 return Redirect("/Features/Development/Settings");
             }
+            var formV2 = Request.Form["FormVersion"].FirstOrDefault() == "2";
+            if (formV2 && string.IsNullOrWhiteSpace(ImplementationTarget) && !string.IsNullOrWhiteSpace(ImplementationPreset))
+                ImplementationTarget = "local:" + ImplementationPreset.Trim();
+            static string? PresetFromTarget(string? target)
+            {
+                if (string.IsNullOrWhiteSpace(target)) return null;
+                var t = target.Trim();
+                return t.StartsWith("local:", StringComparison.Ordinal) ? t[6..] : null;
+            }
             var update = new JsonObject
             {
                 ["enabled"] = EnableFeature,
                 ["defaultMode"] = DefaultMode,
                 ["defaultQuality"] = DefaultQuality,
-                ["implementationPreset"] = string.IsNullOrWhiteSpace(ImplementationPreset) ? null : ImplementationPreset!.Trim(),
-                ["fastPreset"] = string.IsNullOrWhiteSpace(FastPreset) ? null : FastPreset!.Trim(),
-                ["reviewPreset"] = string.IsNullOrWhiteSpace(ReviewPreset) ? null : ReviewPreset!.Trim(),
+                ["implementationPreset"] = formV2
+                    ? (string.IsNullOrWhiteSpace(ImplementationTarget) ? (string.IsNullOrWhiteSpace(ImplementationPreset) ? null : ImplementationPreset!.Trim()) : PresetFromTarget(ImplementationTarget))
+                    : (string.IsNullOrWhiteSpace(ImplementationPreset) ? null : ImplementationPreset!.Trim()),
+                ["fastPreset"] = formV2
+                    ? PresetFromTarget(FastTarget)
+                    : (string.IsNullOrWhiteSpace(FastPreset) ? null : FastPreset!.Trim()),
+                ["reviewPreset"] = formV2
+                    ? PresetFromTarget(ReviewTarget)
+                    : (string.IsNullOrWhiteSpace(ReviewPreset) ? null : ReviewPreset!.Trim()),
                 ["integration"] = Integration,
                 ["maxAttempts"] = MaxAttempts,
                 ["taskDeadlineSeconds"] = TaskDeadlineSeconds,
@@ -156,6 +191,15 @@ public sealed class SettingsModel : DevelopmentPageModel
                 ["escalateRepeatedFailures"] = int.TryParse(EscalateRepeatedFailures, out var n) ? n : null,
                 ["expectedRevision"] = Revision
             };
+            if (formV2)
+            {
+                update["implementationTarget"] = string.IsNullOrWhiteSpace(ImplementationTarget) ? null : ImplementationTarget!.Trim();
+                update["fastTarget"] = string.IsNullOrWhiteSpace(FastTarget) ? null : FastTarget!.Trim();
+                update["reviewTarget"] = string.IsNullOrWhiteSpace(ReviewTarget) ? null : ReviewTarget!.Trim();
+                update["externalEnabled"] = ExternalEnabled;
+                update["usageHistoryEnabled"] = UsageHistoryEnabled;
+                update["usageHistoryRetentionDays"] = UsageHistoryRetentionDays;
+            }
             await _service.UpdateSettingsAsync(update, new DevelopmentPrincipal(true, null, null, "dashboard"), HttpContext.RequestAborted);
             TempData["StatusMessage"] = "Settings saved.";
             return Redirect("/Features/Development/Settings");

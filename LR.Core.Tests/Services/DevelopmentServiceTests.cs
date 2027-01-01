@@ -183,4 +183,88 @@ public class DevelopmentServiceTests : IDisposable
         Assert.Null(await _service.AuthenticateAsync("Bearer " + token2, default));
         Assert.NotNull(await _service.AuthenticateAsync("Bearer " + rotated["token"]!.GetValue<string>(), default));
     }
+
+    [Fact]
+    public async Task Phase15_SettingsTargetsUsageHistoryAndSanitizedExternalMetadata()
+    {
+        await SeedPresetsAsync();
+        var settings = await _service.GetSettingsAsync();
+        Assert.True(settings.UsageHistoryEnabled);
+        Assert.Equal(365, settings.UsageHistoryRetentionDays);
+        Assert.False(settings.ExternalEnabled);
+        // host-local fields are rejected by router metadata endpoint
+        var forbidden = await Assert.ThrowsAsync<DevelopmentApiException>(() => _service.RegisterExternalTargetAsync(Obj("{\"alias\":\"fake\",\"provider\":\"fakedeepseek\",\"model\":\"student\",\"secretRef\":\"env:KEY\"}"), _admin, default));
+        Assert.Equal("secret_not_allowed", forbidden.Code);
+        var badLimits = await Assert.ThrowsAsync<DevelopmentApiException>(() => _service.RegisterExternalTargetAsync(Obj("{\"alias\":\"fake\",\"provider\":\"fakedeepseek\",\"model\":\"student\",\"limits\":{\"maxRetries\":9}}"), _admin, default));
+        Assert.Equal("invalid_limits", badLimits.Code);
+        var reg = await _service.RegisterExternalTargetAsync(Obj("{\"alias\":\"fake\",\"provider\":\"fakedeepseek\",\"model\":\"student\",\"enabled\":true,\"limits\":{\"maxRequestsPerRun\":4,\"maxOutputTokens\":512},\"disclosure\":{\"items\":[\"prompts\"],\"summary\":\"Prompts leave.\"}}"), _admin, default);
+        Assert.Equal("fake", reg["target"]!["alias"]!.GetValue<string>());
+        Assert.Equal(4, reg["target"]!["limits"]!["maxRequestsPerRun"]!.GetValue<int>());
+        // selecting external while switch off is rejected; enabling switch allows it
+        var blocked = await Assert.ThrowsAsync<DevelopmentApiException>(() => _service.UpdateSettingsAsync(Obj($"{{\"implementationTarget\":\"external:fake\",\"expectedRevision\":{settings.Revision}}}"), _admin, default));
+        Assert.Equal("external_disabled", blocked.Code);
+        var saved = await _service.UpdateSettingsAsync(Obj($"{{\"enabled\":true,\"externalEnabled\":true,\"implementationTarget\":\"external:fake\",\"usageHistoryRetentionDays\":30,\"expectedRevision\":{settings.Revision}}}"), _admin, default);
+        Assert.True(saved["settings"]!["externalEnabled"]!.GetValue<bool>());
+        Assert.Equal(30, saved["settings"]!["usageHistoryRetentionDays"]!.GetValue<int>());
+        Assert.Equal("external:fake", saved["settings"]!["implementationTarget"]!.GetValue<string>());
+        var selectors = saved["selectors"]!;
+        Assert.Single(selectors["externalTargets"]!.AsArray());
+        // project policy resolves external target with limits/disclosure; no URLs or secrets exist in metadata
+        var policy = await _service.GetProjectEffectivePolicyAsync("p_external", null, _admin, default);
+        var target = policy["targets"]!["implementation"]!;
+        Assert.Equal("external:fake", target["target"]!.GetValue<string>());
+        Assert.Equal("fakedeepseek", target["provider"]!.GetValue<string>());
+        Assert.Equal(512, target["limits"]!["maxOutputTokens"]!.GetValue<int>());
+        Assert.True(target["disclosure"]!["leavesMachine"]!.GetValue<bool>());
+        Assert.True(target["consentRequired"]!.GetValue<bool>());
+        // disabling external switch succeeds even with the stored target unchanged
+        var disabled = await _service.UpdateSettingsAsync(Obj($"{{\"enabled\":true,\"externalEnabled\":false,\"implementationTarget\":\"external:fake\",\"expectedRevision\":{LongOf(saved["settings"]!["revision"])}}}"), _admin, default);
+        Assert.False(disabled["settings"]!["externalEnabled"]!.GetValue<bool>());
+        var blockedResolve = await Assert.ThrowsAsync<DevelopmentApiException>(() => _service.GetProjectEffectivePolicyAsync("p_external", null, _admin, default));
+        Assert.Equal("external_disabled", blockedResolve.Code);
+        // reset restores defaults (external off, usage history on/365)
+        var reset = await _service.ResetSettingsAsync(Obj($"{{\"expectedRevision\":{LongOf(disabled["settings"]!["revision"])}}}"), _admin, default);
+        Assert.True(reset["settings"]!["usageHistoryEnabled"]!.GetValue<bool>());
+        Assert.Equal(365, reset["settings"]!["usageHistoryRetentionDays"]!.GetValue<int>());
+        Assert.False(reset["settings"]!["externalEnabled"]!.GetValue<bool>());
+    }
+
+    [Fact]
+    public async Task Phase15_RecordAttemptUsageSummarySyntheticLegacyAndBackfill()
+    {
+        await SeedPresetsAsync();
+        await EnableAsync();
+        var sid = GuidOf((await _service.OpenSessionAsync(Obj("{\"projectId\":\"p_usage\",\"clientId\":\"teacher\"}"), _admin, default))["session"]!["id"]);
+        var tid = GuidOf((await _service.RegisterTaskAsync(Obj($"{{\"projectId\":\"p_usage\",\"sessionId\":\"{sid}\",\"kind\":\"implement\",\"objective\":\"Fix\",\"scope\":[\"inventory.py\"]}}"), null, _admin, null, default))["task"]!["id"]);
+        var usage = Obj("{\"source\":\"worker_events\",\"input\":100,\"output\":50,\"reasoning\":10,\"cacheRead\":20,\"cacheWrite\":5,\"total\":150}");
+        var att1 = await _service.RecordAttemptAsync(tid, Obj($"{{\"attemptNumber\":1,\"state\":\"completed\",\"processSuccess\":true,\"taskSuccess\":true,\"targetKind\":\"local\",\"targetAlias\":\"basalt-A\",\"provider\":\"local-gateway\",\"model\":\"basalt-A\",\"durationMs\":12,\"usage\":{usage.ToJsonString()}}}"), _admin, default);
+        Assert.True(att1["created"]!.GetValue<bool>());
+        Assert.True(att1["usageRecorded"]!.GetValue<bool>());
+        Assert.NotNull(att1["usageRecordId"]);
+        var summary = await _service.GetUsageSummaryAsync("p_usage", "all", null, null, null, null, null, null, null, false, _admin, default);
+        Assert.Equal(150, summary["totals"]!["localStudent"]!["total"]!.GetValue<long>());
+        Assert.Equal(1, summary["totals"]!["localStudent"]!["measuredAttempts"]!.GetValue<int>());
+        Assert.Equal(150, summary["totals"]!["localStudent"]!["total"]!.GetValue<long>());
+        Assert.Equal("UTC", summary["timezone"]!.GetValue<string>());
+        // synthetic attempt excluded from real totals and visible in synthetic block
+        var tid2 = GuidOf((await _service.RegisterTaskAsync(Obj($"{{\"projectId\":\"p_usage\",\"sessionId\":\"{sid}\",\"kind\":\"implement\",\"objective\":\"Fix2\",\"scope\":[\"inventory.py\"]}}"), null, _admin, null, default))["task"]!["id"]);
+        await _service.RecordAttemptAsync(tid2, Obj($"{{\"attemptNumber\":1,\"state\":\"completed\",\"synthetic\":true,\"usage\":{{\"source\":\"worker_events\",\"input\":1000,\"output\":1000,\"total\":2000}}}}"), _admin, default);
+        var s2 = await _service.GetUsageSummaryAsync("p_usage", "all", null, null, null, null, null, null, null, false, _admin, default);
+        Assert.Equal(150, s2["totals"]!["localStudent"]!["total"]!.GetValue<long>());
+        Assert.Equal(1, s2["synthetic"]!["usageRecords"]!.GetValue<int>());
+        Assert.Equal(2000, s2["synthetic"]!["localStudent"]!["total"]!.GetValue<long>());
+        // legacy task summary only -> backfill creates partial record excluded from verified totals, idempotently
+        var tid3 = GuidOf((await _service.RegisterTaskAsync(Obj($"{{\"projectId\":\"p_usage\",\"sessionId\":\"{sid}\",\"kind\":\"implement\",\"objective\":\"Legacy\",\"scope\":[\"inventory.py\"]}}"), null, _admin, null, default))["task"]!["id"]);
+        var task3 = await _context.DevelopmentTasks.FirstAsync(t => t.Id == tid3);
+        task3.UsageJson = "{\"source\":\"worker_events\",\"input\":300,\"output\":100,\"total\":400}";
+        await _context.SaveChangesAsync();
+        var bf = await _service.BackfillUsageAsync(new JsonObject { ["projectId"] = "p_usage" }, _admin, default);
+        Assert.Equal(1, bf["legacyPartial"]!.GetValue<int>());
+        var bf2 = await _service.BackfillUsageAsync(new JsonObject { ["projectId"] = "p_usage" }, _admin, default);
+        Assert.Equal(0, bf2["created"]!.GetValue<int>());
+        var s3 = await _service.GetUsageSummaryAsync("p_usage", "all", null, null, null, null, null, null, null, false, _admin, default);
+        Assert.Equal(150, s3["totals"]!["localStudent"]!["total"]!.GetValue<long>());
+        Assert.Equal(1, s3["totals"]!["unverified"]!["legacyPartial"]!.GetValue<int>());
+        Assert.Equal(400, s3["totals"]!["unverified"]!["legacyPartialTokens"]!.GetValue<long>());
+    }
 }

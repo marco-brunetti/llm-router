@@ -83,9 +83,41 @@
                                 }
                             </select>
                         </div>
-                        <div><label class="block text-text-secondary mb-1">Implementation preset</label><input name="ImplementationPreset" value="@Model.ImplementationPreset" class="w-full rounded-lg px-3 py-2 bg-cyber-surface border border-gray-600" /></div>
-                        <div><label class="block text-text-secondary mb-1">Fast preset</label><input name="FastPreset" value="@Model.FastPreset" class="w-full rounded-lg px-3 py-2 bg-cyber-surface border border-gray-600" /></div>
-                        <div><label class="block text-text-secondary mb-1">Review preset</label><input name="ReviewPreset" value="@Model.ReviewPreset" class="w-full rounded-lg px-3 py-2 bg-cyber-surface border border-gray-600" /></div>
+                        @{
+                            var implTarget = Model.ImplementationTarget;
+                            var fastTarget = Model.FastTarget;
+                            var reviewTarget = Model.ReviewTarget;
+                        }
+                        <div>
+                            <label class="block text-text-secondary mb-1">Implementation target override</label>
+                            <select name="ImplementationTarget" class="w-full rounded-lg px-3 py-2 bg-cyber-surface border border-gray-600">
+                                <option value="">— inherit —</option>
+                                @foreach (var opt in Model.TargetOptions)
+                                {
+                                    <option value="@opt.Value" selected="@(implTarget == opt.Value)">@opt.Label</option>
+                                }
+                            </select>
+                        </div>
+                        <div>
+                            <label class="block text-text-secondary mb-1">Fast target override</label>
+                            <select name="FastTarget" class="w-full rounded-lg px-3 py-2 bg-cyber-surface border border-gray-600">
+                                <option value="">— inherit —</option>
+                                @foreach (var opt in Model.TargetOptions)
+                                {
+                                    <option value="@opt.Value" selected="@(fastTarget == opt.Value)">@opt.Label</option>
+                                }
+                            </select>
+                        </div>
+                        <div>
+                            <label class="block text-text-secondary mb-1">Review target override</label>
+                            <select name="ReviewTarget" class="w-full rounded-lg px-3 py-2 bg-cyber-surface border border-gray-600">
+                                <option value="">— inherit —</option>
+                                @foreach (var opt in Model.TargetOptions)
+                                {
+                                    <option value="@opt.Value" selected="@(reviewTarget == opt.Value)">@opt.Label</option>
+                                }
+                            </select>
+                        </div>
                         <div>
                             <label class="block text-text-secondary mb-1">Integration</label>
                             <select name="Integration" class="w-full rounded-lg px-3 py-2 bg-cyber-surface border border-gray-600">

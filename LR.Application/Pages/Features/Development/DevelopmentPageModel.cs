@@ -37,6 +37,41 @@ public abstract class DevelopmentPageModel : PageModel
         PageAuth.SignOut(HttpContext);
         return Redirect("/Features/Development/Login");
     }
+
+    public string Num(System.Text.Json.Nodes.JsonNode? n)
+    {
+        if (n is null) return "—";
+        if (n is System.Text.Json.Nodes.JsonValue v)
+        {
+            if (v.TryGetValue<long>(out var l)) return l.ToString("N0", System.Globalization.CultureInfo.InvariantCulture);
+            if (v.TryGetValue<int>(out var i)) return ((long)i).ToString("N0", System.Globalization.CultureInfo.InvariantCulture);
+            if (v.TryGetValue<double>(out var d)) return d.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture);
+        }
+        var t = n.ToJsonString();
+        return t.Length > 80 ? t[..80] + "…" : t;
+    }
+
+    public string Str(System.Text.Json.Nodes.JsonNode? n)
+    {
+        if (n is null) return "—";
+        if (n is System.Text.Json.Nodes.JsonValue v && v.TryGetValue<string>(out var s)) return s;
+        var t = n.ToJsonString();
+        return t.Length > 120 ? t[..120] + "…" : t;
+    }
+
+    public bool IsTrue(System.Text.Json.Nodes.JsonNode? n) =>
+        n is System.Text.Json.Nodes.JsonValue v && v.TryGetValue<bool>(out var b) && b;
+
+    public long IntOf(System.Text.Json.Nodes.JsonNode? n)
+    {
+        if (n is System.Text.Json.Nodes.JsonValue v)
+        {
+            if (v.TryGetValue<long>(out var l)) return l;
+            if (v.TryGetValue<int>(out var i)) return i;
+            if (v.TryGetValue<double>(out var d)) return (long)d;
+        }
+        return 0;
+    }
 }
 
 public sealed class DevelopmentLoginModel : PageModel

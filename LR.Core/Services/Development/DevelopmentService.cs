@@ -15,7 +15,7 @@ namespace LR.Core.Services.Development;
 /// Durable Phase 1 Guided Development ledger, policy resolution, leases, credentials and task
 /// controls. Stores only sanitized summaries/metadata; artifacts stay on the local bridge.
 /// </summary>
-public sealed class DevelopmentService
+public sealed partial class DevelopmentService
 {
     private static readonly SemaphoreSlim LeaseGate = new(1, 1);
     private static readonly SemaphoreSlim TaskGate = new(1, 1);
@@ -94,8 +94,13 @@ public sealed class DevelopmentService
         var settings = await _db.DevelopmentSettings.FirstOrDefaultAsync(s => s.Id == 1, ct);
         if (settings is null)
         {
-            settings = new DevelopmentSettings { Id = 1 };
+            settings = new DevelopmentSettings { Id = 1, RouterId = Guid.NewGuid().ToString("N") };
             _db.DevelopmentSettings.Add(settings);
+            await _db.SaveChangesAsync(ct);
+        }
+        else if (string.IsNullOrWhiteSpace(settings.RouterId))
+        {
+            settings.RouterId = Guid.NewGuid().ToString("N");
             await _db.SaveChangesAsync(ct);
         }
         return settings;
@@ -111,6 +116,12 @@ public sealed class DevelopmentService
             ["implementationPreset"] = s.ImplementationPreset,
             ["fastPreset"] = s.FastPreset,
             ["reviewPreset"] = s.ReviewPreset,
+            ["implementationTarget"] = s.ImplementationTarget,
+            ["fastTarget"] = s.FastTarget,
+            ["reviewTarget"] = s.ReviewTarget,
+            ["externalEnabled"] = s.ExternalEnabled,
+            ["usageHistoryEnabled"] = s.UsageHistoryEnabled,
+            ["usageHistoryRetentionDays"] = s.UsageHistoryRetentionDays,
             ["integration"] = s.Integration,
             ["maxAttempts"] = s.MaxAttempts,
             ["taskDeadlineSeconds"] = s.TaskDeadlineSeconds,
@@ -167,8 +178,8 @@ public sealed class DevelopmentService
         var modes = new JsonArray
         {
             new JsonObject { ["id"] = "teacher-led", ["label"] = "Teacher-led", ["available"] = true, ["reason"] = null },
-            new JsonObject { ["id"] = "router-led", ["label"] = "Router-led", ["available"] = false, ["reason"] = "Unavailable in Phase 1; planned for Phase 2" },
-            new JsonObject { ["id"] = "local-led", ["label"] = "Local-led", ["available"] = false, ["reason"] = "Unavailable in Phase 1; planned for Phase 3" }
+            new JsonObject { ["id"] = "router-led", ["label"] = "Router-led", ["available"] = false, ["reason"] = "Unavailable in Phase 1.5; planned for Phase 2" },
+            new JsonObject { ["id"] = "local-led", ["label"] = "Local-led", ["available"] = false, ["reason"] = "Unavailable in Phase 1.5; planned for Phase 3" }
         };
         var qualities = new JsonArray();
         foreach (var q in DevelopmentPolicy.Qualities)
@@ -182,9 +193,13 @@ public sealed class DevelopmentService
         var presetsArr = new JsonArray();
         foreach (var row in rows)
             presetsArr.Add(row);
+        var settings = await GetSettingsAsync(ct);
+        var external = await ListExternalTargetsArrayAsync(ct);
         return new JsonObject
         {
             ["presets"] = presetsArr,
+            ["externalTargets"] = external,
+            ["externalEnabled"] = settings.ExternalEnabled,
             ["preferredPreset"] = "basalt-Agent-Venus-35B-A3B-NVFP4",
             ["modes"] = modes,
             ["qualities"] = qualities,
@@ -240,12 +255,13 @@ public sealed class DevelopmentService
         var s = await GetSettingsAsync(ct);
         var selectors = await GetSelectorsAsync(isAgentOnline, ct);
         var meta = await GetPresetMetadataAsync(isAgentOnline, ct);
+        var externalMap = await GetExternalTargetsMapAsync(ct);
         var layer = DevelopmentPolicy.GlobalSettingsToLayer(SettingsToJson(s));
         JsonObject? effective = null;
         try
         {
             var availableNames = meta.Keys.ToHashSet(StringComparer.Ordinal);
-            effective = DevelopmentPolicy.Resolve(layer, null, null, null, featureEnabled: true, availablePresets: availableNames, presetMetadata: BuildMetaForPolicy(meta, layer), requirePreset: false);
+            effective = DevelopmentPolicy.Resolve(layer, null, null, null, featureEnabled: true, availablePresets: availableNames, presetMetadata: BuildMetaForPolicy(meta, layer), requirePreset: false, externalTargets: externalMap, externalEnabled: s.ExternalEnabled);
         }
         catch (DevelopmentApiException ex)
         {
@@ -258,15 +274,24 @@ public sealed class DevelopmentService
     {
         JsonObject Lookup(string? name) =>
             name is not null && meta.TryGetValue(name, out var m) ? (JsonObject)m.DeepClone() : new JsonObject();
-        string? impl = layer["implementationPreset"]?.GetValue<string?>() ?? "basalt-Agent-Venus-35B-A3B-NVFP4";
-        string? fast = layer["fastPreset"]?.GetValue<string?>() ?? impl;
-        string? rev = layer["reviewPreset"]?.GetValue<string?>() ?? impl;
-        return new JsonObject
+        static string? FromTarget(string? target) =>
+            target is not null && target.StartsWith("local:", StringComparison.Ordinal) ? target[6..] : null;
+        string? impl = FromTarget(layer["implementationTarget"]?.GetValue<string?>())
+            ?? layer["implementationPreset"]?.GetValue<string?>() ?? "basalt-Agent-Venus-35B-A3B-NVFP4";
+        string? fast = FromTarget(layer["fastTarget"]?.GetValue<string?>())
+            ?? layer["fastPreset"]?.GetValue<string?>() ?? impl;
+        string? rev = FromTarget(layer["reviewTarget"]?.GetValue<string?>())
+            ?? layer["reviewPreset"]?.GetValue<string?>() ?? impl;
+        var result = new JsonObject
         {
             ["implementationPresetMeta"] = Lookup(impl),
             ["fastPresetMeta"] = Lookup(fast),
             ["reviewPresetMeta"] = Lookup(rev)
         };
+        foreach (var kv in meta)
+            if (!result.ContainsKey(kv.Key))
+                result[kv.Key] = kv.Value.DeepClone();
+        return result;
     }
 
     public async Task<JsonObject> UpdateSettingsAsync(JsonObject body, DevelopmentPrincipal auth, CancellationToken ct)
@@ -279,23 +304,53 @@ public sealed class DevelopmentService
         if (expectedRevision is { } exp && exp != s.Revision)
             throw new DevelopmentApiException(409, "stale_revision", $"settings revision is {s.Revision}, not {exp}");
 
-        // Validate selectors/presets before saving.
+        // Validate selectors/presets/targets before saving.
         var meta = await GetPresetMetadataAsync(null, ct);
+        var externalMap = await GetExternalTargetsMapAsync(ct);
         string? newImpl = s.ImplementationPreset;
         if (validated.TryGetPropertyValue("implementationPreset", out var implNode))
             newImpl = implNode?.GetValue<string?>();
+        string? newFast = s.FastPreset;
+        if (validated.TryGetPropertyValue("fastPreset", out var fastNode0))
+            newFast = fastNode0?.GetValue<string?>();
+        string? newReview = s.ReviewPreset;
+        if (validated.TryGetPropertyValue("reviewPreset", out var revNode0))
+            newReview = revNode0?.GetValue<string?>();
+        string? newImplTarget = s.ImplementationTarget;
+        if (validated.TryGetPropertyValue("implementationTarget", out var implTargetNode))
+            newImplTarget = implTargetNode?.GetValue<string?>();
+        string? newFastTarget = s.FastTarget;
+        if (validated.TryGetPropertyValue("fastTarget", out var fastTargetNode))
+            newFastTarget = fastTargetNode?.GetValue<string?>();
+        string? newReviewTarget = s.ReviewTarget;
+        if (validated.TryGetPropertyValue("reviewTarget", out var reviewTargetNode))
+            newReviewTarget = reviewTargetNode?.GetValue<string?>();
         bool newEnabled = validated.TryGetPropertyValue("enabled", out var enNode) && enNode is not null
             ? enNode.GetValue<bool>()
             : s.Enabled;
+        bool newExternalEnabled = validated.TryGetPropertyValue("externalEnabled", out var extNode) && extNode is not null
+            ? extNode.GetValue<bool>()
+            : s.ExternalEnabled;
         if (validated.TryGetPropertyValue("implementationPreset", out implNode) && newImpl is not null && !meta.ContainsKey(newImpl))
             throw new DevelopmentApiException(422, "preset_unavailable", $"implementation preset '{newImpl}' is not configured on this router");
-        if (validated.TryGetPropertyValue("fastPreset", out var fastNode) && fastNode is not null && !meta.ContainsKey(fastNode.GetValue<string>()))
-            throw new DevelopmentApiException(422, "preset_unavailable", $"fast preset '{fastNode.GetValue<string>()}' is not configured on this router");
-        if (validated.TryGetPropertyValue("reviewPreset", out var revNode) && revNode is not null && !meta.ContainsKey(revNode.GetValue<string>()))
-            throw new DevelopmentApiException(422, "preset_unavailable", $"review preset '{revNode.GetValue<string>()}' is not configured on this router");
-        if (newEnabled && string.IsNullOrWhiteSpace(newImpl))
-            throw new DevelopmentApiException(422, "implementation_preset_required", "select an implementation preset before enabling Guided Development");
-        if (newEnabled && !meta.ContainsKey(newImpl!))
+        if (validated.TryGetPropertyValue("fastPreset", out var fastNode) && newFast is not null && !meta.ContainsKey(newFast))
+            throw new DevelopmentApiException(422, "preset_unavailable", $"fast preset '{newFast}' is not configured on this router");
+        if (validated.TryGetPropertyValue("reviewPreset", out var revNode) && newReview is not null && !meta.ContainsKey(newReview))
+            throw new DevelopmentApiException(422, "preset_unavailable", $"review preset '{newReview}' is not configured on this router");
+        void ValidateChosenTarget(string field, string? oldValue, string? newValue)
+        {
+            if (!validated.ContainsKey(field) || string.IsNullOrWhiteSpace(newValue))
+                return;
+            if (string.Equals(oldValue ?? null, newValue, StringComparison.Ordinal))
+                return; // unchanged stored target must not block unrelated updates (e.g. disabling external)
+            ValidateTargetSetting(field, newValue, meta, externalMap, newExternalEnabled);
+        }
+        ValidateChosenTarget("implementationTarget", s.ImplementationTarget, newImplTarget);
+        ValidateChosenTarget("fastTarget", s.FastTarget, newFastTarget);
+        ValidateChosenTarget("reviewTarget", s.ReviewTarget, newReviewTarget);
+        if (newEnabled && string.IsNullOrWhiteSpace(newImpl) && string.IsNullOrWhiteSpace(newImplTarget))
+            throw new DevelopmentApiException(422, "implementation_preset_required", "select an implementation preset or target before enabling Guided Development");
+        if (newEnabled && !string.IsNullOrWhiteSpace(newImpl) && !meta.ContainsKey(newImpl!))
             throw new DevelopmentApiException(422, "preset_unavailable", $"implementation preset '{newImpl}' is not configured on this router");
 
         foreach (var kv in validated)
@@ -310,6 +365,12 @@ public sealed class DevelopmentService
                 case "implementationPreset": s.ImplementationPreset = val?.GetValue<string>(); break;
                 case "fastPreset": s.FastPreset = val?.GetValue<string>(); break;
                 case "reviewPreset": s.ReviewPreset = val?.GetValue<string>(); break;
+                case "implementationTarget": s.ImplementationTarget = val?.GetValue<string>(); break;
+                case "fastTarget": s.FastTarget = val?.GetValue<string>(); break;
+                case "reviewTarget": s.ReviewTarget = val?.GetValue<string>(); break;
+                case "externalEnabled": s.ExternalEnabled = val!.GetValue<bool>(); break;
+                case "usageHistoryEnabled": s.UsageHistoryEnabled = val!.GetValue<bool>(); break;
+                case "usageHistoryRetentionDays": s.UsageHistoryRetentionDays = val!.GetValue<int>(); break;
                 case "integration": s.Integration = val!.GetValue<string>(); break;
                 case "maxAttempts": s.MaxAttempts = val!.GetValue<int>(); break;
                 case "taskDeadlineSeconds": s.TaskDeadlineSeconds = val!.GetValue<int>(); break;
@@ -345,6 +406,12 @@ public sealed class DevelopmentService
         s.ImplementationPreset = fresh.ImplementationPreset;
         s.FastPreset = fresh.FastPreset;
         s.ReviewPreset = fresh.ReviewPreset;
+        s.ImplementationTarget = fresh.ImplementationTarget;
+        s.FastTarget = fresh.FastTarget;
+        s.ReviewTarget = fresh.ReviewTarget;
+        s.ExternalEnabled = fresh.ExternalEnabled;
+        s.UsageHistoryEnabled = fresh.UsageHistoryEnabled;
+        s.UsageHistoryRetentionDays = fresh.UsageHistoryRetentionDays;
         s.Integration = fresh.Integration;
         s.MaxAttempts = fresh.MaxAttempts;
         s.TaskDeadlineSeconds = fresh.TaskDeadlineSeconds;
@@ -513,6 +580,7 @@ public sealed class DevelopmentService
         var globalLayer = DevelopmentPolicy.GlobalSettingsToLayer(SettingsToJson(settings));
         var projectOverrides = DevelopmentJson.ParseObject(prefs?.OverridesJson);
         var meta = await GetPresetMetadataAsync(isAgentOnline, ct);
+        var externalMap = await GetExternalTargetsMapAsync(ct);
         var availableNames = meta.Keys.ToHashSet(StringComparer.Ordinal);
         var sessionObj = DevelopmentPolicy.ValidateOverrides(sessionOverrides, "session");
         var taskObj = DevelopmentPolicy.ValidateOverrides(taskOverrides, "task");
@@ -520,7 +588,7 @@ public sealed class DevelopmentService
         // Pre-check task overrides against the upper policy ceilings (task may tighten, not loosen).
         if (taskMustFitBaseLimits && taskObj.Count > 0)
         {
-            var basePolicy = DevelopmentPolicy.Resolve(globalLayer, projectOverrides, sessionObj, null, true, availableNames, BuildMetaForPolicy(meta, MergeLayers(globalLayer, projectOverrides, sessionObj, null)), requirePreset);
+            var basePolicy = DevelopmentPolicy.Resolve(globalLayer, projectOverrides, sessionObj, null, true, availableNames, BuildMetaForPolicy(meta, MergeLayers(globalLayer, projectOverrides, sessionObj, null)), requirePreset, externalMap, settings.ExternalEnabled);
             static int IntOf(JsonNode? n) => n is JsonValue v ? v.GetValue<int>() : 0;
             if (taskObj.ContainsKey("maxAttempts") && IntOf(taskObj["maxAttempts"]) > IntOf(basePolicy["maxAttempts"]))
                 throw new DevelopmentApiException(422, "attempt_ceiling_exceeded", $"requested maxAttempts {IntOf(taskObj["maxAttempts"])} exceeds effective policy cap {IntOf(basePolicy["maxAttempts"])}");
@@ -539,7 +607,9 @@ public sealed class DevelopmentService
             true,
             availableNames,
             BuildMetaForPolicy(meta, mergedLayer),
-            requirePreset);
+            requirePreset,
+            externalMap,
+            settings.ExternalEnabled);
         var requiredPreset = policy["implementationPreset"]?.GetValue<string>();
         if (!string.IsNullOrEmpty(requiredPreset) && !meta.ContainsKey(requiredPreset))
             throw new DevelopmentApiException(422, "preset_unavailable", $"implementation preset '{requiredPreset}' is not configured on this router");
@@ -653,7 +723,16 @@ public sealed class DevelopmentService
         if (!auth.CanAccessProject(session.ProjectId))
             throw new DevelopmentApiException(404, "session_not_found", "session not found");
         var policy = await ResolvePolicyAsync(session.ProjectId, DevelopmentJson.ParseObject(session.OverridesJson), null, isAgentOnline, ct, requirePreset: true);
-        return new JsonObject { ["session"] = SessionToJson(session), ["effectivePolicy"] = policy.Policy };
+        var sessionTasks = await _db.DevelopmentTasks.AsNoTracking().Where(t => t.SessionId == session.Id).ToListAsync(ct);
+        return new JsonObject
+        {
+            ["session"] = SessionToJson(session),
+            ["effectivePolicy"] = policy.Policy,
+            ["startingRevision"] = ComputeSessionStartingRevision(sessionTasks),
+            ["goalFingerprint"] = ComputeSessionGoalFingerprint(sessionTasks),
+            ["completionDate"] = (session.ClosedAt ?? session.CreatedAt).ToUniversalTime().ToString("O"),
+            ["timezone"] = "UTC"
+        };
     }
 
     public async Task<JsonObject> UpdateSessionAsync(Guid id, JsonObject body, DevelopmentPrincipal auth, Func<Guid, bool>? isAgentOnline, CancellationToken ct)
@@ -995,6 +1074,14 @@ public sealed class DevelopmentService
                 ["kind"] = a.Kind,
                 ["state"] = a.State,
                 ["workerPreset"] = a.WorkerPreset,
+                ["attemptRole"] = a.AttemptRole,
+                ["targetKind"] = a.TargetKind,
+                ["targetAlias"] = a.TargetAlias,
+                ["provider"] = a.Provider,
+                ["model"] = a.Model,
+                ["targetSnapshot"] = DevelopmentJson.ParseNode(a.TargetSnapshotJson),
+                ["usageRecordId"] = a.UsageRecordId,
+                ["synthetic"] = a.Synthetic,
                 ["processSuccess"] = a.ProcessSuccess,
                 ["taskSuccess"] = a.TaskSuccess,
                 ["exitCode"] = a.ExitCode,
@@ -1357,8 +1444,35 @@ public sealed class DevelopmentService
         }
         JsonObject? usage = body["usage"] as JsonObject;
         string? usageJson = usage is null ? null : (DevelopmentRedactor.SanitizeNode(usage) as JsonObject ?? new JsonObject()).ToJsonString();
+        bool synthetic = body["synthetic"] is JsonValue synV && synV.TryGetValue<bool>(out var synB) && synB;
         var workerPreset = body["workerPreset"]?.GetValue<string?>();
         if (workerPreset is not null && workerPreset.Length > 256) workerPreset = workerPreset[..256];
+        var attemptRole = body["attemptRole"]?.GetValue<string?>();
+        if (string.IsNullOrWhiteSpace(attemptRole))
+            attemptRole = task.Kind switch { "review" => "review", "inspect" => "fast", _ => "implementation" };
+        attemptRole = attemptRole.Trim().ToLowerInvariant();
+        if (attemptRole is not ("implementation" or "fast" or "review"))
+            throw new DevelopmentApiException(400, "invalid_attempt_role", "attemptRole must be implementation, fast, or review");
+        var targetKind = body["targetKind"]?.GetValue<string?>();
+        if (targetKind is not null)
+        {
+            targetKind = targetKind.Trim().ToLowerInvariant();
+            if (targetKind is not ("local" or "external"))
+                throw new DevelopmentApiException(400, "invalid_target_kind", "targetKind must be local or external");
+        }
+        var targetAlias = body["targetAlias"]?.GetValue<string?>();
+        if (targetAlias is not null && targetAlias.Length > 128) targetAlias = targetAlias[..128];
+        var provider = body["provider"]?.GetValue<string?>();
+        if (provider is not null && provider.Length > 64) provider = provider[..64];
+        var model = body["model"]?.GetValue<string?>();
+        if (model is not null && model.Length > 256) model = model[..256];
+        string? targetSnapshotJson = null;
+        if (body["targetSnapshot"] is JsonObject tsObj)
+        {
+            targetSnapshotJson = (DevelopmentRedactor.SanitizeNode(tsObj) as JsonObject ?? new JsonObject()).ToJsonString();
+            if (targetSnapshotJson.Length > 8192)
+                throw new DevelopmentApiException(413, "attempt_too_large", "targetSnapshot is too large");
+        }
 
         await TaskGate.WaitAsync(ct);
         try
@@ -1368,13 +1482,18 @@ public sealed class DevelopmentService
             {
                 // Idempotent replay when core outcome matches; conflicting duplicate is rejected.
                 if (existing.State == state && existing.FailureCode == failureCode && existing.DiffDigest == diffDigest)
+                {
+                    await EnsureUsageRecordForExistingAttemptAsync(task, existing, settings, ct);
                     return new JsonObject
                     {
                         ["attempt"] = AttemptToJson(existing),
                         ["taskRevision"] = task.Revision,
                         ["taskState"] = task.State,
-                        ["created"] = false
+                        ["created"] = false,
+                        ["usageRecordId"] = existing.UsageRecordId,
+                        ["usageRecorded"] = existing.UsageRecordId is not null
                     };
+                }
                 throw new DevelopmentApiException(409, "attempt_conflict", $"attempt {attemptNumber} already exists with a different outcome");
             }
             var maxAttempt = await _db.DevelopmentTaskAttempts.Where(a => a.TaskId == taskId).MaxAsync(a => (int?)a.AttemptNumber, ct) ?? 0;
@@ -1387,6 +1506,13 @@ public sealed class DevelopmentService
                 Kind = kind,
                 State = state,
                 WorkerPreset = workerPreset,
+                AttemptRole = attemptRole,
+                TargetKind = targetKind,
+                TargetAlias = targetAlias,
+                Provider = provider,
+                Model = model,
+                TargetSnapshotJson = targetSnapshotJson,
+                Synthetic = synthetic,
                 ProcessSuccess = processSuccess,
                 TaskSuccess = taskSuccess,
                 ExitCode = exitCode,
@@ -1405,6 +1531,15 @@ public sealed class DevelopmentService
                 CompletedAt = body["completedAt"] is JsonValue cav && cav.TryGetValue<string>(out var cast) && DateTimeOffset.TryParse(cast, out var cat) ? cat : DateTimeOffset.UtcNow,
                 CreatedAt = DateTimeOffset.UtcNow
             };
+            if (settings.UsageHistoryEnabled)
+            {
+                var usageRecord = BuildUsageRecord(
+                    settings.RouterId, task, attempt, usage, parseFailed: false, DateTimeOffset.UtcNow,
+                    provenance: "attempt_submission",
+                    dedupKey: UsageDedupKey(settings.RouterId, task.ProjectId, task.SessionId, task.Id, attemptNumber));
+                _db.DevelopmentUsageRecords.Add(usageRecord);
+                attempt.UsageRecordId = usageRecord.Id;
+            }
             _db.DevelopmentTaskAttempts.Add(attempt);
             task.AttemptCount = Math.Max(task.AttemptCount, attemptNumber);
             if (diffDigest is not null) task.DiffDigest = diffDigest;
@@ -1424,7 +1559,9 @@ public sealed class DevelopmentService
                 ["attempt"] = AttemptToJson(attempt),
                 ["taskRevision"] = task.Revision,
                 ["taskState"] = task.State,
-                ["created"] = true
+                ["created"] = true,
+                ["usageRecordId"] = attempt.UsageRecordId,
+                ["usageRecorded"] = attempt.UsageRecordId is not null
             };
         }
         finally
@@ -1441,6 +1578,14 @@ public sealed class DevelopmentService
         ["kind"] = a.Kind,
         ["state"] = a.State,
         ["workerPreset"] = a.WorkerPreset,
+        ["attemptRole"] = a.AttemptRole,
+        ["targetKind"] = a.TargetKind,
+        ["targetAlias"] = a.TargetAlias,
+        ["provider"] = a.Provider,
+        ["model"] = a.Model,
+        ["targetSnapshot"] = DevelopmentJson.ParseNode(a.TargetSnapshotJson),
+        ["usageRecordId"] = a.UsageRecordId,
+        ["synthetic"] = a.Synthetic,
         ["processSuccess"] = a.ProcessSuccess,
         ["taskSuccess"] = a.TaskSuccess,
         ["exitCode"] = a.ExitCode,

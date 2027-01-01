@@ -1,0 +1,531 @@
+@page
+@model LR.Application.Pages.Features.Development.UsageModel
+@using System.Text.Json.Nodes
+@{
+    ViewData["Title"] = "Guided Development · Usage & Savings";
+    ViewData["DevTab"] = "Usage";
+    var totals = Model.Summary["totals"] as JsonObject ?? new JsonObject();
+    var local = totals["localStudent"] as JsonObject ?? new JsonObject();
+    var external = totals["externalStudent"] as JsonObject ?? new JsonObject();
+    var teacher = totals["teacher"] as JsonObject ?? new JsonObject();
+    var unverified = totals["unverified"] as JsonObject ?? new JsonObject();
+    var savings = Model.Summary["savings"] as JsonObject ?? new JsonObject();
+    var coverage = savings["coverage"] as JsonObject ?? new JsonObject();
+    var cost = savings["cost"] as JsonObject ?? new JsonObject();
+    var synthetic = Model.Summary["synthetic"] as JsonObject ?? new JsonObject();
+    var range = Model.Summary["range"] as JsonObject ?? new JsonObject();
+    var trend = Model.Summary["trend"] as JsonArray ?? new JsonArray();
+    var projects = Model.Summary["projects"] as JsonArray ?? new JsonArray();
+    var comparisons = Model.Summary["comparisons"] as JsonArray ?? new JsonArray();
+    var sessions = Model.Sessions["sessions"] as JsonArray ?? new JsonArray();
+    var teacherRecords = Model.TeacherUsage["records"] as JsonArray ?? new JsonArray();
+    var baselines = Model.Baselines["baselines"] as JsonArray ?? new JsonArray();
+    var rates = Model.Rates["rates"] as JsonArray ?? new JsonArray();
+    string exportUrl(string fmt) => Url.Page("/Features/Development/Usage", "Export", new {
+        format = fmt, projectId = Model.ProjectId, range = Model.Range, from = Model.From, to = Model.To,
+        client = Model.Client, teacher = Model.Teacher, worker = Model.Worker, quality = Model.Quality, outcome = Model.Outcome
+    }) ?? "#";
+}
+<div class="max-w-7xl mx-auto px-4 py-2 space-y-6">
+    <div class="flex flex-wrap items-end justify-between gap-3">
+        <div>
+            <h1 class="text-3xl font-bold text-neon-cyan">Usage &amp; Savings</h1>
+            <p class="text-sm text-text-secondary mt-1">Opaque IDs and token counters only · times in UTC · local student, external student and user-reported teacher usage are shown separately. Savings are estimated teacher-token savings, never quota or money savings.</p>
+        </div>
+        <div class="flex gap-2 text-xs">
+            <a class="px-3 py-1 rounded border border-neon-cyan/30 text-neon-cyan" href="@exportUrl("json")">Export JSON</a>
+            <a class="px-3 py-1 rounded border border-neon-cyan/30 text-neon-cyan" href="@exportUrl("csv")">Export CSV</a>
+        </div>
+    </div>
+    <partial name="_DevNav" />
+    @if (!string.IsNullOrEmpty(Model.FlashMessage))
+    {
+        <div class="rounded-lg p-3 border border-neon-green/30 bg-neon-green/10 text-sm text-neon-green" role="status">@Model.FlashMessage</div>
+    }
+    @if (!string.IsNullOrEmpty(Model.ErrorMessage))
+    {
+        <div class="rounded-lg p-3 border border-red-500/30 bg-red-500/10 text-sm text-red-400" role="alert">@Model.ErrorMessage</div>
+    }
+    @if (Model.Summary["collectionEnabled"]?.GetValue<bool>() == false)
+    {
+        <div class="rounded-lg p-3 border border-amber-500/30 bg-amber-500/10 text-sm text-amber-300">Usage history collection is opted out: no new per-attempt records are being created. Existing history remains until deleted or cleaned up (retention: @Model.Num(Model.Summary["retentionDays"]) days; 0 = keep until manual deletion).</div>
+    }
+
+    <form method="get" class="bg-cyber-card rounded-xl border border-gray-700/30 p-4 space-y-3 text-sm">
+        <div class="grid grid-cols-1 md:grid-cols-4 lg:grid-cols-6 gap-3">
+            <div>
+                <label class="block text-text-secondary mb-1">Project ID</label>
+                <input name="ProjectId" value="@Model.ProjectId" placeholder="opaque project id" class="w-full rounded-lg px-3 py-2 bg-cyber-surface border border-gray-600" />
+            </div>
+            <div>
+                <label class="block text-text-secondary mb-1">Range (UTC)</label>
+                <select name="Range" class="w-full rounded-lg px-3 py-2 bg-cyber-surface border border-gray-600">
+                    @foreach (var r in new[] { "today", "7d", "30d", "all", "custom" })
+                    {
+                        <option value="@r" selected="@(Model.Range == r)">@r</option>
+                    }
+                </select>
+            </div>
+            <div>
+                <label class="block text-text-secondary mb-1">From (custom)</label>
+                <input name="From" value="@Model.From" placeholder="2027-01-01T00:00:00Z" class="w-full rounded-lg px-3 py-2 bg-cyber-surface border border-gray-600" />
+            </div>
+            <div>
+                <label class="block text-text-secondary mb-1">To (custom, exclusive)</label>
+                <input name="To" value="@Model.To" placeholder="2027-01-02T00:00:00Z" class="w-full rounded-lg px-3 py-2 bg-cyber-surface border border-gray-600" />
+            </div>
+            <div>
+                <label class="block text-text-secondary mb-1">Client</label>
+                <input name="Client" value="@Model.Client" placeholder="teacher/client filter" class="w-full rounded-lg px-3 py-2 bg-cyber-surface border border-gray-600" />
+            </div>
+            <div>
+                <label class="block text-text-secondary mb-1">Teacher</label>
+                <input name="Teacher" value="@Model.Teacher" placeholder="teacher model/client" class="w-full rounded-lg px-3 py-2 bg-cyber-surface border border-gray-600" />
+            </div>
+            <div>
+                <label class="block text-text-secondary mb-1">Worker preset/model</label>
+                <input name="Worker" value="@Model.Worker" placeholder="preset or external alias" class="w-full rounded-lg px-3 py-2 bg-cyber-surface border border-gray-600" />
+            </div>
+            <div>
+                <label class="block text-text-secondary mb-1">Quality</label>
+                <input name="Quality" value="@Model.Quality" placeholder="maximum/balanced/..." class="w-full rounded-lg px-3 py-2 bg-cyber-surface border border-gray-600" />
+            </div>
+            <div>
+                <label class="block text-text-secondary mb-1">Outcome</label>
+                <input name="Outcome" value="@Model.Outcome" placeholder="passed/failed/cancelled" class="w-full rounded-lg px-3 py-2 bg-cyber-surface border border-gray-600" />
+            </div>
+            <div class="flex items-end gap-2">
+                <button type="submit" class="px-4 py-2 rounded-lg bg-neon-cyan/10 text-neon-cyan border border-neon-cyan/30">Apply filters</button>
+                <a href="/Features/Development/Usage" class="px-3 py-2 rounded-lg border border-gray-600 text-text-secondary">Clear</a>
+            </div>
+        </div>
+        <p class="text-xs text-text-secondary">Range: @Model.Str(range["kind"]) · @Model.Str(range["from"]) → @Model.Str(range["to"]) · timezone @Model.Str(range["timezone"]) · attempts attributed to attempt end date; sessions to completion date.</p>
+    </form>
+
+    <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+        <section class="bg-cyber-card rounded-xl border border-gray-700/30 p-4">
+            <h2 class="text-sm font-semibold text-neon-cyan">Local student <span class="text-xs text-text-secondary">(measured local gateway)</span></h2>
+            <div class="text-2xl font-bold mt-2">@Model.Num(local["total"]) <span class="text-xs font-normal text-text-secondary">tokens</span></div>
+            <p class="text-xs text-text-secondary mt-1">input @Model.Num(local["input"]) · output @Model.Num(local["output"]) · reasoning @Model.Num(local["reasoning"]) · cache read @Model.Num(local["cacheRead"]) · cache write @Model.Num(local["cacheWrite"])</p>
+            <p class="text-xs text-text-secondary mt-1">@Model.Num(local["measuredAttempts"]) measured attempts of @Model.Num(local["attempts"]) recorded attempts. Not cloud tokens.</p>
+        </section>
+        <section class="bg-cyber-card rounded-xl border border-gray-700/30 p-4">
+            <h2 class="text-sm font-semibold text-neon-cyan">External student <span class="text-xs text-text-secondary">(measured provider trace)</span></h2>
+            <div class="text-2xl font-bold mt-2">@Model.Num(external["total"]) <span class="text-xs font-normal text-text-secondary">tokens</span></div>
+            <p class="text-xs text-text-secondary mt-1">input @Model.Num(external["input"]) · output @Model.Num(external["output"]) · reasoning @Model.Num(external["reasoning"]) · cache read @Model.Num(external["cacheRead"]) · cache write @Model.Num(external["cacheWrite"])</p>
+            <p class="text-xs text-text-secondary mt-1">@Model.Num(external["measuredAttempts"]) measured attempts of @Model.Num(external["attempts"]). Provider usage only; never added to worker counts.</p>
+        </section>
+        <section class="bg-cyber-card rounded-xl border border-gray-700/30 p-4">
+            <h2 class="text-sm font-semibold text-neon-cyan">Teacher <span class="text-xs px-1.5 py-0.5 rounded border border-amber-500/30 text-amber-300">user-reported</span></h2>
+            <div class="text-2xl font-bold mt-2">@Model.Num(teacher["total"]) <span class="text-xs font-normal text-text-secondary">tokens</span></div>
+            <p class="text-xs text-text-secondary mt-1">input @Model.Num(teacher["input"]) · output @Model.Num(teacher["output"]) · reasoning @Model.Num(teacher["reasoning"]) · cache read @Model.Num(teacher["cacheRead"]) · cache write @Model.Num(teacher["cacheWrite"])</p>
+            <p class="text-xs text-text-secondary mt-1">@Model.Num(teacher["sessionsWithUsage"]) sessions with usage · @Model.Num(teacher["incompleteSessions"]) incomplete · @Model.Num(teacher["sessionsMissing"]) missing · complete: @(Model.IsTrue(teacher["complete"]) ? "yes" : "no")</p>
+        </section>
+        <section class="bg-cyber-card rounded-xl border border-gray-700/30 p-4">
+            <h2 class="text-sm font-semibold text-neon-cyan">Estimated teacher savings</h2>
+            @if (Model.IntOf(Model.Summary["savings"]?["comparableSessions"]) > 0)
+            {
+                <div class="text-2xl font-bold mt-2">@Model.Num(savings["estimatedTeacherSavings"]) <span class="text-xs font-normal text-text-secondary">tokens saved (B − G)</span></div>
+                <p class="text-xs text-text-secondary mt-1">@Model.Num(savings["savingsPercent"])% · baseline @Model.Num(savings["baselineTeacherTokens"]) · guided teacher @Model.Num(savings["guidedTeacherTokens"])</p>
+            }
+            else
+            {
+                <div class="text-xl font-bold mt-2 text-amber-300">Savings unavailable</div>
+                <p class="text-xs text-text-secondary mt-1">No matched comparable session in range.</p>
+            }
+            <p class="text-xs text-text-secondary mt-1">Coverage: @Model.Str(coverage["label"])</p>
+            <p class="text-xs text-text-secondary mt-1">Net cloud token difference: @(savings["netCloudTokenDifference"] is null ? "unavailable (external usage incomplete or no match)" : Model.Num(savings["netCloudTokenDifference"])) @(savings["netCloudTokenDifference"] is null ? "" : "(positive = fewer cloud tokens; tokens only, not money)")</p>
+            <p class="text-xs text-text-secondary mt-1">Cost estimate: @Model.Str(cost["status"]) @(Model.Str(cost["currency"])) @(cost["netCloudCostDifference"] is null ? "—" : Model.Num(cost["netCloudCostDifference"])) @(cost["reason"] is null ? "" : $"({Model.Str(cost["reason"])})") · local operating costs excluded</p>
+        </section>
+    </div>
+
+    <section class="bg-cyber-card rounded-xl border border-gray-700/30 p-4 text-xs space-y-2">
+        <div class="flex flex-wrap gap-x-6 gap-y-1">
+            <span>Attempts: @Model.Num(totals["attempts"]) (@Model.Num(totals["measuredAttempts"]) measured)</span>
+            <span>Retries: @Model.Num(totals["retries"])</span>
+            <span>Elapsed: @Model.Num(totals["elapsedMs"]) ms</span>
+            <span>Partial: @Model.Num(unverified["partial"]) · Missing: @Model.Num(unverified["missing"]) · Malformed: @Model.Num(unverified["malformed"]) · Unavailable: @Model.Num(unverified["unavailable"]) · Legacy partial (excluded): @Model.Num(unverified["legacyPartial"])</span>
+            <span>Synthetic (excluded): @Model.Num(synthetic["usageRecords"]) records, local @Model.Num((synthetic["localStudent"] as JsonObject)?["total"]), external @Model.Num((synthetic["externalStudent"] as JsonObject)?["total"]), teacher @Model.Num((synthetic["teacher"] as JsonObject)?["total"]), comparisons @Model.Num(synthetic["comparisons"])</span>
+        </div>
+        @if (savings["unavailableReasons"] is JsonObject reasons && reasons.Count > 0)
+        {
+            <div>Unmatched session reasons: @foreach (var kv in reasons) { <span class="mr-3 font-mono">@kv.Key=@kv.Value?.ToJsonString()</span> }</div>
+        }
+        <div class="text-text-secondary">@Model.Str(savings["note"]) @Model.Str(cost["note"])</div>
+    </section>
+
+    <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <section class="bg-cyber-card rounded-xl border border-gray-700/30 p-4">
+            <h2 class="text-lg font-semibold text-neon-cyan mb-2">Daily trend (UTC)</h2>
+            <div class="overflow-x-auto max-h-80">
+                <table class="w-full text-xs">
+                    <thead><tr class="text-left text-text-secondary"><th>Date</th><th>Local tokens</th><th>External tokens</th><th>Teacher tokens</th><th>Attempts</th><th>Teacher sessions</th></tr></thead>
+                    <tbody>
+                        @foreach (var d in trend.OfType<JsonObject>())
+                        {
+                            <tr class="border-t border-gray-700/20"><td class="font-mono py-1">@Model.Str(d["date"])</td><td>@Model.Num(d["localTokens"])</td><td>@Model.Num(d["externalTokens"])</td><td>@Model.Num(d["teacherTokens"])</td><td>@Model.Num(d["attempts"])</td><td>@Model.Num(d["teacherSessions"])</td></tr>
+                        }
+                        @if (trend.Count == 0) { <tr><td colspan="6" class="py-3 text-text-secondary">No usage in range.</td></tr> }
+                    </tbody>
+                </table>
+            </div>
+        </section>
+        <section class="bg-cyber-card rounded-xl border border-gray-700/30 p-4">
+            <h2 class="text-lg font-semibold text-neon-cyan mb-2">Project history</h2>
+            <div class="overflow-x-auto max-h-80">
+                <table class="w-full text-xs">
+                    <thead><tr class="text-left text-text-secondary"><th>Project ID</th><th>Sessions</th><th>Local tokens</th><th>External tokens</th><th>Teacher tokens</th><th>Comparable</th><th>Savings</th></tr></thead>
+                    <tbody>
+                        @foreach (var p in projects.OfType<JsonObject>())
+                        {
+                            <tr class="border-t border-gray-700/20">
+                                <td class="font-mono py-1"><a class="text-neon-cyan hover:underline" href="/Features/Development/Usage?ProjectId=@Uri.EscapeDataString(Model.Str(p["projectId"]))&Range=@Uri.EscapeDataString(Model.Range)">@Model.Str(p["projectId"])</a></td>
+                                <td>@Model.Num(p["sessions"])</td>
+                                <td>@Model.Num((p["localStudent"] as JsonObject)?["total"])</td>
+                                <td>@Model.Num((p["externalStudent"] as JsonObject)?["total"])</td>
+                                <td>@Model.Num((p["teacher"] as JsonObject)?["total"])</td>
+                                <td>@Model.Num(p["comparableSessions"]) / @Model.Num(p["totalSessions"])</td>
+                                <td>@(p["estimatedTeacherSavings"] is null ? "—" : Model.Num(p["estimatedTeacherSavings"])) @(p["savingsPercent"] is null ? "" : $"({Model.Num(p["savingsPercent"])}%)")</td>
+                            </tr>
+                        }
+                        @if (projects.Count == 0) { <tr><td colspan="7" class="py-3 text-text-secondary">No project history in range.</td></tr> }
+                    </tbody>
+                </table>
+            </div>
+        </section>
+    </div>
+
+    <section class="bg-cyber-card rounded-xl border border-gray-700/30 p-4 space-y-3">
+        <div class="flex items-center justify-between">
+            <h2 class="text-lg font-semibold text-neon-cyan">Sessions → tasks → attempts drill-down</h2>
+            <span class="text-xs text-text-secondary">@Model.Num(Model.Sessions["total"]) sessions in range</span>
+        </div>
+        <div class="overflow-x-auto">
+            <table class="w-full text-xs">
+                <thead><tr class="text-left text-text-secondary"><th>Session ID</th><th>Project ID</th><th>State</th><th>Completion (UTC)</th><th>Attempts</th><th>Retries</th><th>Local</th><th>External</th><th>Teacher</th><th></th></tr></thead>
+                <tbody>
+                    @foreach (var s in sessions.OfType<JsonObject>())
+                    {
+                        var sid = Model.Str(s["sessionId"]);
+                        <tr class="border-t border-gray-700/20">
+                            <td class="font-mono py-1">@sid</td>
+                            <td class="font-mono">@Model.Str(s["projectId"])</td>
+                            <td>@Model.Str(s["state"])</td>
+                            <td>@Model.Str(s["completionDate"])</td>
+                            <td>@Model.Num(s["attempts"])</td>
+                            <td>@Model.Num(s["retries"])</td>
+                            <td>@Model.Num(s["localTotal"])</td>
+                            <td>@Model.Num(s["externalTotal"])</td>
+                            <td>@(s["teacherTotal"] is null ? "missing" : $"{Model.Num(s["teacherTotal"])} (user-reported, {(Model.IsTrue(s["teacherComplete"]) ? "complete" : "incomplete")})")</td>
+                            <td><a class="text-neon-cyan hover:underline" href="@Url.Page("/Features/Development/Usage", new { ProjectId = Model.ProjectId, Range = Model.Range, From = Model.From, To = Model.To, SessionId = sid })">Drill down</a></td>
+                        </tr>
+                    }
+                    @if (sessions.Count == 0) { <tr><td colspan="10" class="py-3 text-text-secondary">No guided sessions in range.</td></tr> }
+                </tbody>
+            </table>
+        </div>
+        <div class="flex gap-2 text-xs">
+            @if (Model.SessionOffset > 0)
+            {
+                <a class="px-3 py-1 rounded border border-gray-600" href="@Url.Page("/Features/Development/Usage", new { ProjectId = Model.ProjectId, Range = Model.Range, From = Model.From, To = Model.To, SessionOffset = Math.Max(0, Model.SessionOffset - Model.SessionLimit) })">Previous</a>
+            }
+            @if (Model.SessionOffset + Model.SessionLimit < Model.IntOf(Model.Sessions["total"]))
+            {
+                <a class="px-3 py-1 rounded border border-gray-600" href="@Url.Page("/Features/Development/Usage", new { ProjectId = Model.ProjectId, Range = Model.Range, From = Model.From, To = Model.To, SessionOffset = Model.SessionOffset + Model.SessionLimit })">Next</a>
+            }
+        </div>
+
+        @if (Model.Drilldown.Count > 0)
+        {
+            var ds = Model.Drilldown["session"] as JsonObject ?? new JsonObject();
+            <div class="border-t border-gray-700/30 pt-3 space-y-3">
+                <h3 class="text-sm font-semibold text-neon-cyan">Session @Model.Str(ds["sessionId"])</h3>
+                <p class="text-xs text-text-secondary">Project @Model.Str(ds["projectId"]) · client @Model.Str(ds["clientId"]) · state @Model.Str(ds["state"]) · open @Model.Str(ds["createdAt"]) · closed @Model.Str(ds["closedAt"]) · starting revision @Model.Str(Model.Drilldown["startingRevision"]) · goal fingerprint <span class="font-mono">@Model.Str(Model.Drilldown["goalFingerprint"])</span></p>
+                @foreach (var t in (Model.Drilldown["tasks"] as JsonArray ?? new JsonArray()).OfType<JsonObject>())
+                {
+                    <div class="rounded-lg border border-gray-700/30 p-3">
+                        <div class="text-xs flex flex-wrap gap-3"><span class="font-mono">task @Model.Str(t["taskId"])</span><span>parent @Model.Str(t["parentTaskId"])</span><span>kind @Model.Str(t["kind"])</span><span>state @Model.Str(t["state"])</span><span>quality @Model.Str(t["quality"])</span><span>mode @Model.Str(t["mode"])</span></div>
+                        <div class="overflow-x-auto mt-2">
+                            <table class="w-full text-xs">
+                                <thead><tr class="text-left text-text-secondary"><th>Attempt</th><th>Role</th><th>Target</th><th>Provider/Model</th><th>State/Outcome</th><th>Usage</th><th>Input</th><th>Output</th><th>Reasoning</th><th>Cache R/W</th><th>Total</th><th>Duration ms</th><th>Flags</th><th>Completed (UTC)</th></tr></thead>
+                                <tbody>
+                                    @foreach (var a in (t["attempts"] as JsonArray ?? new JsonArray()).OfType<JsonObject>())
+                                    {
+                                        <tr class="border-t border-gray-700/20">
+                                            <td>@Model.Num(a["attemptNumber"])</td>
+                                            <td>@Model.Str(a["attemptRole"])</td>
+                                            <td>@Model.Str(a["targetKind"]):@Model.Str(a["targetAlias"])</td>
+                                            <td>@Model.Str(a["provider"])/@Model.Str(a["model"])</td>
+                                            <td>@Model.Str(a["state"]) / @Model.Str(a["outcome"])</td>
+                                            <td>@Model.Str(a["usageStatus"]) (@Model.Str(a["usageSource"]))</td>
+                                            <td>@Model.Num(a["input"])</td>
+                                            <td>@Model.Num(a["output"])</td>
+                                            <td>@Model.Num(a["reasoning"])</td>
+                                            <td>@Model.Num(a["cacheRead"]) / @Model.Num(a["cacheWrite"])</td>
+                                            <td>@Model.Num(a["total"])</td>
+                                            <td>@Model.Num(a["durationMs"])</td>
+                                            <td>@(Model.IsTrue(a["synthetic"]) ? "synthetic " : "")@(Model.IsTrue(a["legacyPartial"]) ? "legacy-partial " : "")@(a["usageMappingVersion"]?.ToJsonString() == "1" ? "" : "mapping?")</td>
+                                            <td class="font-mono">@Model.Str(a["completedAt"])</td>
+                                        </tr>
+                                    }
+                                    @if (((t["attempts"] as JsonArray)?.Count ?? 0) == 0) { <tr><td colspan="14" class="py-2 text-text-secondary">No durable usage attempt record for this task.</td></tr> }
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                }
+                <div>
+                    <h4 class="text-xs font-semibold text-neon-cyan">Teacher usage records (session)</h4>
+                    <table class="w-full text-xs mt-1">
+                        <thead><tr class="text-left text-text-secondary"><th>ID</th><th>Client/Model</th><th>Kind/Seq</th><th>Window (UTC)</th><th>Completeness</th><th>Counters</th><th>Source/Import</th><th>Effective</th></tr></thead>
+                        <tbody>
+                            @foreach (var tu in (Model.Drilldown["teacherUsage"] as JsonArray ?? new JsonArray()).OfType<JsonObject>())
+                            {
+                                <tr class="border-t border-gray-700/20">
+                                    <td class="font-mono">@Model.Str(tu["id"])</td>
+                                    <td>@Model.Str(tu["teacherClient"])/@Model.Str(tu["teacherModel"])</td>
+                                    <td>@Model.Str(tu["measurementKind"])/@Model.Num(tu["sequence"])</td>
+                                    <td class="font-mono">@Model.Str(tu["windowStart"]) → @Model.Str(tu["windowEnd"])</td>
+                                    <td>@Model.Str(tu["completeness"])</td>
+                                    <td>@Model.Num(tu["input"]) + @Model.Num(tu["output"]) = @Model.Num(tu["total"]) (r @Model.Num(tu["reasoning"]), cr @Model.Num(tu["cacheRead"]), cw @Model.Num(tu["cacheWrite"]))</td>
+                                    <td>@Model.Str(tu["measurementSource"]) @Model.Str(tu["importId"])</td>
+                                    <td>@(Model.IsTrue(tu["effective"]) ? "yes" : "superseded")</td>
+                                </tr>
+                            }
+                            @if (((Model.Drilldown["teacherUsage"] as JsonArray)?.Count ?? 0) == 0) { <tr><td colspan="8" class="py-2 text-text-secondary">No teacher usage records for this session.</td></tr> }
+                        </tbody>
+                    </table>
+                </div>
+                <div>
+                    <h4 class="text-xs font-semibold text-neon-cyan">Comparisons (session)</h4>
+                    <table class="w-full text-xs mt-1">
+                        <thead><tr class="text-left text-text-secondary"><th>Comparison</th><th>Baseline</th><th>Status</th><th>B</th><th>G</th><th>Savings</th><th>%</th><th>Cost (net)</th><th>Quality</th></tr></thead>
+                        <tbody>
+                            @foreach (var c in (Model.Drilldown["comparisons"] as JsonArray ?? new JsonArray()).OfType<JsonObject>())
+                            {
+                                <tr class="border-t border-gray-700/20">
+                                    <td class="font-mono">@Model.Str(c["id"])</td>
+                                    <td class="font-mono">@Model.Str(c["baselineId"])</td>
+                                    <td>@Model.Str(c["status"]) @(c["reason"] is null ? "" : $"({Model.Str(c["reason"])})")</td>
+                                    <td>@Model.Num(c["baselineTokens"])</td>
+                                    <td>@Model.Num(c["guidedTeacherTokens"])</td>
+                                    <td>@Model.Num(c["estimatedTeacherSavings"])</td>
+                                    <td>@(c["savingsPercent"] is null ? "—" : Model.Num(c["savingsPercent"]))</td>
+                                    <td>@Model.Str((c["cost"] as JsonObject)?["status"]) @(c["cost"]?["netCloudCostDifference"] is null ? "" : Model.Num(c["cost"]?["netCloudCostDifference"]))</td>
+                                    <td>@Model.Str(c["qualityOutcome"])</td>
+                                </tr>
+                            }
+                            @if (((Model.Drilldown["comparisons"] as JsonArray)?.Count ?? 0) == 0) { <tr><td colspan="9" class="py-2 text-text-secondary">No comparisons linked for this session.</td></tr> }
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        }
+    </section>
+
+    <section class="bg-cyber-card rounded-xl border border-gray-700/30 p-4 space-y-2">
+        <h2 class="text-lg font-semibold text-neon-cyan">Recent comparisons</h2>
+        <div class="overflow-x-auto">
+            <table class="w-full text-xs">
+                <thead><tr class="text-left text-text-secondary"><th>Comparison</th><th>Project</th><th>Session</th><th>Baseline</th><th>Status/Reason</th><th>B</th><th>G</th><th>Estimated savings</th><th>%</th><th>Coverage/quality</th><th>External</th><th>Cost</th><th>Completed (UTC)</th></tr></thead>
+                <tbody>
+                    @foreach (var c in comparisons.OfType<JsonObject>())
+                    {
+                        var snap = c["snapshot"] as JsonObject ?? new JsonObject();
+                        var cmpCost = c["cost"] as JsonObject ?? new JsonObject();
+                        <tr class="border-t border-gray-700/20">
+                            <td class="font-mono">@Model.Str(c["id"])</td>
+                            <td class="font-mono">@Model.Str(c["projectId"])</td>
+                            <td class="font-mono"><a class="text-neon-cyan hover:underline" href="@Url.Page("/Features/Development/Usage", new { ProjectId = Model.Str(c["projectId"]), Range = Model.Range, From = Model.From, To = Model.To, SessionId = Model.Str(c["sessionId"]) })">@Model.Str(c["sessionId"])</a></td>
+                            <td class="font-mono">@Model.Str(c["baselineId"])</td>
+                            <td>@Model.Str(c["status"]) @(c["reason"] is null ? "" : $"({Model.Str(c["reason"])})")</td>
+                            <td>@Model.Num(c["baselineTokens"])</td>
+                            <td>@Model.Num(c["guidedTeacherTokens"])</td>
+                            <td>@Model.Num(c["estimatedTeacherSavings"])</td>
+                            <td>@(c["savingsPercent"] is null ? "—" : Model.Num(c["savingsPercent"]))</td>
+                            <td>@Model.Str(c["qualityOutcome"])</td>
+                            <td>@Model.Num((snap["externalStudent"] as JsonObject)?["total"])</td>
+                            <td>@Model.Str(cmpCost["status"]) @(cmpCost["netCloudCostDifference"] is null ? "" : Model.Num(cmpCost["netCloudCostDifference"])) @(cmpCost["reason"] is null ? "" : $"({Model.Str(cmpCost["reason"])})")</td>
+                            <td class="font-mono">@Model.Str(c["completedAt"])</td>
+                        </tr>
+                    }
+                    @if (comparisons.Count == 0) { <tr><td colspan="13" class="py-3 text-text-secondary">No linked comparisons in range. Create a baseline and link a completed session explicitly; comparisons are never run automatically.</td></tr> }
+                </tbody>
+            </table>
+        </div>
+    </section>
+
+    <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <section class="bg-cyber-card rounded-xl border border-gray-700/30 p-4 space-y-3">
+            <h2 class="text-lg font-semibold text-neon-cyan">Teacher usage (operator: manual entry / validated import)</h2>
+            <p class="text-xs text-text-secondary">Session-level teacher totals only; user-reported counters, never conversation text. Bind project, guided session, teacher client/model, measurement window, source and import ID. Corrections supersede the original; repeated cumulative snapshots deduplicate.</p>
+            <form method="post" class="space-y-2 text-xs">
+                <h3 class="font-semibold text-neon-cyan">Manual entry</h3>
+                <div class="grid grid-cols-2 md:grid-cols-4 gap-2">
+                    <input name="ProjectId" placeholder="projectId" class="rounded px-2 py-1 bg-cyber-surface border border-gray-600" />
+                    <input name="SessionId" placeholder="sessionId (UUID)" class="rounded px-2 py-1 bg-cyber-surface border border-gray-600" />
+                    <input name="TaskId" placeholder="taskId (optional)" class="rounded px-2 py-1 bg-cyber-surface border border-gray-600" />
+                    <select name="MeasurementKind" class="rounded px-2 py-1 bg-cyber-surface border border-gray-600"><option value="manual_total">manual_total</option><option value="cumulative_snapshot">cumulative_snapshot</option></select>
+                    <input name="TeacherClient" placeholder="teacher client" class="rounded px-2 py-1 bg-cyber-surface border border-gray-600" />
+                    <input name="TeacherModel" placeholder="teacher model" class="rounded px-2 py-1 bg-cyber-surface border border-gray-600" />
+                    <input name="Provider" placeholder="provider (optional)" class="rounded px-2 py-1 bg-cyber-surface border border-gray-600" />
+                    <input name="SeriesId" placeholder="seriesId (snapshot)" class="rounded px-2 py-1 bg-cyber-surface border border-gray-600" />
+                    <input name="Sequence" type="number" min="1" placeholder="sequence" class="rounded px-2 py-1 bg-cyber-surface border border-gray-600" />
+                    <input name="WindowStart" placeholder="window start ISO" class="rounded px-2 py-1 bg-cyber-surface border border-gray-600" />
+                    <input name="WindowEnd" placeholder="window end ISO" class="rounded px-2 py-1 bg-cyber-surface border border-gray-600" />
+                    <select name="Completeness" class="rounded px-2 py-1 bg-cyber-surface border border-gray-600"><option value="complete">complete</option><option value="partial">partial</option><option value="mixed">mixed</option><option value="reset">reset</option><option value="incomplete">incomplete</option></select>
+                    <input name="Input" type="number" min="0" placeholder="input" class="rounded px-2 py-1 bg-cyber-surface border border-gray-600" />
+                    <input name="Output" type="number" min="0" placeholder="output" class="rounded px-2 py-1 bg-cyber-surface border border-gray-600" />
+                    <input name="Reasoning" type="number" min="0" placeholder="reasoning (separate)" class="rounded px-2 py-1 bg-cyber-surface border border-gray-600" />
+                    <input name="CacheRead" type="number" min="0" placeholder="cache read (separate)" class="rounded px-2 py-1 bg-cyber-surface border border-gray-600" />
+                    <input name="CacheWrite" type="number" min="0" placeholder="cache write (separate)" class="rounded px-2 py-1 bg-cyber-surface border border-gray-600" />
+                    <input name="IdempotencyKey" placeholder="idempotency key (optional)" class="rounded px-2 py-1 bg-cyber-surface border border-gray-600" />
+                </div>
+                <button type="submit" name="action" value="add-teacher" class="px-3 py-1 rounded bg-neon-cyan/10 text-neon-cyan border border-neon-cyan/30">Add user-reported teacher usage</button>
+            </form>
+            <form method="post" class="space-y-2 text-xs">
+                <h3 class="font-semibold text-neon-cyan">Validated import fixture (JSON, version 1)</h3>
+                <textarea name="FixtureJson" rows="4" placeholder='{"format":"guided-teacher-usage-v1","version":1,"importId":"...","teacherClient":"...","teacherModel":"...","entries":[...]}' class="w-full rounded px-2 py-1 bg-cyber-surface border border-gray-600 font-mono"></textarea>
+                <button type="submit" name="action" value="import-teacher" class="px-3 py-1 rounded bg-neon-cyan/10 text-neon-cyan border border-neon-cyan/30">Import fixture</button>
+            </form>
+            <div class="overflow-x-auto max-h-96">
+                <table class="w-full text-xs">
+                    <thead><tr class="text-left text-text-secondary"><th>ID</th><th>Project/Session</th><th>Client/Model</th><th>Kind/Seq</th><th>Window</th><th>Completeness</th><th>Counters</th><th>Effective</th><th>Actions</th></tr></thead>
+                    <tbody>
+                        @foreach (var r in teacherRecords.OfType<JsonObject>())
+                        {
+                            var rid = Model.Str(r["id"]);
+                            <tr class="border-t border-gray-700/20 align-top">
+                                <td class="font-mono">@rid</td>
+                                <td class="font-mono">@Model.Str(r["projectId"])<br />@Model.Str(r["sessionId"])</td>
+                                <td>@Model.Str(r["teacherClient"])/@Model.Str(r["teacherModel"]) @Model.Str(r["provider"])</td>
+                                <td>@Model.Str(r["measurementKind"])/@Model.Num(r["sequence"]) @Model.Str(r["seriesId"])</td>
+                                <td class="font-mono">@Model.Str(r["windowStart"])<br />@Model.Str(r["windowEnd"])</td>
+                                <td>@Model.Str(r["completeness"]) @Model.Str(r["completenessReason"])</td>
+                                <td>in @Model.Num(r["input"]) / out @Model.Num(r["output"]) / total @Model.Num(r["total"]) <br />r @Model.Num(r["reasoning"]) / cr @Model.Num(r["cacheRead"]) / cw @Model.Num(r["cacheWrite"])</td>
+                                <td>@(Model.IsTrue(r["effective"]) ? "yes" : $"superseded by {Model.Str(r["supersededById"])}")</td>
+                                <td class="space-y-1">
+                                    @if (Model.IsTrue(r["effective"]))
+                                    {
+                                        <form method="post" class="flex flex-wrap gap-1">
+                                            <input type="hidden" name="RecordId" value="@rid" />
+                                            <input name="Input" type="number" min="0" placeholder="input" class="w-16 rounded px-1 py-0.5 bg-cyber-surface border border-gray-600" />
+                                            <input name="Output" type="number" min="0" placeholder="output" class="w-16 rounded px-1 py-0.5 bg-cyber-surface border border-gray-600" />
+                                            <select name="Completeness" class="rounded px-1 py-0.5 bg-cyber-surface border border-gray-600"><option value="">same</option><option value="complete">complete</option><option value="partial">partial</option><option value="mixed">mixed</option><option value="reset">reset</option><option value="incomplete">incomplete</option></select>
+                                            <button type="submit" name="action" value="correct-teacher" class="px-2 py-0.5 rounded border border-neon-cyan/30 text-neon-cyan">Correct</button>
+                                        </form>
+                                    }
+                                    <form method="post">
+                                        <input type="hidden" name="RecordId" value="@rid" />
+                                        <button type="submit" name="action" value="delete-teacher" class="px-2 py-0.5 rounded border border-red-500/30 text-red-400">Delete</button>
+                                    </form>
+                                </td>
+                            </tr>
+                        }
+                        @if (teacherRecords.Count == 0) { <tr><td colspan="9" class="py-3 text-text-secondary">No teacher usage records yet. Missing teacher data leaves local history usable and savings unavailable.</td></tr> }
+                    </tbody>
+                </table>
+            </div>
+        </section>
+
+        <section class="bg-cyber-card rounded-xl border border-gray-700/30 p-4 space-y-3">
+            <h2 class="text-lg font-semibold text-neon-cyan">Matched baselines &amp; explicit comparison link</h2>
+            <p class="text-xs text-text-secondary">Teacher-only baseline with same teacher model/client/counting convention (usage-mapping-v1), starting revision (session startingRevision / task base revision), goals and acceptance fingerprint (session goalFingerprint). Repeats use the median of successful comparable baseline runs; failed runs are separate. No automatic comparison or paid calls.</p>
+            <form method="post" class="space-y-2 text-xs">
+                <h3 class="font-semibold text-neon-cyan">Create baseline (operator JSON)</h3>
+                <textarea name="BaselineJson" rows="4" placeholder='{"projectId":"...","label":"...","teacherClient":"...","teacherModel":"...","provider":"...","countingConvention":"usage-mapping-v1","startingRevision":"...","goalFingerprint":"...","method":"historical","runs":[{"runId":"r1","outcome":"passed","input":30000,"output":10000}]}' class="w-full rounded px-2 py-1 bg-cyber-surface border border-gray-600 font-mono"></textarea>
+                <button type="submit" name="action" value="add-baseline" class="px-3 py-1 rounded bg-neon-cyan/10 text-neon-cyan border border-neon-cyan/30">Add baseline</button>
+            </form>
+            <div class="overflow-x-auto max-h-72">
+                <table class="w-full text-xs">
+                    <thead><tr class="text-left text-text-secondary"><th>Baseline</th><th>Project</th><th>Teacher</th><th>Method</th><th>Successful median</th><th>Failed / incomplete</th><th>Starting rev</th><th>Goal fingerprint</th><th></th></tr></thead>
+                    <tbody>
+                        @foreach (var b in baselines.OfType<JsonObject>())
+                        {
+                            var bid = Model.Str(b["id"]);
+                            var stats = b["stats"] as JsonObject ?? new JsonObject();
+                            <tr class="border-t border-gray-700/20">
+                                <td class="font-mono">@bid<br />@Model.Str(b["label"])</td>
+                                <td class="font-mono">@Model.Str(b["projectId"])</td>
+                                <td>@Model.Str(b["teacherClient"])/@Model.Str(b["teacherModel"]) @Model.Str(b["provider"]) @(Model.IsTrue(b["synthetic"]) ? "[synthetic]" : "")</td>
+                                <td>@Model.Str(b["method"]) · @Model.Str(b["countingConvention"])</td>
+                                <td>@Model.Num(stats["medianTotal"]) tokens · n=@Model.Num(stats["successfulRuns"]) · in/out @Model.Num(stats["medianInput"])/@Model.Num(stats["medianOutput"])</td>
+                                <td>failed @Model.Num(stats["failedRuns"]) (@Model.Num(stats["failedTokens"]) tokens) · incomplete @Model.Num(stats["incompleteRuns"])</td>
+                                <td class="font-mono">@Model.Str(b["startingRevision"])</td>
+                                <td class="font-mono break-all max-w-[12rem]">@Model.Str(b["goalFingerprint"])</td>
+                                <td>
+                                    <form method="post">
+                                        <input type="hidden" name="BaselineId" value="@bid" />
+                                        <button type="submit" name="action" value="delete-baseline" class="px-2 py-0.5 rounded border border-red-500/30 text-red-400">Delete</button>
+                                    </form>
+                                </td>
+                            </tr>
+                        }
+                        @if (baselines.Count == 0) { <tr><td colspan="9" class="py-3 text-text-secondary">No baselines. No baseline means "Savings unavailable".</td></tr> }
+                    </tbody>
+                </table>
+            </div>
+            <form method="post" class="space-y-2 text-xs border-t border-gray-700/30 pt-3">
+                <h3 class="font-semibold text-neon-cyan">Link baseline to a completed guided session (explicit)</h3>
+                <div class="grid grid-cols-1 md:grid-cols-3 gap-2">
+                    <input name="CompareProjectId" value="@Model.ProjectId" placeholder="projectId" class="rounded px-2 py-1 bg-cyber-surface border border-gray-600" />
+                    <input name="CompareSessionId" placeholder="sessionId (UUID)" class="rounded px-2 py-1 bg-cyber-surface border border-gray-600" />
+                    <input name="CompareBaselineId" placeholder="baselineId (UUID)" class="rounded px-2 py-1 bg-cyber-surface border border-gray-600" />
+                </div>
+                <button type="submit" name="action" value="compare" class="px-3 py-1 rounded bg-neon-cyan/10 text-neon-cyan border border-neon-cyan/30">Compute and store comparison</button>
+            </form>
+            <div class="border-t border-gray-700/30 pt-3 space-y-2 text-xs">
+                <h3 class="font-semibold text-neon-cyan">Optional operator-supplied rates (versioned, cost estimate only)</h3>
+                <form method="post" class="grid grid-cols-2 md:grid-cols-4 gap-2">
+                    <input name="RateProvider" placeholder="provider" class="rounded px-2 py-1 bg-cyber-surface border border-gray-600" />
+                    <input name="RateModel" placeholder="model" class="rounded px-2 py-1 bg-cyber-surface border border-gray-600" />
+                    <input name="RateCurrency" placeholder="USD" value="USD" class="rounded px-2 py-1 bg-cyber-surface border border-gray-600" />
+                    <input name="RateEffectiveDate" placeholder="2027-01-01T00:00:00Z" class="rounded px-2 py-1 bg-cyber-surface border border-gray-600" />
+                    <input name="RateInput" type="number" step="0.01" min="0" placeholder="input / 1M" class="rounded px-2 py-1 bg-cyber-surface border border-gray-600" />
+                    <input name="RateOutput" type="number" step="0.01" min="0" placeholder="output / 1M" class="rounded px-2 py-1 bg-cyber-surface border border-gray-600" />
+                    <input name="RateCacheRead" type="number" step="0.01" min="0" placeholder="cache read / 1M (opt)" class="rounded px-2 py-1 bg-cyber-surface border border-gray-600" />
+                    <input name="RateCacheWrite" type="number" step="0.01" min="0" placeholder="cache write / 1M (opt)" class="rounded px-2 py-1 bg-cyber-surface border border-gray-600" />
+                    <button type="submit" name="action" value="add-rate" class="px-3 py-1 rounded bg-neon-cyan/10 text-neon-cyan border border-neon-cyan/30">Add rate</button>
+                </form>
+                <table class="w-full text-xs">
+                    <thead><tr class="text-left text-text-secondary"><th>Provider/Model</th><th>Currency</th><th>Effective</th><th>Input/1M</th><th>Output/1M</th><th>Cache R/W</th><th>Source</th><th></th></tr></thead>
+                    <tbody>
+                        @foreach (var rt in rates.OfType<JsonObject>())
+                        {
+                            var rtid = Model.Str(rt["id"]);
+                            <tr class="border-t border-gray-700/20">
+                                <td>@Model.Str(rt["provider"])/@Model.Str(rt["model"])</td>
+                                <td>@Model.Str(rt["currency"])</td>
+                                <td class="font-mono">@Model.Str(rt["effectiveDate"])</td>
+                                <td>@Model.Num(rt["inputPerMillion"])</td>
+                                <td>@Model.Num(rt["outputPerMillion"])</td>
+                                <td>@Model.Num(rt["cacheReadPerMillion"]) / @Model.Num(rt["cacheWritePerMillion"])</td>
+                                <td>@Model.Str(rt["source"])</td>
+                                <td><form method="post"><input type="hidden" name="RateId" value="@rtid" /><button type="submit" name="action" value="delete-rate" class="px-2 py-0.5 rounded border border-red-500/30 text-red-400">Delete</button></form></td>
+                            </tr>
+                        }
+                        @if (rates.Count == 0) { <tr><td colspan="8" class="py-2 text-text-secondary">No rates: cost comparison is unavailable (teacher-token savings still shown).</td></tr> }
+                    </tbody>
+                </table>
+                <p class="text-text-secondary">Cost estimates exclude local operating costs, unsupported subscriptions and unknown rates. Never equate teacher-token savings with cash savings.</p>
+            </div>
+        </section>
+    </div>
+
+    <section class="bg-cyber-card rounded-xl border border-gray-700/30 p-4 space-y-2 text-xs">
+        <h2 class="text-lg font-semibold text-neon-cyan">Operator maintenance &amp; privacy</h2>
+        <p class="text-text-secondary">Retention is independent of artifact GC. Backfill is idempotent and labels legacy task-only summary usage as partial (excluded from verified totals). Opt-out stops new records when enabled=false in Settings.</p>
+        <div class="flex flex-wrap gap-3">
+            <form method="post"><button type="submit" name="action" value="backfill" class="px-3 py-1 rounded border border-neon-cyan/30 text-neon-cyan">Backfill available attempts (idempotent)</button></form>
+            <form method="post" class="flex gap-2 items-center">
+                <label class="flex items-center gap-1"><input type="checkbox" name="CleanupDryRun" value="true" checked /> dry run</label>
+                <button type="submit" name="action" value="cleanup" class="px-3 py-1 rounded border border-amber-500/30 text-amber-300">Run retention cleanup</button>
+            </form>
+            <form method="post" class="flex gap-2 items-center">
+                <input name="DeleteProjectId" value="@Model.ProjectId" placeholder="projectId" class="rounded px-2 py-1 bg-cyber-surface border border-gray-600" />
+                <button type="submit" name="action" value="delete-project" class="px-3 py-1 rounded border border-red-500/30 text-red-400">Delete project usage history</button>
+            </form>
+        </div>
+        <p class="text-text-secondary">@Model.Str(savings["formula"])</p>
+    </section>
+</div>

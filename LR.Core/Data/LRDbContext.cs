@@ -45,6 +45,14 @@ public class LRDbContext : DbContext
     public DbSet<Models.DevelopmentTaskControl> DevelopmentTaskControls => Set<Models.DevelopmentTaskControl>();
     public DbSet<Models.DevelopmentCredential> DevelopmentCredentials => Set<Models.DevelopmentCredential>();
     public DbSet<Models.DevelopmentLease> DevelopmentLeases => Set<Models.DevelopmentLease>();
+    public DbSet<Models.DevelopmentExternalTarget> DevelopmentExternalTargets => Set<Models.DevelopmentExternalTarget>();
+    public DbSet<Models.DevelopmentExternalConsent> DevelopmentExternalConsents => Set<Models.DevelopmentExternalConsent>();
+    public DbSet<Models.DevelopmentUsageRecord> DevelopmentUsageRecords => Set<Models.DevelopmentUsageRecord>();
+    public DbSet<Models.DevelopmentTeacherUsage> DevelopmentTeacherUsage => Set<Models.DevelopmentTeacherUsage>();
+    public DbSet<Models.DevelopmentBaseline> DevelopmentBaselines => Set<Models.DevelopmentBaseline>();
+    public DbSet<Models.DevelopmentBaselineRun> DevelopmentBaselineRuns => Set<Models.DevelopmentBaselineRun>();
+    public DbSet<Models.DevelopmentSavingsComparison> DevelopmentSavingsComparisons => Set<Models.DevelopmentSavingsComparison>();
+    public DbSet<Models.DevelopmentRate> DevelopmentRates => Set<Models.DevelopmentRate>();
 
     public LRDbContext(DbContextOptions<LRDbContext> options) : base(options)
     {
@@ -262,6 +270,56 @@ public class LRDbContext : DbContext
             entity.ToTable("DevelopmentLeases");
             entity.Property(e => e.LeaseKey).ValueGeneratedNever();
             entity.HasIndex(e => new { e.TaskId, e.HolderId });
+        });
+        // --- Guided Development Phase 1.5: targets, consents, durable usage and savings ---
+        modelBuilder.Entity<Models.DevelopmentExternalTarget>(entity =>
+        {
+            entity.ToTable("DevelopmentExternalTargets");
+            entity.Property(e => e.Alias).ValueGeneratedNever();
+        });
+        modelBuilder.Entity<Models.DevelopmentExternalConsent>(entity =>
+        {
+            entity.ToTable("DevelopmentExternalConsents");
+            entity.HasIndex(e => new { e.ProjectId, e.Alias, e.RevokedAt });
+        });
+        modelBuilder.Entity<Models.DevelopmentUsageRecord>(entity =>
+        {
+            entity.ToTable("DevelopmentUsageRecords");
+            entity.HasIndex(e => e.DedupKey).IsUnique();
+            entity.HasIndex(e => new { e.ProjectId, e.SessionId, e.CompletedAt });
+            entity.HasIndex(e => new { e.TaskId, e.AttemptNumber });
+            entity.HasIndex(e => new { e.RouterId, e.ProjectId });
+        });
+        modelBuilder.Entity<Models.DevelopmentTeacherUsage>(entity =>
+        {
+            entity.ToTable("DevelopmentTeacherUsage");
+            entity.HasIndex(e => e.DedupKey).IsUnique();
+            entity.HasIndex(e => new { e.ProjectId, e.SessionId, e.RecordedAt });
+        });
+        modelBuilder.Entity<Models.DevelopmentBaseline>(entity =>
+        {
+            entity.ToTable("DevelopmentBaselines");
+            entity.HasIndex(e => new { e.ProjectId, e.TeacherClient, e.TeacherModel, e.StartingRevision, e.GoalFingerprint });
+        });
+        modelBuilder.Entity<Models.DevelopmentBaselineRun>(entity =>
+        {
+            entity.ToTable("DevelopmentBaselineRuns");
+            entity.HasIndex(e => new { e.BaselineId, e.RunId }).IsUnique();
+            entity.HasOne<Models.DevelopmentBaseline>()
+                .WithMany()
+                .HasForeignKey(r => r.BaselineId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+        modelBuilder.Entity<Models.DevelopmentSavingsComparison>(entity =>
+        {
+            entity.ToTable("DevelopmentSavingsComparisons");
+            entity.HasIndex(e => e.DedupKey).IsUnique();
+            entity.HasIndex(e => new { e.ProjectId, e.SessionId, e.CreatedAt });
+        });
+        modelBuilder.Entity<Models.DevelopmentRate>(entity =>
+        {
+            entity.ToTable("DevelopmentRates");
+            entity.HasIndex(e => new { e.Provider, e.Model, e.EffectiveDate });
         });
 
         // ModelPreset configurations

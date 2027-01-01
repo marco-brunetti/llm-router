@@ -43,7 +43,8 @@ public static class DevelopmentPolicy
 
     private static readonly string[] OverrideFields =
     [
-        "mode", "quality", "implementationPreset", "fastPreset", "reviewPreset", "integration",
+        "mode", "quality", "implementationPreset", "fastPreset", "reviewPreset",
+        "implementationTarget", "fastTarget", "reviewTarget", "integration",
         "maxAttempts", "taskDeadlineSeconds", "coldStartAllowanceSeconds", "reportLimitBytes",
         "reviewTriggers", "requireReviewBeforeApply", "reportBatchRoutine", "escalateRepeatedFailures"
     ];
@@ -51,10 +52,15 @@ public static class DevelopmentPolicy
     private static readonly string[] GlobalSettingFields =
     [
         "enabled", "defaultMode", "defaultQuality", "implementationPreset", "fastPreset", "reviewPreset",
+        "implementationTarget", "fastTarget", "reviewTarget",
         "integration", "maxAttempts", "taskDeadlineSeconds", "coldStartAllowanceSeconds", "reportLimitBytes",
         "reviewTriggers", "requireReviewBeforeApply", "reportBatchRoutine", "escalateRepeatedFailures",
-        "evidenceRetentionDays", "allowLanAdmin"
+        "evidenceRetentionDays", "allowLanAdmin", "externalEnabled",
+        "usageHistoryEnabled", "usageHistoryRetentionDays"
     ];
+
+    private static readonly string[] RoleTargetFields = ["implementationTarget", "fastTarget", "reviewTarget"];
+    private static readonly string[] RolePresetFields = ["implementationPreset", "fastPreset", "reviewPreset"];
 
     private static readonly Dictionary<string, JsonObject> ProfileDefaults = new()
     {
@@ -130,6 +136,11 @@ public static class DevelopmentPolicy
                 case "reviewPreset":
                     result[key] = ValidatePresetName(value, key);
                     break;
+                case "implementationTarget":
+                case "fastTarget":
+                case "reviewTarget":
+                    result[key] = ValidateTargetValue(value, key);
+                    break;
                 case "integration":
                     if (value is not JsonValue iv || !iv.TryGetValue<string>(out var integration) || !Integrations.Contains(integration))
                         throw new DevelopmentApiException(400, "invalid_integration", $"integration must be one of {string.Join(", ", Integrations)}");
@@ -172,6 +183,22 @@ public static class DevelopmentPolicy
             throw new DevelopmentApiException(400, "invalid_preset", $"{key} is not a valid preset name");
         if (s.Length == 0)
             throw new DevelopmentApiException(400, "invalid_preset", $"{key} cannot be empty");
+        return s;
+    }
+
+    private static string ValidateTargetValue(JsonNode node, string key)
+    {
+        if (node is not JsonValue v || !v.TryGetValue<string>(out var raw))
+            throw new DevelopmentApiException(400, "invalid_target", $"{key} must be a target alias string or null");
+        var s = raw.Trim();
+        if (s.Length == 0 || s.Length > 320 || s.Any(c => c < 32))
+            throw new DevelopmentApiException(400, "invalid_target", $"{key} must be a bounded printable target alias");
+        if (s.Contains("://") || s.StartsWith('/') || s.StartsWith('\\') || s.Contains("..") || s.Any(char.IsWhiteSpace) || s.Contains('\n'))
+            throw new DevelopmentApiException(400, "invalid_target", $"{key} must be a safe target alias or canonical local:/external: identifier, never a URL/command/secret");
+        var canonical = System.Text.RegularExpressions.Regex.IsMatch(s, @"^(local|external):[A-Za-z0-9][A-Za-z0-9_.@-]{0,255}$");
+        var bare = System.Text.RegularExpressions.Regex.IsMatch(s, @"^[A-Za-z0-9][A-Za-z0-9_.@-]{0,127}$");
+        if (!canonical && !bare)
+            throw new DevelopmentApiException(400, "invalid_target", $"{key} must be a canonical local:<preset>/external:<alias> or a safe bare alias");
         return s;
     }
 
@@ -270,17 +297,30 @@ public static class DevelopmentPolicy
                     result[key] = s.Length == 0 ? null : s;
                 }
             }
+            else if (key is "implementationTarget" or "fastTarget" or "reviewTarget")
+            {
+                if (value is null)
+                    result[key] = null;
+                else
+                    result[key] = ValidateTargetValue(value, key);
+            }
             else if (key == "evidenceRetentionDays")
             {
                 if (value is not JsonValue rv || !rv.TryGetValue<int>(out var days) || days < 1 || days > 90)
                     throw new DevelopmentApiException(400, "invalid_value", "evidenceRetentionDays must be 1..90");
                 result[key] = days;
             }
-            else if (key == "allowLanAdmin")
+            else if (key is "allowLanAdmin" or "externalEnabled" or "usageHistoryEnabled")
             {
                 if (value is not JsonValue av || !av.TryGetValue<bool>(out var allow))
-                    throw new DevelopmentApiException(400, "invalid_value", "allowLanAdmin must be a boolean");
+                    throw new DevelopmentApiException(400, "invalid_value", $"{key} must be a boolean");
                 result[key] = allow;
+            }
+            else if (key == "usageHistoryRetentionDays")
+            {
+                if (value is not JsonValue ur || !ur.TryGetValue<int>(out var udays) || udays < 0 || udays > 3650)
+                    throw new DevelopmentApiException(400, "invalid_value", "usageHistoryRetentionDays must be 0..3650 (0 = keep until manual deletion)");
+                result[key] = udays;
             }
             else
             {
@@ -315,7 +355,9 @@ public static class DevelopmentPolicy
         var mapping = new (string Src, string Dst)[]
         {
             ("defaultMode", "mode"), ("defaultQuality", "quality"), ("implementationPreset", "implementationPreset"),
-            ("fastPreset", "fastPreset"), ("reviewPreset", "reviewPreset"), ("integration", "integration"),
+            ("fastPreset", "fastPreset"), ("reviewPreset", "reviewPreset"),
+            ("implementationTarget", "implementationTarget"), ("fastTarget", "fastTarget"), ("reviewTarget", "reviewTarget"),
+            ("integration", "integration"),
             ("maxAttempts", "maxAttempts"), ("taskDeadlineSeconds", "taskDeadlineSeconds"),
             ("coldStartAllowanceSeconds", "coldStartAllowanceSeconds"), ("reportLimitBytes", "reportLimitBytes"),
             ("reviewTriggers", "reviewTriggers"), ("requireReviewBeforeApply", "requireReviewBeforeApply"),
@@ -325,7 +367,7 @@ public static class DevelopmentPolicy
         {
             if (!stored.TryGetPropertyValue(src, out var val) || val is null)
                 continue;
-            if (src is "fastPreset" or "reviewPreset" or "implementationPreset")
+            if (src is "fastPreset" or "reviewPreset" or "implementationPreset" or "fastTarget" or "reviewTarget" or "implementationTarget")
             {
                 if (val is JsonValue v && v.TryGetValue<string>(out var s) && string.IsNullOrWhiteSpace(s))
                     continue;
@@ -343,7 +385,9 @@ public static class DevelopmentPolicy
         bool featureEnabled,
         IReadOnlySet<string>? availablePresets = null,
         JsonObject? presetMetadata = null,
-        bool requirePreset = false)
+        bool requirePreset = false,
+        IReadOnlyDictionary<string, JsonObject>? externalTargets = null,
+        bool externalEnabled = false)
     {
         if (!featureEnabled)
             throw new DevelopmentApiException(403, "feature_disabled", "Guided Development is disabled on this router");
@@ -379,6 +423,9 @@ public static class DevelopmentPolicy
             ["implementationPreset"] = JsonValue.Create("basalt-Agent-Venus-35B-A3B-NVFP4"),
             ["fastPreset"] = null,
             ["reviewPreset"] = null,
+            ["implementationTarget"] = null,
+            ["fastTarget"] = null,
+            ["reviewTarget"] = null,
             ["integration"] = JsonValue.Create("review-before-apply"),
             ["maxAttempts"] = JsonValue.Create(3),
             ["taskDeadlineSeconds"] = JsonValue.Create(1800),
@@ -424,39 +471,198 @@ public static class DevelopmentPolicy
         if (maxAttempts > CeilingMaxAttempts)
             throw new DevelopmentApiException(422, "ceiling_exceeded", $"maxAttempts exceeds the enforced ceiling {CeilingMaxAttempts}");
 
-        foreach (var role in new[] { "fastPreset", "reviewPreset" })
+        static int Rank(string s) => s switch
         {
-            if (values[role] is null || string.IsNullOrWhiteSpace(values[role]!.GetValue<string>()))
-            {
-                values[role] = values["implementationPreset"]?.DeepClone();
-                sources[role] = "implementationPreset";
-            }
-        }
-        if (values["implementationPreset"] is null || string.IsNullOrWhiteSpace(values["implementationPreset"]?.GetValue<string>()))
-            values["implementationPreset"] = null;
-        var presetName = values["implementationPreset"]?.GetValue<string>();
-        if ((availablePresets is not null || requirePreset) && string.IsNullOrWhiteSpace(presetName))
-            throw new DevelopmentApiException(422, "implementation_preset_required", "select an implementation preset before activating guided mode");
-        if (availablePresets is not null && !string.IsNullOrEmpty(presetName))
+            "task" => 4,
+            "session" => 3,
+            "project" => 2,
+            "global" => 1,
+            _ => 0
+        };
+
+        JsonObject ResolveLocal(string role, string preset, string source)
         {
-            if (!availablePresets.Contains(presetName))
-                throw new DevelopmentApiException(422, "preset_unavailable", $"implementation preset '{presetName}' is not configured on this router");
-            foreach (var role in new[] { "fastPreset", "reviewPreset" })
+            if (string.IsNullOrWhiteSpace(preset))
+                throw new DevelopmentApiException(400, "invalid_target", $"{role} target is empty");
+            if (availablePresets is not null && !availablePresets.Contains(preset))
+                throw new DevelopmentApiException(422, "preset_unavailable",
+                    role == "implementation"
+                        ? $"implementation preset '{preset}' is not configured on this router"
+                        : $"{role} preset '{preset}' is not configured on this router");
+            var meta = PresetMetadataLookup(presetMetadata, preset);
+            var limits = new JsonObject();
+            if (meta["contextSize"] is not null) limits["contextTokens"] = meta["contextSize"]!.DeepClone();
+            if (meta["outputLimit"] is not null) limits["outputTokens"] = meta["outputLimit"]!.DeepClone();
+            return new JsonObject
             {
-                var n = values[role]?.GetValue<string>();
-                if (!string.IsNullOrEmpty(n) && !availablePresets.Contains(n))
-                    throw new DevelopmentApiException(422, "preset_unavailable", $"{role} '{n}' is not configured on this router");
-            }
+                ["role"] = role,
+                ["kind"] = "local",
+                ["target"] = "local:" + preset,
+                ["alias"] = preset,
+                ["preset"] = preset,
+                ["provider"] = "local-gateway",
+                ["model"] = preset,
+                ["server"] = meta["serverName"]?.DeepClone(),
+                ["available"] = meta["available"] is JsonValue av && av.TryGetValue<bool>(out var avb) ? avb : true,
+                ["reason"] = meta["unavailableReason"]?.DeepClone(),
+                ["limits"] = limits,
+                ["consentRequired"] = false,
+                ["disclosure"] = new JsonObject
+                {
+                    ["requiresConsent"] = false,
+                    ["leavesMachine"] = false,
+                    ["items"] = new JsonArray()
+                },
+                ["source"] = source
+            };
         }
+
+        JsonObject ResolveExternal(string role, string alias, string source)
+        {
+            if (!externalEnabled)
+                throw new DevelopmentApiException(422, "external_disabled",
+                    "External student targets are disabled. Enable them explicitly in local host settings and router settings.");
+            if (externalTargets is null || !externalTargets.TryGetValue(alias, out var tgt))
+                throw new DevelopmentApiException(422, "external_target_not_registered",
+                    $"external target '{alias}' is not registered on this router");
+            if (tgt["enabled"] is not JsonValue ev || !ev.TryGetValue<bool>(out var enabled) || !enabled)
+                throw new DevelopmentApiException(422, "external_target_disabled",
+                    $"external target '{alias}' is disabled");
+            var provider = tgt["provider"]?.GetValue<string>() ?? "";
+            var model = tgt["model"]?.GetValue<string>() ?? "";
+            if (string.IsNullOrWhiteSpace(provider) || string.IsNullOrWhiteSpace(model))
+                throw new DevelopmentApiException(422, "external_target_unavailable",
+                    $"external target '{alias}' is missing provider/model registration");
+            var disclosure = tgt["disclosure"] is JsonObject dobj
+                ? (JsonObject)dobj.DeepClone()
+                : new JsonObject
+                {
+                    ["items"] = new JsonArray("prompts", "filenames", "source_in_read_scope", "tool_outputs", "diagnostics"),
+                    ["summary"] = "Prompts, approved file scope filenames/source, tool outputs and diagnostics leave the machine."
+                };
+            disclosure["requiresConsent"] = true;
+            disclosure["leavesMachine"] = true;
+            return new JsonObject
+            {
+                ["role"] = role,
+                ["kind"] = "external",
+                ["target"] = "external:" + alias,
+                ["alias"] = alias,
+                ["preset"] = null,
+                ["provider"] = provider,
+                ["model"] = model,
+                ["server"] = null,
+                ["available"] = true,
+                ["reason"] = null,
+                ["limits"] = tgt["limits"] is JsonObject limits ? (JsonObject)limits.DeepClone() : new JsonObject(),
+                ["consentRequired"] = true,
+                ["disclosure"] = disclosure,
+                ["source"] = source
+            };
+        }
+
+        JsonObject ResolveSpec(string role, string spec, string source)
+        {
+            spec = spec.Trim();
+            if (spec.StartsWith("local:", StringComparison.Ordinal))
+                return ResolveLocal(role, spec[6..].Trim(), source);
+            if (spec.StartsWith("external:", StringComparison.Ordinal))
+                return ResolveExternal(role, spec[9..].Trim(), source);
+            var isPreset = availablePresets?.Contains(spec) == true;
+            var isExternal = externalTargets?.ContainsKey(spec) == true;
+            if (isExternal && !isPreset)
+                return ResolveExternal(role, spec, source);
+            return ResolveLocal(role, spec, source);
+        }
+
+        var targets = new Dictionary<string, JsonObject>();
+        var canonicalTargets = new Dictionary<string, string>();
+        var targetSources = new Dictionary<string, string>();
+        var displayedLegacy = new Dictionary<string, string?>();
+        var legacySourcesOut = new Dictionary<string, string>();
+
+        void ResolveRole(string role)
+        {
+            var newField = role + "Target";
+            var legacyField = role + "Preset";
+            var newVal = values[newField]?.GetValue<string>();
+            if (string.IsNullOrWhiteSpace(newVal)) newVal = null;
+            var legacyVal = values[legacyField]?.GetValue<string>();
+            if (string.IsNullOrWhiteSpace(legacyVal)) legacyVal = null;
+            var newSrc = sources[newField];
+            var legacySrc = sources[legacyField];
+            bool inherit = role != "implementation" && newVal is null && legacyVal is null;
+            JsonObject resolved;
+            string canonical;
+            string targetSource;
+            string? legacyDisplayed;
+            string legacySourceOut;
+            if (inherit)
+            {
+                resolved = (JsonObject)targets["implementation"].DeepClone();
+                resolved["role"] = role;
+                canonical = canonicalTargets["implementation"];
+                var implFromNew = targetSources["implementation"] == "new";
+                targetSource = implFromNew ? "implementationTarget" : "implementationPreset";
+                legacyDisplayed = resolved["kind"]!.GetValue<string>() == "local" ? resolved["preset"]?.GetValue<string>() : null;
+                legacySourceOut = implFromNew ? "implementationTarget" : "implementationPreset";
+            }
+            else
+            {
+                bool chooseNew = newVal is not null && Rank(newSrc) >= Rank(legacySrc);
+                string spec;
+                string usedSource;
+                if (chooseNew)
+                {
+                    spec = newVal!;
+                    usedSource = newSrc;
+                }
+                else if (legacyVal is not null)
+                {
+                    spec = "local:" + legacyVal;
+                    usedSource = legacySrc;
+                }
+                else if (newVal is not null)
+                {
+                    spec = newVal;
+                    usedSource = newSrc;
+                }
+                else
+                {
+                    throw new DevelopmentApiException(422, "implementation_preset_required",
+                        "select an implementation preset or target before activating guided mode");
+                }
+                resolved = ResolveSpec(role, spec, usedSource);
+                canonical = resolved["target"]!.GetValue<string>();
+                targetSource = chooseNew ? "new" : "legacy";
+                legacyDisplayed = resolved["kind"]!.GetValue<string>() == "local" ? resolved["preset"]?.GetValue<string>() : null;
+                legacySourceOut = chooseNew ? usedSource : usedSource;
+            }
+            targets[role] = resolved;
+            canonicalTargets[role] = canonical;
+            targetSources[role] = targetSource;
+            displayedLegacy[role] = legacyDisplayed;
+            legacySourcesOut[role] = legacySourceOut;
+        }
+
+        ResolveRole("implementation");
+        if (targets["implementation"]["target"] is null)
+            throw new DevelopmentApiException(422, "implementation_preset_required",
+                "select an implementation preset or target before activating guided mode");
+        ResolveRole("fast");
+        ResolveRole("review");
 
         var result = new JsonObject
         {
             ["policyVersion"] = PolicyVersion,
             ["mode"] = mode,
             ["quality"] = quality,
-            ["implementationPreset"] = values["implementationPreset"]?.DeepClone(),
-            ["fastPreset"] = values["fastPreset"]?.DeepClone(),
-            ["reviewPreset"] = values["reviewPreset"]?.DeepClone(),
+            ["implementationPreset"] = displayedLegacy["implementation"] is { } ip ? JsonValue.Create(ip) : null,
+            ["fastPreset"] = displayedLegacy["fast"] is { } fp ? JsonValue.Create(fp) : null,
+            ["reviewPreset"] = displayedLegacy["review"] is { } rp ? JsonValue.Create(rp) : null,
+            ["implementationTarget"] = canonicalTargets["implementation"],
+            ["fastTarget"] = canonicalTargets["fast"],
+            ["reviewTarget"] = canonicalTargets["review"],
             ["integration"] = values["integration"]?.DeepClone(),
             ["maxAttempts"] = maxAttempts,
             ["maxRepairs"] = Math.Max(0, maxAttempts - 1),
@@ -469,8 +675,40 @@ public static class DevelopmentPolicy
             ["escalateRepeatedFailures"] = values["escalateRepeatedFailures"]?.GetValue<int>() ?? 2,
             ["concurrentWriters"] = CeilingConcurrentWriters,
             ["concurrentSharedWorkers"] = CeilingConcurrentSharedWorkers,
-            ["workerAgent"] = "guided-worker"
+            ["workerAgent"] = "guided-worker",
+            ["targets"] = new JsonObject
+            {
+                ["implementation"] = targets["implementation"].DeepClone(),
+                ["fast"] = targets["fast"].DeepClone(),
+                ["review"] = targets["review"].DeepClone()
+            }
         };
+        foreach (var role in new[] { "implementation", "fast", "review" })
+        {
+            sources[role + "Target"] = targets[role]["source"]!.GetValue<string>();
+            var legacyKey = role + "Preset";
+            var local = targets[role]["kind"]!.GetValue<string>() == "local";
+            sources[legacyKey] = legacySourcesOut[role];
+            if (local) values[legacyKey] = JsonValue.Create(targets[role]["preset"]!.GetValue<string>());
+            else values[legacyKey] = null;
+        }
+        sources["implementationPreset"] = legacySourcesOut["implementation"];
+        sources["fastPreset"] = legacySourcesOut["fast"];
+        sources["reviewPreset"] = legacySourcesOut["review"];
+        sources["implementationTarget"] = targetSources["implementation"] == "new"
+            ? targets["implementation"]["source"]!.GetValue<string>()
+            : (targetSources["implementation"] == "legacy" ? targets["implementation"]["source"]!.GetValue<string>() : "builtin");
+        sources["fastTarget"] = strictInheritSource("fast");
+        sources["reviewTarget"] = strictInheritSource("review");
+        string strictInheritSource(string role)
+        {
+            if (targetSources[role] == "new" || targetSources[role] == "legacy")
+                return targets[role]["source"]!.GetValue<string>();
+            return targets[role]["kind"]!.GetValue<string>() == "external" || targetSources["implementation"] == "new"
+                ? "implementationTarget"
+                : "implementationPreset";
+        }
+
         var sourcesObj = new JsonObject();
         foreach (var kv in sources)
             sourcesObj[kv.Key] = kv.Value;
@@ -489,10 +727,10 @@ public static class DevelopmentPolicy
         {
             ["wall_time"] = "Task deadline and process-group cancellation are enforced by the local bridge and router controls.",
             ["attempts"] = "Total attempts including the initial run are enforced (ceiling 3; at most 2 repairs).",
-            ["tokens"] = "Local token usage is reported from worker events when the provider supplies it; it is not a hard token cap.",
-            ["teacher_usage"] = "Native teacher-client usage is unknown unless the client supplies it; no savings are invented.",
+            ["tokens"] = "Usage is reported separately for local student, external student and teacher roles; tokens are not a hard cap.",
+            ["teacher_usage"] = "Teacher usage is user-reported or imported from a validated fixture; automatic client adapters are not enabled until counter semantics are verified.",
             ["report_limit"] = "Automatic report size is enforced locally; larger evidence requires explicit paged requests.",
-            ["capacity"] = "One writer per workspace and one worker per shared Basalt server are enforced with expiring router leases."
+            ["capacity"] = "One writer per workspace is enforced; local inference also uses shared-server capacity leases while external targets use independent bounded provider capacity."
         };
         var modes = new JsonArray();
         foreach (var m in AvailableModes) modes.Add(m);
@@ -504,6 +742,7 @@ public static class DevelopmentPolicy
         result["unavailableModes"] = unavailable;
         result["availableQualities"] = qs;
         result["teacherUsage"] = "unknown unless supplied by the client";
+        result["externalEnabled"] = externalEnabled;
         if (presetMetadata is not null)
             result["presetMetadata"] = presetMetadata.DeepClone();
         return result;
@@ -511,9 +750,16 @@ public static class DevelopmentPolicy
 
     public static JsonObject PresetMetadataLookup(JsonObject? metadata, string? preset)
     {
-        if (metadata is not null && !string.IsNullOrWhiteSpace(preset) &&
-            metadata.TryGetPropertyValue(preset, out var node) && node is JsonObject obj)
-            return (JsonObject)obj.DeepClone();
+        if (metadata is null || string.IsNullOrWhiteSpace(preset))
+            return new JsonObject();
+        if (metadata.TryGetPropertyValue(preset, out var node) && node is JsonObject direct)
+            return (JsonObject)direct.DeepClone();
+        foreach (var kv in metadata)
+        {
+            if (kv.Value is JsonObject obj && obj["name"] is JsonValue nv && nv.TryGetValue<string>(out var name) &&
+                string.Equals(name, preset, StringComparison.Ordinal))
+                return (JsonObject)obj.DeepClone();
+        }
         return new JsonObject();
     }
 
