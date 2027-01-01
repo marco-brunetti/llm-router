@@ -66,6 +66,7 @@
             </div>
         </div>
         <div class="flex items-center gap-2 flex-wrap">
+            <a href="/Features/Stats/Nodes" class="@btn bg-neon-cyan/10 text-neon-cyan hover:bg-neon-cyan/20">Health graphs</a>
             @if (Model.Online && Model.HasPackageForAgent)
             {
                 <button type="button" onclick="agentAction({ Command: 'update', Flag: @(outdated ? "false" : "true") }, @(outdated ? "null" : "'Reinstall the same agent version?'"))"
@@ -215,7 +216,7 @@
                 }
                 @if (Model.Info is { } info)
                 {
-                    <dt class="text-text-secondary">CPU</dt><dd class="col-span-2 text-text-primary">@info.ProcessorCount cores@(info.CpuPercent is { } cpu ? $" · {cpu:0}% busy" : "")</dd>
+                    <dt class="text-text-secondary">CPU</dt><dd class="col-span-2 text-text-primary">@info.ProcessorCount cores@(info.CpuPercent is { } cpu ? $" · {cpu:0}% busy" : "")@(info.CpuTemperatureC is { } cpuTemp ? $" · {cpuTemp:0.#}°C" : "")</dd>
                     <dt class="text-text-secondary">Memory</dt><dd class="col-span-2 text-text-primary">@AgentsIndexModel.FormatBytes(info.TotalMemoryBytes - info.AvailableMemoryBytes) used of @AgentsIndexModel.FormatBytes(info.TotalMemoryBytes)</dd>
                     <dt class="text-text-secondary">Disk (data)</dt><dd class="col-span-2 text-text-primary">@AgentsIndexModel.FormatBytes(info.DiskFreeBytes) free of @AgentsIndexModel.FormatBytes(info.DiskTotalBytes)</dd>
                     <dt class="text-text-secondary">Addresses</dt><dd class="col-span-2 text-text-primary font-mono text-xs">@(info.IpAddresses.Count > 0 ? string.Join(", ", info.IpAddresses) : "—")</dd>
@@ -224,7 +225,7 @@
                         @if (info.Gpus.Count == 0) { <span class="text-text-secondary">none reported (NVIDIA GPUs are listed via nvidia-smi)</span> }
                         @foreach (var gpu in info.Gpus)
                         {
-                            <div>@gpu.Name <span class="text-text-secondary text-xs">@AgentsIndexModel.FormatBytes(gpu.MemoryUsedBytes) / @AgentsIndexModel.FormatBytes(gpu.MemoryTotalBytes)@(gpu.UtilizationPercent is { } u ? $" · {u}%" : "")</span></div>
+                            <div>@gpu.Name <span class="text-text-secondary text-xs">@AgentsIndexModel.FormatBytes(gpu.MemoryUsedBytes) / @AgentsIndexModel.FormatBytes(gpu.MemoryTotalBytes)@(gpu.UtilizationPercent is { } u ? $" · {u}%" : "")@(gpu.TemperatureC is { } gpuTemp ? $" · {gpuTemp:0.#}°C" : "")</span></div>
                         }
                     </dd>
                 }

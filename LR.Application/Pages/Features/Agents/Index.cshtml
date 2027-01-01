@@ -241,11 +241,11 @@
                                 <td class="px-4 py-3 text-xs text-text-secondary">
                                     @if (row.Info is { } info)
                                     {
-                                        <div>CPU @(info.CpuPercent is { } cpu ? $"{cpu:0}%" : "—") · @info.ProcessorCount cores</div>
+                                        <div>CPU @(info.CpuPercent is { } cpu ? $"{cpu:0}%" : "—")@(info.CpuTemperatureC is { } cpuTemp ? $" · {cpuTemp:0.#}°C" : "") · @info.ProcessorCount cores</div>
                                         <div>RAM @AgentsIndexModel.FormatBytes(info.TotalMemoryBytes - info.AvailableMemoryBytes) / @AgentsIndexModel.FormatBytes(info.TotalMemoryBytes)</div>
                                         @foreach (var gpu in info.Gpus)
                                         {
-                                            <div class="truncate max-w-[16rem]" title="@gpu.Name">@gpu.Name · @AgentsIndexModel.FormatBytes(gpu.MemoryUsedBytes) / @AgentsIndexModel.FormatBytes(gpu.MemoryTotalBytes)</div>
+                                            <div class="truncate max-w-[16rem]" title="@gpu.Name">@gpu.Name · @AgentsIndexModel.FormatBytes(gpu.MemoryUsedBytes) / @AgentsIndexModel.FormatBytes(gpu.MemoryTotalBytes)@(gpu.UtilizationPercent is { } gpuUtil ? $" · {gpuUtil}%" : "")@(gpu.TemperatureC is { } gpuTemp ? $" · {gpuTemp:0.#}°C" : "")</div>
                                         }
                                     }
                                     else { <text>—</text> }
@@ -258,6 +258,7 @@
                                     else { <text>never</text> }
                                 </td>
                                 <td class="px-4 py-3 text-right whitespace-nowrap space-x-1">
+                                    <a href="/Features/Stats/Nodes" class="@btn bg-neon-cyan/10 text-neon-cyan hover:bg-neon-cyan/20" title="CPU, RAM and GPU health graphs for all nodes">Health graphs</a>
                                     <button type="button" data-id="@a.Id" data-name="@a.Name" data-enable="@(!a.IsEnabled)" onclick="toggleAgent(this)"
                                             class="@btn @(a.IsEnabled ? "bg-gray-700/30 text-text-secondary hover:bg-gray-700/50" : "bg-neon-cyan/10 text-neon-cyan hover:bg-neon-cyan/20")">@(a.IsEnabled ? "Disable" : "Enable")</button>
                                     <button type="button" data-id="@a.Id" data-name="@a.Name" onclick="deleteAgentRow(this)"

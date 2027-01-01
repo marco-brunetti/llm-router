@@ -27,6 +27,7 @@ public class LRDbContext : DbContext
     public DbSet<Models.PlaygroundRun> PlaygroundRuns => Set<Models.PlaygroundRun>();
     public DbSet<Models.MemoryGroup> MemoryGroups => Set<Models.MemoryGroup>();
     public DbSet<Models.RemoteAgent> RemoteAgents => Set<Models.RemoteAgent>();
+    public DbSet<Models.NodeTelemetrySample> NodeTelemetrySamples => Set<Models.NodeTelemetrySample>();
     public DbSet<Models.AgentSettings> AgentSettings => Set<Models.AgentSettings>();
     public DbSet<Models.PendingAgentClaim> PendingAgentClaims => Set<Models.PendingAgentClaim>();
     public DbSet<Models.AgentHandoffCode> AgentHandoffCodes => Set<Models.AgentHandoffCode>();
@@ -81,6 +82,28 @@ public class LRDbContext : DbContext
         {
             entity.ToTable("PendingAgentTakeovers");
             entity.HasIndex(e => e.AgentId);
+        });
+
+        // Node telemetry history. Deleting an agent removes all of its samples; timestamps use
+        // the same round-trip UTC text as ModelStatistics so range queries and ordering run in SQL.
+        modelBuilder.Entity<Models.NodeTelemetrySample>(entity =>
+        {
+            entity.ToTable("NodeTelemetrySamples");
+
+            entity.Property(s => s.Timestamp).HasConversion(
+                v => v.UtcDateTime.ToString("O"),
+                v => DateTimeOffset.Parse(v));
+
+            entity.HasOne<Models.RemoteAgent>()
+                .WithMany()
+                .HasForeignKey(s => s.AgentId)
+                .OnDelete(DeleteBehavior.Cascade);
+
+            // Per-node time series queries.
+            entity.HasIndex(s => new { s.AgentId, s.Timestamp });
+
+            // Retention cleanup deletes by timestamp across all nodes.
+            entity.HasIndex(s => s.Timestamp);
         });
 
         // ServerInstance configurations

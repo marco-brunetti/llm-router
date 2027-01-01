@@ -197,6 +197,10 @@ public sealed class AgentSystemInfo
     public long? DiskTotalBytes { get; set; }
     public long? DiskFreeBytes { get; set; }
     public double? CpuPercent { get; set; }
+
+    /// <summary>CPU temperature in °C (null when unavailable).</summary>
+    public double? CpuTemperatureC { get; set; }
+
     public TimeSpan? Uptime { get; set; }
     public List<string> IpAddresses { get; set; } = new();
     public List<AgentGpuInfo> Gpus { get; set; } = new();
@@ -209,6 +213,9 @@ public sealed class AgentGpuInfo
     public long? MemoryTotalBytes { get; set; }
     public long? MemoryUsedBytes { get; set; }
     public int? UtilizationPercent { get; set; }
+
+    /// <summary>GPU temperature in °C (null when unavailable).</summary>
+    public double? TemperatureC { get; set; }
 }
 
 /// <summary>A wrapper process alive on the agent's machine, as reported in <see cref="AgentHelloMessage"/>.</summary>

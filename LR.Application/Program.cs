@@ -87,6 +87,8 @@ builder.Services.AddSingleton<LR.Core.Interfaces.ILiveSpeedTracker, LR.Core.Serv
 builder.Services.AddScoped<IServerManager, ServerManager>();
 builder.Services.AddScoped<IPresetManager, PresetManager>();
 builder.Services.AddScoped<IStatisticsService, StatisticsService>();
+builder.Services.AddScoped<INodeTelemetryService, LR.Core.Services.NodeTelemetryService>();
+builder.Services.AddSingleton<LR.Application.Services.NodeTelemetryRecorder>();
 builder.Services.AddScoped<IApiKeyUsageService, ApiKeyUsageService>();
 builder.Services.AddScoped<IRoutingEngine, RoutingEngine>();
 

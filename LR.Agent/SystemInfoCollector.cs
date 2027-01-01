@@ -1,19 +1,23 @@
 using System.Diagnostics;
 using System.Globalization;
+using System.Management;
 using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using System.Runtime.InteropServices;
+using System.Runtime.Versioning;
 
 using LR.Core.Agents;
 
 namespace LR.Agent;
 
 /// <summary>
-/// Best-effort hardware and usage snapshot: CPU, memory, the data directory's disk, IP addresses,
-/// and NVIDIA GPUs via <c>nvidia-smi</c> when it's installed. Anything that can't be read is left null.
+/// Best-effort hardware and usage snapshot: CPU, memory, CPU temperature, the data directory's
+/// disk, IP addresses, and NVIDIA GPUs via <c>nvidia-smi</c> when it's installed. Anything that
+/// can't be read is left null.
 /// </summary>
 public static class SystemInfoCollector
 {
+    private static readonly TimeSpan GpuCacheTtl = TimeSpan.FromSeconds(2);
     private static (ulong Idle, ulong Total)? _lastCpu;
     private static readonly object CpuLock = new();
     private static List<AgentGpuInfo>? _cachedGpus;
@@ -49,6 +53,7 @@ public static class SystemInfoCollector
         }
         catch { /* unavailable */ }
         try { info.CpuPercent = SampleCpuPercent(); } catch { /* unavailable */ }
+        try { info.CpuTemperatureC = ReadCpuTemperature(); } catch { /* unavailable */ }
         try
         {
             info.IpAddresses = NetworkInterface.GetAllNetworkInterfaces()
@@ -122,16 +127,142 @@ public static class SystemInfoCollector
         }
     }
 
-    /// <summary>NVIDIA GPUs via nvidia-smi, cached for 10s (it's slow to start).</summary>
+    /// <summary>
+    /// Best-effort CPU temperature in °C. Windows reads ACPI thermal zones via WMI; Linux reads
+    /// thermal-zone and hwmon sensors. Values outside 0–150 °C are ignored, and any failure leaves
+    /// the result null rather than fabricating a reading.
+    /// </summary>
+    private static double? ReadCpuTemperature()
+    {
+        try
+        {
+            if (OperatingSystem.IsWindows()) return ReadWindowsCpuTemperature();
+            if (OperatingSystem.IsLinux()) return ReadLinuxCpuTemperature();
+        }
+        catch
+        {
+            // unavailable
+        }
+        return null;
+    }
+
+    [SupportedOSPlatform("windows")]
+    private static double? ReadWindowsCpuTemperature()
+    {
+        double? max = null;
+        try
+        {
+            using var searcher = new ManagementObjectSearcher(
+                @"root\WMI", "SELECT CurrentTemperature FROM MSAcpi_ThermalZoneTemperature");
+            using var results = searcher.Get();
+            foreach (ManagementBaseObject item in results)
+            {
+                using var zone = item;
+                try
+                {
+                    var raw = zone["CurrentTemperature"];
+                    if (raw is null) continue;
+                    // ACPI reports tenths of Kelvin.
+                    var tenthsKelvin = Convert.ToDouble(raw, CultureInfo.InvariantCulture);
+                    var celsius = tenthsKelvin / 10.0 - 273.15;
+                    if (double.IsFinite(celsius) && celsius >= 0 && celsius <= 150)
+                        max = max is null ? celsius : Math.Max(max.Value, celsius);
+                }
+                catch
+                {
+                    // Skip malformed/unreadable thermal zone entries.
+                }
+            }
+        }
+        catch
+        {
+            // WMI unavailable or the machine exposes no ACPI thermal zones.
+        }
+        return max;
+    }
+
+    private static double? ReadLinuxCpuTemperature()
+    {
+        double? max = null;
+
+        void Consider(string file)
+        {
+            try
+            {
+                if (!File.Exists(file)) return;
+                var text = File.ReadAllText(file).Trim();
+                if (!double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var millidegrees)) return;
+                var celsius = millidegrees / 1000.0;
+                if (!double.IsFinite(celsius) || celsius < 0 || celsius > 150) return;
+                max = max is null ? celsius : Math.Max(max.Value, celsius);
+            }
+            catch
+            {
+                // Unreadable or disappearing sysfs entry.
+            }
+        }
+
+        static bool IsCpuSensorName(string? value)
+        {
+            if (string.IsNullOrWhiteSpace(value)) return false;
+            var name = value.ToLowerInvariant();
+            return name.Contains("coretemp") || name.Contains("k10temp") || name.Contains("zenpower")
+                || name.Contains("x86_pkg_temp") || name.Contains("cpu") || name.Contains("soc")
+                || name.Contains("package") || name.Contains("acpitz");
+        }
+
+        try
+        {
+            if (Directory.Exists("/sys/class/thermal"))
+            {
+                foreach (var zone in Directory.EnumerateDirectories("/sys/class/thermal", "thermal_zone*"))
+                {
+                    try
+                    {
+                        var typeFile = Path.Combine(zone, "type");
+                        var type = File.Exists(typeFile) ? File.ReadAllText(typeFile).Trim() : null;
+                        if (!IsCpuSensorName(type)) continue;
+                        Consider(Path.Combine(zone, "temp"));
+                    }
+                    catch { /* skip this zone */ }
+                }
+            }
+        }
+        catch { /* unavailable */ }
+
+        try
+        {
+            if (Directory.Exists("/sys/class/hwmon"))
+            {
+                foreach (var hwmon in Directory.EnumerateDirectories("/sys/class/hwmon", "hwmon*"))
+                {
+                    try
+                    {
+                        var nameFile = Path.Combine(hwmon, "name");
+                        var chip = File.Exists(nameFile) ? File.ReadAllText(nameFile).Trim() : null;
+                        if (!IsCpuSensorName(chip)) continue;
+                        foreach (var file in Directory.EnumerateFiles(hwmon, "temp*_input"))
+                            Consider(file);
+                    }
+                    catch { /* skip this hwmon device */ }
+                }
+            }
+        }
+        catch { /* unavailable */ }
+
+        return max;
+    }
+
+    /// <summary>NVIDIA GPUs via nvidia-smi, cached briefly so 5 s sampling gets fresh readings.</summary>
     private static List<AgentGpuInfo> ReadGpus()
     {
-        if (_cachedGpus is not null && DateTime.UtcNow - _gpuCachedAt < TimeSpan.FromSeconds(10))
+        if (_cachedGpus is not null && DateTime.UtcNow - _gpuCachedAt < GpuCacheTtl)
             return _cachedGpus;
 
         var gpus = new List<AgentGpuInfo>();
         try
         {
-            var startInfo = new ProcessStartInfo("nvidia-smi", "--query-gpu=name,memory.total,memory.used,utilization.gpu --format=csv,noheader,nounits")
+            var startInfo = new ProcessStartInfo("nvidia-smi", "--query-gpu=name,memory.total,memory.used,utilization.gpu,temperature.gpu --format=csv,noheader,nounits")
             {
                 RedirectStandardOutput = true,
                 RedirectStandardError = true,
@@ -141,20 +272,49 @@ public static class SystemInfoCollector
             using var process = Process.Start(startInfo);
             if (process is not null)
             {
-                var output = process.StandardOutput.ReadToEnd();
-                process.WaitForExit(5000);
-                foreach (var line in output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+                // Read both pipes asynchronously so a full stderr/stdout buffer can't deadlock,
+                // and bound the wait so a hung nvidia-smi (e.g. driver issue) can't block forever.
+                var stdoutTask = process.StandardOutput.ReadToEndAsync();
+                var stderrTask = process.StandardError.ReadToEndAsync();
+
+                bool exited;
+                try
                 {
-                    var p = line.Split(',', StringSplitOptions.TrimEntries);
-                    if (p.Length < 4) continue;
-                    gpus.Add(new AgentGpuInfo
+                    exited = process.WaitForExit(3000);
+                }
+                catch
+                {
+                    exited = false;
+                }
+
+                if (!exited)
+                {
+                    try { if (!process.HasExited) process.Kill(entireProcessTree: true); } catch { /* already gone */ }
+                    try { process.WaitForExit(500); } catch { /* already gone */ }
+                }
+
+                try { Task.WaitAll(new Task[] { stdoutTask, stderrTask }, 1000); } catch { /* output unavailable */ }
+
+                if (exited && stdoutTask.Status == TaskStatus.RanToCompletion)
+                {
+                    var output = stdoutTask.Result;
+                    foreach (var line in output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
                     {
-                        Name = p[0],
-                        Vendor = "NVIDIA",
-                        MemoryTotalBytes = long.TryParse(p[1], out var t) ? t * 1024 * 1024 : null,
-                        MemoryUsedBytes = long.TryParse(p[2], out var u) ? u * 1024 * 1024 : null,
-                        UtilizationPercent = int.TryParse(p[3], out var g) ? g : null,
-                    });
+                        // The last four columns are fixed numeric fields; anything before them is
+                        // the GPU name, which may itself contain commas.
+                        var p = line.Split(',');
+                        if (p.Length < 5) continue;
+                        var name = string.Join(",", p[..^4]).Trim();
+                        gpus.Add(new AgentGpuInfo
+                        {
+                            Name = name,
+                            Vendor = "NVIDIA",
+                            MemoryTotalBytes = ParseLong(p[^4]) is { } t ? t * 1024 * 1024 : null,
+                            MemoryUsedBytes = ParseLong(p[^3]) is { } u ? u * 1024 * 1024 : null,
+                            UtilizationPercent = ParseInt(p[^2]),
+                            TemperatureC = ParseDouble(p[^1]),
+                        });
+                    }
                 }
             }
         }
@@ -167,6 +327,17 @@ public static class SystemInfoCollector
         _gpuCachedAt = DateTime.UtcNow;
         return gpus;
     }
+
+    private static double? ParseDouble(string? raw) =>
+        double.TryParse(raw?.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out var value) && double.IsFinite(value)
+            ? value
+            : null;
+
+    private static long? ParseLong(string? raw) =>
+        long.TryParse(raw?.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var value) ? value : null;
+
+    private static int? ParseInt(string? raw) =>
+        int.TryParse(raw?.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var value) ? value : null;
 
     [StructLayout(LayoutKind.Sequential)]
     private struct MemoryStatusEx

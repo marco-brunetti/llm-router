@@ -69,7 +69,7 @@ unbound sections (`ServerInstances`, `Presets`, `Routing`, `Backends`) were remo
 `Port`, `RoutingPort`, `EnabledProtocols`, `MaxQueueSize`, `QueueTimeoutSeconds`,
 `DefaultParallelSlots`, `RequireApiKey`, `EnableRequestLogging`, `LogFullPayloads`,
 `RequestLogRetentionDays`, `BackendTimeoutSeconds`, `ContextAwareQueuing`,
-`ContextUsageQueueThresholdPercent`.
+`ContextUsageQueueThresholdPercent`, `NodeTelemetryIntervalSeconds`, `NodeTelemetryRetentionDays`.
 
 The **Settings** page:
 
@@ -81,6 +81,14 @@ The **Settings** page:
   `appsettings.json` (port changes take effect after restart).
 - **Model Library** — root folder saved in the database (`ModelLibrarySettings`); used by
   background discovery and **Scan library root**.
+
+Node telemetry: the router samples connected agents' CPU/memory/GPU usage and best-effort
+temperatures every `Gateway:NodeTelemetryIntervalSeconds` seconds (default **5**) and keeps
+samples for `Gateway:NodeTelemetryRetentionDays` days (default **14**). CPU and GPU temperatures
+come from the agent's best-effort sensor reads; missing sensors or readings are stored as null and
+shown as `—` on **Monitoring → Nodes**. Offline nodes retain their last recorded sample and are
+labelled offline. Sampling uses the configured values from `appsettings.json`; changes take effect
+on restart.
 
 Playground media retention/size are environment variables, not appsettings:
 `LR_PLAYGROUND_MEDIA_RETENTION_DAYS` (default 7) and `LR_PLAYGROUND_MEDIA_MAX_BYTES` (default

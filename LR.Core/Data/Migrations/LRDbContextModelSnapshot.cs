@@ -1358,6 +1358,62 @@ namespace LR.Core.Migrations
                     b.ToTable("ModelStatistics", (string)null);
                 });
 
+            modelBuilder.Entity("LR.Core.Models.NodeTelemetrySample", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<Guid>("AgentId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<double?>("CpuPercent")
+                        .HasColumnType("REAL");
+
+                    b.Property<double?>("CpuTemperatureC")
+                        .HasColumnType("REAL");
+
+                    b.Property<int>("GpuCount")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long?>("GpuMemoryTotalBytes")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long?>("GpuMemoryUsedBytes")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("GpuName")
+                        .HasMaxLength(256)
+                        .HasColumnType("TEXT");
+
+                    b.Property<double?>("GpuTemperatureC")
+                        .HasColumnType("REAL");
+
+                    b.Property<double?>("GpuUtilizationPercent")
+                        .HasColumnType("REAL");
+
+                    b.Property<string>("GpusJson")
+                        .HasColumnType("TEXT");
+
+                    b.Property<long?>("MemoryTotalBytes")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long?>("MemoryUsedBytes")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Timestamp")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Timestamp");
+
+                    b.HasIndex("AgentId", "Timestamp");
+
+                    b.ToTable("NodeTelemetrySamples", (string)null);
+                });
+
             modelBuilder.Entity("LR.Core.Models.PendingAgentClaim", b =>
                 {
                     b.Property<Guid>("Id")
@@ -2218,6 +2274,15 @@ namespace LR.Core.Migrations
                     b.Navigation("Preset");
 
                     b.Navigation("ServerInstance");
+                });
+
+            modelBuilder.Entity("LR.Core.Models.NodeTelemetrySample", b =>
+                {
+                    b.HasOne("LR.Core.Models.RemoteAgent", null)
+                        .WithMany()
+                        .HasForeignKey("AgentId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("LR.Core.Models.PlaygroundRun", b =>

@@ -1,0 +1,783 @@
+@page
+@model LR.Application.Pages.Features.Stats.NodesModel
+@{
+    ViewData["Title"] = "Monitoring";
+}
+
+<div id="nodeMonitoringRoot" class="max-w-7xl mx-auto px-4 py-2">
+    <div class="flex flex-wrap items-center justify-between gap-3 mb-6">
+        <div class="flex items-center gap-1 border-b border-gray-700/50">
+            <a href="/Features/Stats/Dashboard" class="px-4 py-2 -mb-px text-sm font-medium text-text-secondary border-b-2 border-transparent hover:text-neon-cyan">Charts</a>
+            <a href="/Features/Stats/Nodes" aria-current="page" class="px-4 py-2 -mb-px text-sm font-medium text-neon-cyan border-b-2 border-neon-cyan">Nodes</a>
+            <a href="/Features/RequestLog/Index" class="px-4 py-2 -mb-px text-sm font-medium text-text-secondary border-b-2 border-transparent hover:text-neon-cyan">Requests</a>
+        </div>
+        <span id="statsLiveBadge" class="inline-flex items-center gap-1.5 text-xs font-medium px-2 py-0.5 rounded-full bg-gray-700/30 text-text-secondary border border-gray-600/30" title="SignalR live-update connection status">
+            <span id="statsLiveDot" class="w-1.5 h-1.5 rounded-full bg-gray-500"></span>
+            <span id="statsLiveText">Connecting…</span>
+        </span>
+    </div>
+
+    <!-- Time Range Selector -->
+    <div class="flex gap-2 mb-6">
+        @foreach (var range in new[] { "1h", "6h", "24h", "7d" })
+        {
+            var activeClass = range == "24h"
+                ? "bg-neon-cyan/20 text-neon-cyan border-neon-cyan shadow-neon-cyan"
+                : "bg-gray-800/50 text-text-secondary border-transparent hover:bg-neon-cyan/10 hover:text-neon-cyan";
+            <button type="button" onclick="updateNodeCharts('@range')" data-range="@range" aria-pressed="@(range == "24h" ? "true" : "false")" class="px-4 py-2 rounded-lg text-sm font-medium transition-colors node-time-btn border @activeClass">
+                @range
+            </button>
+        }
+    </div>
+
+    <!-- Node health cards -->
+    <section class="mb-8" aria-labelledby="node-health-heading">
+        <div class="flex flex-wrap items-center justify-between gap-3 mb-3">
+            <h2 id="node-health-heading" class="text-lg font-semibold text-neon-cyan">Node health</h2>
+            <span id="nodeTelemetryUpdated" class="text-xs text-text-secondary" role="status" aria-live="polite"></span>
+        </div>
+        <div id="nodeTelemetryNotice" class="hidden rounded-xl border px-4 py-3 text-sm mb-4" role="status" aria-live="polite"></div>
+        <div id="nodeCards" class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+            <div class="bg-cyber-card rounded-xl p-5 border border-gray-700/30 text-text-secondary text-sm md:col-span-2 xl:col-span-3">Loading node telemetry…</div>
+        </div>
+    </section>
+
+    <!-- Charts -->
+    <div id="nodeChartsGrid" class="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-8">
+        <div class="bg-cyber-card rounded-xl p-5 border border-gray-700/30 shadow-neon-cyan">
+            <h2 class="text-lg font-semibold mb-4 text-neon-cyan">CPU load (%)</h2>
+            <canvas id="nodeCpuLoadChart"></canvas>
+        </div>
+        <div class="bg-cyber-card rounded-xl p-5 border border-gray-700/30 shadow-neon-magenta">
+            <h2 class="text-lg font-semibold mb-4 text-neon-magenta">CPU temperature (°C)</h2>
+            <canvas id="nodeCpuTempChart"></canvas>
+        </div>
+        <div class="bg-cyber-card rounded-xl p-5 border border-gray-700/30 shadow-neon-green">
+            <h2 class="text-lg font-semibold mb-4 text-neon-green">RAM used (%)</h2>
+            <canvas id="nodeRamChart"></canvas>
+        </div>
+        <div class="bg-cyber-card rounded-xl p-5 border border-gray-700/30 shadow-neon-cyan">
+            <h2 class="text-lg font-semibold mb-4 text-neon-cyan">GPU load (%)</h2>
+            <canvas id="nodeGpuLoadChart"></canvas>
+        </div>
+        <div class="bg-cyber-card rounded-xl p-5 border border-gray-700/30 shadow-neon-magenta">
+            <h2 class="text-lg font-semibold mb-4 text-neon-magenta">GPU temperature (°C)</h2>
+            <canvas id="nodeGpuTempChart"></canvas>
+        </div>
+        <div class="bg-cyber-card rounded-xl p-5 border border-gray-700/30 shadow-neon-green">
+            <h2 class="text-lg font-semibold mb-4 text-neon-green">GPU memory used (%)</h2>
+            <canvas id="nodeGpuMemChart"></canvas>
+        </div>
+    </div>
+</div>
+
+@section Scripts {
+<script>
+(function () {
+    function boot() {
+        // htmx-boosted navigation re-runs this inline script on every visit. Tear down the
+        // previous instance (timers, fetches, SignalR handler, Chart.js instances) first.
+        if (typeof window.__nodeMonitoringCleanup === 'function') {
+            try { window.__nodeMonitoringCleanup(); } catch (err) { console.warn('[Monitoring] cleanup failed:', err); }
+        }
+
+        const pageRoot = document.getElementById('nodeMonitoringRoot');
+        if (!pageRoot) return;
+
+        // ── Chart.js theme-aware defaults, read from the active theme's CSS variables
+        // (same approach as Dashboard.cshtml). ──
+        const isDarkTheme = document.documentElement.classList.contains('dark');
+        const rootStyle = getComputedStyle(document.documentElement);
+        const cssVar = name => rootStyle.getPropertyValue(name).trim();
+
+        Chart.defaults.color = cssVar('--text-secondary');
+        Chart.defaults.borderColor = isDarkTheme ? 'rgba(75,85,99,0.2)' : 'rgba(107,114,128,0.25)';
+        Chart.defaults.font.family = "'Inter', system-ui, sans-serif";
+        Chart.defaults.plugins.legend.labels.usePointStyle = true;
+        Chart.defaults.plugins.tooltip.backgroundColor = 'rgba(10,10,15,0.92)';
+        Chart.defaults.plugins.tooltip.titleColor = '#f0f0f5';
+        Chart.defaults.plugins.tooltip.bodyColor = '#d1d5db';
+        Chart.defaults.plugins.tooltip.borderColor = (cssVar('--neon-cyan') || '#00f5ff') + '4d';
+        Chart.defaults.plugins.tooltip.borderWidth = 1;
+
+        const timeRanges = {
+            '1h': { hours: 1 },
+            '6h': { hours: 6 },
+            '24h': { hours: 24 },
+            '7d': { hours: 168 }
+        };
+
+        let activeRange = document.querySelector('.node-time-btn[aria-pressed="true"]')?.dataset.range
+            || document.querySelector('.node-time-btn')?.dataset.range
+            || '24h';
+        if (!timeRanges[activeRange]) activeRange = '24h';
+
+        let nodesState = [];
+        let hasLoadedOnce = false;
+        let lastErrorMessage = null;
+        let apiTimer = null;
+        let debounceTimer = null;
+        let inFlightController = null;
+        let fetchSeq = 0;
+        let cleanedUp = false;
+
+        const LIVE_REFRESH_DEBOUNCE_MS = 8000;
+        const POLL_REFRESH_MS = 30000;
+
+        const chartColors = [
+            cssVar('--neon-cyan') || '#00f5ff',
+            cssVar('--neon-green') || '#00ff88',
+            cssVar('--neon-magenta') || '#ff00ff',
+            cssVar('--neon-red') || '#ff2e63',
+        ];
+
+        function colorWithAlpha(color, alpha) {
+            if (typeof color !== 'string') return `rgba(255,255,255,${alpha})`;
+            const hex = color.trim().replace('#', '');
+            let r, g, b;
+            if (hex.length === 3) {
+                r = parseInt(hex[0] + hex[0], 16);
+                g = parseInt(hex[1] + hex[1], 16);
+                b = parseInt(hex[2] + hex[2], 16);
+            } else if (hex.length >= 6) {
+                r = parseInt(hex.substring(0, 2), 16);
+                g = parseInt(hex.substring(2, 4), 16);
+                b = parseInt(hex.substring(4, 6), 16);
+            } else {
+                return color;
+            }
+            if (![r, g, b].every(Number.isFinite)) return color;
+            return `rgba(${r},${g},${b},${alpha})`;
+        }
+
+        function createEl(tag, className, text) {
+            const el = document.createElement(tag);
+            if (className) el.className = className;
+            if (text !== undefined && text !== null) el.textContent = String(text);
+            return el;
+        }
+
+        function parseTime(value) {
+            if (!value) return null;
+            const d = new Date(value);
+            return Number.isNaN(d.getTime()) ? null : d;
+        }
+
+        function formatTimestamp(iso) {
+            const d = parseTime(iso);
+            if (!d) return '—';
+            let utc = false;
+            try { utc = localStorage.getItem('timestampZone') === 'utc'; } catch (e) { /* ignore */ }
+            const pad = (n, width = 2) => String(n).padStart(width, '0');
+            const y = utc ? d.getUTCFullYear() : d.getFullYear();
+            const mo = (utc ? d.getUTCMonth() : d.getMonth()) + 1;
+            const da = utc ? d.getUTCDate() : d.getDate();
+            const h = utc ? d.getUTCHours() : d.getHours();
+            const mi = utc ? d.getUTCMinutes() : d.getMinutes();
+            const s = utc ? d.getUTCSeconds() : d.getSeconds();
+            return `${y}-${pad(mo)}-${pad(da)} ${pad(h)}:${pad(mi)}:${pad(s)}${utc ? ' UTC' : ''}`;
+        }
+
+        function formatChartLabel(ms, rangeKey) {
+            const d = new Date(ms);
+            if (rangeKey === '7d') {
+                return d.toLocaleString('en-GB', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false });
+            }
+            if (rangeKey === '1h') {
+                return d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false });
+            }
+            return d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', hour12: false });
+        }
+
+        function numOrNull(value) {
+            return (typeof value === 'number' && Number.isFinite(value)) ? value : null;
+        }
+
+        function percentOf(used, total) {
+            if (typeof used !== 'number' || !Number.isFinite(used)) return null;
+            if (typeof total !== 'number' || !Number.isFinite(total) || total <= 0) return null;
+            return Math.max(0, Math.min(100, (used / total) * 100));
+        }
+
+        function formatBytes(bytes) {
+            if (typeof bytes !== 'number' || !Number.isFinite(bytes) || bytes < 0) return '—';
+            const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+            let value = bytes;
+            let unit = 0;
+            while (value >= 1024 && unit < units.length - 1) { value /= 1024; unit++; }
+            return value.toFixed(1).replace(/\.0$/, '') + ' ' + units[unit];
+        }
+
+        function formatPercent(value) {
+            const n = numOrNull(value);
+            return n === null ? '—' : Math.round(n) + '%';
+        }
+
+        function formatTemp(value) {
+            const n = numOrNull(value);
+            if (n === null) return '—';
+            return n.toFixed(1).replace(/\.0$/, '') + '°C';
+        }
+
+        function formatBytesPair(used, total) {
+            const usedNum = numOrNull(used);
+            const totalNum = numOrNull(total);
+            if (usedNum === null && totalNum === null) return '—';
+            const usedText = usedNum === null ? '—' : formatBytes(usedNum);
+            const totalText = (totalNum === null || totalNum <= 0) ? '—' : formatBytes(totalNum);
+            const pct = percentOf(usedNum, totalNum);
+            return pct === null ? `${usedText} / ${totalText}` : `${usedText} / ${totalText} · ${Math.round(pct)}%`;
+        }
+
+        // ── Charts ──
+        function percentAxis(title) {
+            return {
+                beginAtZero: true,
+                min: 0,
+                max: 100,
+                title: { display: true, text: title },
+                ticks: { callback: value => value + '%' }
+            };
+        }
+
+        function temperatureAxis(title) {
+            return {
+                beginAtZero: true,
+                suggestedMax: 100,
+                title: { display: true, text: title },
+                ticks: { callback: value => value + '°C' }
+            };
+        }
+
+        function initNodeChart(canvasId, yAxis) {
+            const canvas = document.getElementById(canvasId);
+            if (!canvas) return null;
+            return new Chart(canvas.getContext('2d'), {
+                type: 'line',
+                data: { labels: [], datasets: [] },
+                options: {
+                    responsive: true,
+                    animation: false,
+                    interaction: { mode: 'index', intersect: false },
+                    scales: {
+                        x: { title: { display: true, text: 'Time' } },
+                        y: yAxis
+                    },
+                    plugins: {
+                        legend: { position: 'top' },
+                        tooltip: { mode: 'index', intersect: false }
+                    }
+                }
+            });
+        }
+
+        if (window.__nodeCharts) {
+            Object.values(window.__nodeCharts).forEach(chart => {
+                try { chart && chart.destroy(); } catch (e) { /* ignore */ }
+            });
+        }
+
+        const nodeCharts = {
+            cpuLoad: initNodeChart('nodeCpuLoadChart', percentAxis('CPU load (%)')),
+            cpuTemp: initNodeChart('nodeCpuTempChart', temperatureAxis('CPU temperature (°C)')),
+            ram: initNodeChart('nodeRamChart', percentAxis('RAM used (%)')),
+            gpuLoad: initNodeChart('nodeGpuLoadChart', percentAxis('GPU load (%)')),
+            gpuTemp: initNodeChart('nodeGpuTempChart', temperatureAxis('GPU temperature (°C)')),
+            gpuMem: initNodeChart('nodeGpuMemChart', percentAxis('GPU memory used (%)')),
+        };
+        window.__nodeCharts = nodeCharts;
+
+        function buildChartModel(data) {
+            const bucketSizeMs = Math.max(1, Number(data && data.bucketSeconds) || 60) * 1000;
+            const nodes = Array.isArray(data && data.nodes) ? data.nodes : [];
+            const fromDate = parseTime(data && data.from);
+            const toDate = parseTime(data && data.to);
+            const useRangeGrid = !!(fromDate && toDate && toDate.getTime() > fromDate.getTime());
+
+            // Shared time grid across all nodes so missing samples become null gaps aligned to
+            // the labels (spanGaps:false in each dataset).
+            let bucketList;
+            let indexByBucket = null;
+            let originMs = 0;
+            if (useRangeGrid) {
+                originMs = fromDate.getTime();
+                const spanMs = toDate.getTime() - originMs;
+                const bucketCount = Math.max(1, Math.ceil(spanMs / bucketSizeMs));
+                bucketList = Array.from({ length: bucketCount }, (_, index) => originMs + index * bucketSizeMs);
+            } else {
+                const bucketSet = new Set();
+                nodes.forEach(node => {
+                    const points = Array.isArray(node && node.points) ? node.points : [];
+                    points.forEach(point => {
+                        const t = parseTime(point && point.timestamp);
+                        if (!t) return;
+                        bucketSet.add(Math.floor(t.getTime() / bucketSizeMs) * bucketSizeMs);
+                    });
+                });
+                bucketList = [...bucketSet].sort((a, b) => a - b);
+                indexByBucket = new Map();
+                bucketList.forEach((ms, index) => indexByBucket.set(ms, index));
+            }
+            const labels = bucketList.map(ms => formatChartLabel(ms, activeRange));
+
+            const datasets = { cpuLoad: [], cpuTemp: [], ram: [], gpuLoad: [], gpuTemp: [], gpuMem: [] };
+
+            nodes.forEach((node, nodeIndex) => {
+                const color = chartColors[nodeIndex % chartColors.length];
+                const series = {
+                    cpuLoad: new Array(bucketList.length).fill(null),
+                    cpuTemp: new Array(bucketList.length).fill(null),
+                    ram: new Array(bucketList.length).fill(null),
+                    gpuLoad: new Array(bucketList.length).fill(null),
+                    gpuTemp: new Array(bucketList.length).fill(null),
+                    gpuMem: new Array(bucketList.length).fill(null),
+                };
+                const points = Array.isArray(node && node.points) ? node.points : [];
+                points.forEach(point => {
+                    const t = parseTime(point && point.timestamp);
+                    if (!t) return;
+                    let index;
+                    if (useRangeGrid) {
+                        const ms = t.getTime();
+                        if (ms < originMs || ms > toDate.getTime()) return;
+                        index = Math.floor((ms - originMs) / bucketSizeMs);
+                        if (index >= bucketList.length) index = bucketList.length - 1;
+                    } else {
+                        index = indexByBucket.get(Math.floor(t.getTime() / bucketSizeMs) * bucketSizeMs);
+                    }
+                    if (index === undefined || index < 0) return;
+                    series.cpuLoad[index] = numOrNull(point.cpuPercent);
+                    series.cpuTemp[index] = numOrNull(point.cpuTemperatureC);
+                    series.ram[index] = percentOf(point.memoryUsedBytes, point.memoryTotalBytes);
+                    series.gpuLoad[index] = numOrNull(point.gpuUtilizationPercent);
+                    series.gpuTemp[index] = numOrNull(point.gpuTemperatureC);
+                    series.gpuMem[index] = percentOf(point.gpuMemoryUsedBytes, point.gpuMemoryTotalBytes);
+                });
+
+                const label = (node && (node.name || node.agentId)) || 'Node';
+                Object.keys(datasets).forEach(key => {
+                    datasets[key].push({
+                        label: String(label),
+                        data: series[key],
+                        borderColor: color,
+                        backgroundColor: colorWithAlpha(color, 0.15),
+                        tension: 0.3,
+                        pointRadius: 1.5,
+                        borderWidth: 2,
+                        spanGaps: false,
+                    });
+                });
+            });
+
+            return { labels, datasets };
+        }
+
+        function applyCharts(model) {
+            if (!window.__nodeCharts) return;
+            const pairs = [
+                [nodeCharts.cpuLoad, model.datasets.cpuLoad],
+                [nodeCharts.cpuTemp, model.datasets.cpuTemp],
+                [nodeCharts.ram, model.datasets.ram],
+                [nodeCharts.gpuLoad, model.datasets.gpuLoad],
+                [nodeCharts.gpuTemp, model.datasets.gpuTemp],
+                [nodeCharts.gpuMem, model.datasets.gpuMem],
+            ];
+            pairs.forEach(([chart, datasets]) => {
+                if (!chart) return;
+                chart.data.labels = model.labels;
+                chart.data.datasets = datasets || [];
+                chart.update();
+            });
+        }
+
+        // ── Node cards (DOM built with textContent only; no server strings as HTML) ──
+        function buildMetricRow(label, value, title) {
+            const row = createEl('div', 'flex items-baseline justify-between gap-3');
+            row.appendChild(createEl('dt', 'text-xs text-text-secondary shrink-0', label));
+            const dd = createEl('dd', 'text-xs font-mono text-text-primary text-right break-words min-w-0', value);
+            if (title) dd.title = String(title);
+            row.appendChild(dd);
+            return row;
+        }
+
+        function buildNodeCard(node) {
+            const latest = node && node.latest ? node.latest : null;
+            const online = !!(node && node.online === true);
+            const card = createEl('article', 'bg-cyber-card rounded-xl p-4 border border-gray-700/30 flex flex-col gap-3');
+            if (node && node.agentId) card.dataset.agentId = String(node.agentId);
+
+            const header = createEl('div', 'flex items-start justify-between gap-2');
+            const titleWrap = createEl('div', 'min-w-0');
+            const nodeName = (node && (node.name || node.agentId)) || 'Unnamed node';
+            const nameEl = createEl('a', 'text-base font-semibold text-text-primary hover:text-neon-cyan break-words', nodeName);
+            nameEl.href = node && node.agentId
+                ? '/Features/Agents/Detail?id=' + encodeURIComponent(String(node.agentId))
+                : '/Features/Agents/Index';
+            titleWrap.appendChild(nameEl);
+
+            let lastSampleText;
+            if (latest) {
+                lastSampleText = 'Last sample: ' + formatTimestamp(latest.timestamp);
+            } else if (node && node.lastSeenAt) {
+                lastSampleText = 'Last seen: ' + formatTimestamp(node.lastSeenAt) + ' · no samples';
+            } else {
+                lastSampleText = 'No samples yet';
+            }
+            titleWrap.appendChild(createEl('div', 'text-xs text-text-secondary mt-0.5', lastSampleText));
+            header.appendChild(titleWrap);
+
+            const badge = createEl(
+                'span',
+                'text-xs px-2.5 py-1 rounded-full border whitespace-nowrap ' +
+                    (online
+                        ? 'bg-neon-green/10 text-neon-green border-neon-green/30'
+                        : 'bg-yellow-500/10 text-yellow-300 border-yellow-500/30'),
+                online ? 'Online' : 'Offline');
+            header.appendChild(badge);
+            card.appendChild(header);
+
+            if (!online) {
+                card.appendChild(createEl(
+                    'p',
+                    'text-xs text-yellow-300/90',
+                    latest
+                        ? 'Node is offline — showing the last recorded sample.'
+                        : 'Node is offline — no telemetry samples recorded.'));
+            } else if (!latest) {
+                card.appendChild(createEl('p', 'text-xs text-text-secondary', 'No telemetry samples yet.'));
+            }
+
+            const metrics = createEl('dl', 'space-y-1.5');
+            const gpuName = latest && latest.gpuName ? String(latest.gpuName) : '—';
+            metrics.appendChild(buildMetricRow('CPU load', latest ? formatPercent(latest.cpuPercent) : '—'));
+            metrics.appendChild(buildMetricRow('CPU temp', latest ? formatTemp(latest.cpuTemperatureC) : '—'));
+            metrics.appendChild(buildMetricRow('RAM', latest ? formatBytesPair(latest.memoryUsedBytes, latest.memoryTotalBytes) : '—'));
+            metrics.appendChild(buildMetricRow('GPU', gpuName, gpuName !== '—' ? gpuName : null));
+            metrics.appendChild(buildMetricRow('GPU load', latest ? formatPercent(latest.gpuUtilizationPercent) : '—'));
+            metrics.appendChild(buildMetricRow('GPU temp', latest ? formatTemp(latest.gpuTemperatureC) : '—'));
+            metrics.appendChild(buildMetricRow('GPU VRAM', latest ? formatBytesPair(latest.gpuMemoryUsedBytes, latest.gpuMemoryTotalBytes) : '—'));
+            card.appendChild(metrics);
+
+            return card;
+        }
+
+        function renderEmptyPanel(title, message) {
+            const container = document.getElementById('nodeCards');
+            if (!container) return;
+            const panel = createEl('div', 'bg-cyber-card rounded-xl p-8 border border-gray-700/30 text-center md:col-span-2 xl:col-span-3');
+            panel.appendChild(createEl('p', 'text-text-secondary text-lg', title));
+            panel.appendChild(createEl('p', 'text-text-secondary text-sm mt-1', message));
+            container.replaceChildren(panel);
+        }
+
+        function renderNodes() {
+            const container = document.getElementById('nodeCards');
+            if (!container) return;
+            if (nodesState.length === 0) {
+                if (lastErrorMessage && !hasLoadedOnce) {
+                    renderEmptyPanel('Could not load node telemetry', lastErrorMessage);
+                } else {
+                    const panel = createEl('div', 'bg-cyber-card rounded-xl p-8 border border-gray-700/30 text-center md:col-span-2 xl:col-span-3');
+                    panel.appendChild(createEl('p', 'text-text-secondary text-lg', 'No agent nodes'));
+                    const hint = createEl('p', 'text-text-secondary text-sm mt-1');
+                    hint.appendChild(document.createTextNode('Enroll a machine from the '));
+                    const link = createEl('a', 'text-neon-cyan hover:underline', 'Nodes page');
+                    link.href = '/Features/Agents/Index';
+                    hint.appendChild(link);
+                    hint.appendChild(document.createTextNode(' to start collecting health telemetry.'));
+                    panel.appendChild(hint);
+                    container.replaceChildren(panel);
+                }
+                return;
+            }
+            const fragment = document.createDocumentFragment();
+            nodesState.forEach(node => fragment.appendChild(buildNodeCard(node)));
+            container.replaceChildren(fragment);
+        }
+
+        function renderNotice() {
+            const notice = document.getElementById('nodeTelemetryNotice');
+            if (!notice) return;
+            const base = 'rounded-xl border px-4 py-3 text-sm mb-4';
+            if (lastErrorMessage) {
+                notice.textContent = lastErrorMessage;
+                notice.className = base + ' border-red-500/30 bg-red-500/10 text-red-400';
+                notice.classList.remove('hidden');
+                return;
+            }
+            const hasAnyPoints = nodesState.some(node => Array.isArray(node.points) && node.points.length > 0);
+            const hasAnyLatest = nodesState.some(node => !!node.latest);
+            if (nodesState.length > 0 && !hasAnyPoints) {
+                notice.textContent = hasAnyLatest
+                    ? 'No node telemetry samples in this range yet — node cards show the latest sample.'
+                    : 'No node telemetry samples yet. Samples appear once an agent is online and reporting.';
+                notice.className = base + ' border-yellow-500/30 bg-yellow-500/10 text-yellow-200';
+                notice.classList.remove('hidden');
+                return;
+            }
+            notice.classList.add('hidden');
+            notice.textContent = '';
+        }
+
+        function updateUpdatedLabel(text) {
+            const el = document.getElementById('nodeTelemetryUpdated');
+            if (!el) return;
+            if (text) {
+                el.textContent = text;
+                return;
+            }
+            el.textContent = 'Updated ' + new Date().toLocaleTimeString('en-GB', { hour12: false });
+        }
+
+        function normalizeNodes(data) {
+            const list = Array.isArray(data && data.nodes) ? data.nodes : [];
+            return list.map(node => ({
+                ...(node || {}),
+                points: Array.isArray(node && node.points) ? node.points : [],
+                latest: node && node.latest ? node.latest : null,
+            }));
+        }
+
+        async function loadTelemetry(rangeKey) {
+            const range = timeRanges[rangeKey] ? rangeKey : '24h';
+            activeRange = range;
+            const to = new Date();
+            const from = new Date(to.getTime() - timeRanges[range].hours * 60 * 60 * 1000);
+            const params = new URLSearchParams({ from: from.toISOString(), to: to.toISOString() });
+
+            if (inFlightController) {
+                try { inFlightController.abort(); } catch (e) { /* ignore */ }
+            }
+            const controller = new AbortController();
+            inFlightController = controller;
+            const seq = ++fetchSeq;
+
+            try {
+                const resp = await fetch('/api/stats/node-telemetry?' + params.toString(), {
+                    signal: controller.signal,
+                    cache: 'no-store',
+                    headers: { 'Accept': 'application/json' }
+                });
+                if (!resp.ok) throw new Error('HTTP ' + resp.status);
+                const data = await resp.json();
+                if (cleanedUp || seq !== fetchSeq) return;
+                lastErrorMessage = null;
+                hasLoadedOnce = true;
+                nodesState = normalizeNodes(data);
+                applyCharts(buildChartModel(data));
+                renderNodes();
+                renderNotice();
+                updateUpdatedLabel();
+            } catch (err) {
+                if (err && err.name === 'AbortError') return;
+                if (cleanedUp || seq !== fetchSeq) return;
+                console.error('Failed to load node telemetry:', err);
+                lastErrorMessage = 'Could not load node telemetry' + (err && err.message ? ': ' + err.message : '.');
+                renderNotice();
+                if (!hasLoadedOnce) renderNodes();
+                updateUpdatedLabel('Update failed');
+            } finally {
+                if (inFlightController === controller) inFlightController = null;
+            }
+        }
+
+        function updateRangeButtons(rangeKey) {
+            document.querySelectorAll('.node-time-btn').forEach(btn => {
+                const isMatch = (btn.dataset.range || btn.textContent.trim()) === rangeKey;
+                btn.classList.toggle('bg-neon-cyan/20', isMatch);
+                btn.classList.toggle('text-neon-cyan', isMatch);
+                btn.classList.toggle('border-neon-cyan', isMatch);
+                btn.classList.toggle('shadow-neon-cyan', isMatch);
+                btn.classList.toggle('bg-gray-800/50', !isMatch);
+                btn.classList.toggle('text-text-secondary', !isMatch);
+                btn.classList.toggle('border-transparent', !isMatch);
+                btn.setAttribute('aria-pressed', isMatch ? 'true' : 'false');
+            });
+        }
+
+        function updateNodeCharts(rangeKey) {
+            if (!timeRanges[rangeKey]) rangeKey = '24h';
+            activeRange = rangeKey;
+            updateRangeButtons(rangeKey);
+            if (debounceTimer) { clearTimeout(debounceTimer); debounceTimer = null; }
+            loadTelemetry(rangeKey);
+        }
+        window.updateNodeCharts = updateNodeCharts;
+
+        // ── Live updates via SignalR (shared /statsHub connection, like Dashboard) ──
+        function findNodeById(agentId) {
+            const id = String(agentId || '').toLowerCase();
+            return nodesState.find(node => String(node.agentId || '').toLowerCase() === id) || null;
+        }
+
+        function findCard(agentId) {
+            const id = String(agentId || '').toLowerCase();
+            const cards = document.querySelectorAll('#nodeCards [data-agent-id]');
+            for (const card of cards) {
+                if (String(card.dataset.agentId || '').toLowerCase() === id) return card;
+            }
+            return null;
+        }
+
+        function handleNodeTelemetry(payload) {
+            if (!payload || !payload.agentId || cleanedUp) return;
+            if (!document.getElementById('nodeMonitoringRoot')) return;
+            let node = findNodeById(payload.agentId);
+            if (!node) {
+                node = {
+                    agentId: payload.agentId,
+                    name: payload.name || 'Unnamed node',
+                    online: payload.online === true,
+                    lastSeenAt: payload.lastSeenAt || null,
+                    latest: payload.latest || null,
+                    points: [],
+                };
+                nodesState.push(node);
+                renderNodes();
+                renderNotice();
+            } else {
+                if (payload.name) node.name = payload.name;
+                node.online = payload.online === true;
+                if (payload.lastSeenAt !== undefined) node.lastSeenAt = payload.lastSeenAt;
+                if (payload.latest !== undefined) node.latest = payload.latest;
+                const card = findCard(node.agentId);
+                if (card) card.replaceWith(buildNodeCard(node));
+                else renderNodes();
+                renderNotice();
+            }
+            scheduleChartRefresh();
+        }
+
+        function scheduleChartRefresh() {
+            if (debounceTimer) return;
+            debounceTimer = setTimeout(() => {
+                debounceTimer = null;
+                if (cleanedUp) return;
+                loadTelemetry(activeRange);
+            }, LIVE_REFRESH_DEBOUNCE_MS);
+        }
+
+        function setLiveBadge(state) {
+            const dot = document.getElementById('statsLiveDot');
+            const text = document.getElementById('statsLiveText');
+            if (!dot || !text) return;
+            const styles = {
+                connecting: { dot: 'bg-gray-500', label: 'Connecting…' },
+                live: { dot: 'bg-neon-green animate-pulse', label: 'Live' },
+                down: { dot: 'bg-neon-red', label: 'Disconnected' },
+            };
+            const s = styles[state] || styles.connecting;
+            dot.className = 'w-1.5 h-1.5 rounded-full ' + s.dot;
+            text.textContent = s.label;
+        }
+
+        function connectStatsHub() {
+            // Detach stale handlers from a previous page pass over the shared /statsHub connection.
+            if (window.__statsHubHandler && window.__statsHubConnection) {
+                try { window.__statsHubConnection.off('ReceiveStatUpdate', window.__statsHubHandler); } catch (e) { /* ignore */ }
+                window.__statsHubHandler = null;
+            }
+            if (window.__nodeTelemetryHubHandler && window.__statsHubConnection) {
+                try { window.__statsHubConnection.off('ReceiveNodeTelemetry', window.__nodeTelemetryHubHandler); } catch (e) { /* ignore */ }
+                window.__nodeTelemetryHubHandler = null;
+            }
+
+            let connection = window.__statsHubConnection;
+            const isLive = connection && connection.state !== signalR.HubConnectionState.Disconnected;
+
+            if (!isLive) {
+                connection = new signalR.HubConnectionBuilder()
+                    .withUrl('/statsHub', { transport: signalR.HttpTransportType.WebSockets })
+                    .withAutomaticReconnect()
+                    .build();
+                window.__statsHubConnection = connection;
+
+                connection.onreconnecting(() => setLiveBadge('connecting'));
+                connection.onreconnected(() => setLiveBadge('live'));
+                connection.onclose(() => setLiveBadge('down'));
+            }
+
+            connection.on('ReceiveNodeTelemetry', handleNodeTelemetry);
+            window.__nodeTelemetryHubHandler = handleNodeTelemetry;
+
+            if (!isLive) {
+                connection.start().then(() => {
+                    setLiveBadge('live');
+                }).catch(err => {
+                    console.warn('[SignalR] statsHub connection failed:', err.message);
+                    setLiveBadge('down');
+                });
+            } else {
+                setLiveBadge('live');
+            }
+        }
+
+        // ── Cleanup on htmx swap / full page unload ──
+        const onBeforeSwap = function (event) {
+            const target = event && event.detail ? event.detail.target : null;
+            const currentRoot = document.getElementById('nodeMonitoringRoot');
+            if (!currentRoot) return;
+            if (!target || target === document.body || target === document.documentElement
+                || (typeof target.contains === 'function' && target.contains(currentRoot))) {
+                cleanup();
+            }
+        };
+
+        function cleanup() {
+            if (cleanedUp) return;
+            cleanedUp = true;
+            if (apiTimer) { clearInterval(apiTimer); apiTimer = null; }
+            if (debounceTimer) { clearTimeout(debounceTimer); debounceTimer = null; }
+            if (inFlightController) {
+                try { inFlightController.abort(); } catch (e) { /* ignore */ }
+                inFlightController = null;
+            }
+            document.removeEventListener('htmx:beforeSwap', onBeforeSwap);
+            window.removeEventListener('pagehide', cleanup);
+            if (window.__statsHubConnection && window.__nodeTelemetryHubHandler) {
+                try { window.__statsHubConnection.off('ReceiveNodeTelemetry', window.__nodeTelemetryHubHandler); } catch (e) { /* ignore */ }
+                window.__nodeTelemetryHubHandler = null;
+            }
+            if (window.__nodeCharts) {
+                Object.values(window.__nodeCharts).forEach(chart => {
+                    try { chart && chart.destroy(); } catch (e) { /* ignore */ }
+                });
+                window.__nodeCharts = null;
+            }
+            if (window.updateNodeCharts === updateNodeCharts) window.updateNodeCharts = null;
+            if (window.__nodeMonitoringCleanup === cleanup) window.__nodeMonitoringCleanup = null;
+        }
+
+        window.__nodeMonitoringCleanup = cleanup;
+        document.addEventListener('htmx:beforeSwap', onBeforeSwap);
+        window.addEventListener('pagehide', cleanup);
+
+        updateRangeButtons(activeRange);
+        connectStatsHub();
+        renderNotice();
+        loadTelemetry(activeRange);
+
+        apiTimer = setInterval(() => {
+            if (!cleanedUp) loadTelemetry(activeRange);
+        }, POLL_REFRESH_MS);
+    }
+
+    window.__nodeMonitoringBoot = boot;
+
+    // Browser Back/Forward history restore re-inserts cached markup without executing inline
+    // scripts; re-bootstrap when our page returns without an active instance.
+    if (!window.__nodeMonitoringHistoryBound) {
+        window.__nodeMonitoringHistoryBound = true;
+        document.body.addEventListener('htmx:afterSettle', function () {
+            if (document.getElementById('nodeMonitoringRoot')
+                && !window.__nodeMonitoringCleanup
+                && typeof window.__nodeMonitoringBoot === 'function') {
+                window.__nodeMonitoringBoot();
+            }
+        });
+    }
+
+    boot();
+})();
+</script>
+}

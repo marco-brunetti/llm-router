@@ -130,8 +130,20 @@ secret headers.
 - **Stats JSON** (admin): `/api/stats/prompt-throughput`, `/api/stats/gen-throughput`,
   `/api/stats/context-usage`, `/api/stats/latency`, `/api/stats/token-breakdown`,
   `/api/stats/usage-report`, `/api/stats/key-usage`.
+- **Node telemetry** (`GET /api/stats/node-telemetry?from=<ISO>&to=<ISO>[&agentId=<guid>]`, admin,
+  no API-key filter): returns `{ from, to, bucketSeconds, nodes: [{ agentId, name, online,
+  lastSeenAt, latest, points }] }`. `latest` is null or the last sample; each sample/point carries
+  `timestamp`, `cpuPercent`, `cpuTemperatureC`, `memoryUsedBytes`, `memoryTotalBytes`, `gpuCount`,
+  `gpuName`, `gpuUtilizationPercent`, `gpuTemperatureC`, `gpuMemoryUsedBytes`,
+  `gpuMemoryTotalBytes` (missing readings are null). `points` are bucketed by `bucketSeconds` for
+  the requested range; optional `agentId` filters to one node. Telemetry is sampled every
+  `Gateway:NodeTelemetryIntervalSeconds` (default 5) and retained for
+  `Gateway:NodeTelemetryRetentionDays` (default 14). The Monitoring → Nodes page reads this
+  endpoint.
 - **SignalR hubs**: `/serverHub` (server lifecycle updates), `/modelDownloadHub` (model download
-  progress), `/statsHub` (live statistics).
+  progress), `/statsHub` (live statistics: `ReceiveStatUpdate` for request throughput and
+  `ReceiveNodeTelemetry` for live node health `{ agentId, name, online, lastSeenAt, latest }`, with
+  `latest` using the same sample fields as above).
 - **Agent HTTP surface**: `/agent/install.sh`, `/agent/install.ps1`, `/agent/enroll`,
   `/agent/connect` (WebSocket), `/agent/package/{rid}`, `/agent/model-file/{modelId}/{index}`,
   handoff/claim endpoints under `/agent/claims/*`, `/agent/detach-notice`,

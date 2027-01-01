@@ -5,6 +5,7 @@ using System.Text.Json;
 
 using Microsoft.EntityFrameworkCore;
 
+using LR.Application.Services;
 using LR.Core.Agents;
 using LR.Core.Data;
 using LR.Core.Interfaces;
@@ -39,13 +40,23 @@ public sealed class AgentConnectionManager : IRemoteWrapperConnector
     private readonly IServiceScopeFactory _scopeFactory;
     private readonly IServiceProvider _services;
     private readonly AgentPackageCatalog _packages;
+    private readonly GatewaySettings _gatewaySettings;
+    private readonly NodeTelemetryRecorder _telemetry;
     private readonly ILogger<AgentConnectionManager> _logger;
 
-    public AgentConnectionManager(IServiceScopeFactory scopeFactory, IServiceProvider services, AgentPackageCatalog packages, ILogger<AgentConnectionManager> logger)
+    public AgentConnectionManager(
+        IServiceScopeFactory scopeFactory,
+        IServiceProvider services,
+        AgentPackageCatalog packages,
+        GatewaySettings gatewaySettings,
+        NodeTelemetryRecorder telemetry,
+        ILogger<AgentConnectionManager> logger)
     {
         _scopeFactory = scopeFactory;
         _services = services;
         _packages = packages;
+        _gatewaySettings = gatewaySettings;
+        _telemetry = telemetry;
         _logger = logger;
     }
 
@@ -263,7 +274,7 @@ public sealed class AgentConnectionManager : IRemoteWrapperConnector
 
             case AgentStatusMessage status:
                 connection.SystemInfo = status.SystemInfo;
-                await PersistStatusAsync(connection.AgentId, status.SystemInfo);
+                await PersistStatusAsync(connection.AgentId, status.SystemInfo, ct);
                 break;
 
             case WrapperAttachedMessage attached:
@@ -541,6 +552,7 @@ public sealed class AgentConnectionManager : IRemoteWrapperConnector
             LatestVersion = _packages.LatestVersion,
             HuggingFaceToken = library.HuggingFaceApiToken,
             GitHubToken = builds.GitHubApiToken,
+            StatusIntervalSeconds = _gatewaySettings.NodeTelemetryIntervalSeconds,
         }, ct);
         Log(agent.Id, "info", $"Agent {hello.Version} on {hello.OsDescription ?? hello.Os} ({hello.Rid}), {hello.Wrappers.Count} wrapper(s) running.");
 
@@ -567,18 +579,23 @@ public sealed class AgentConnectionManager : IRemoteWrapperConnector
         // Re-attach servers, reconcile files and interrupted jobs in the background so the read
         // loop is free to receive the attach replies this triggers.
         _ = Task.Run(() => Deployment.OnAgentConnectedAsync(agent.Id, hello, CancellationToken.None));
+
+        await _telemetry.RecordAsync(agent.Id, hello.SystemInfo, agent.Name, ct);
     }
 
-    private async Task PersistStatusAsync(Guid agentId, AgentSystemInfo info)
+    private async Task PersistStatusAsync(Guid agentId, AgentSystemInfo info, CancellationToken ct = default)
     {
         using var scope = _scopeFactory.CreateScope();
         var context = scope.ServiceProvider.GetRequiredService<LRDbContext>();
-        if (await context.RemoteAgents.FindAsync(agentId) is { } agent)
+        string? agentName = null;
+        if (await context.RemoteAgents.FindAsync([agentId], ct) is { } agent)
         {
             agent.SystemInfoJson = JsonSerializer.Serialize(info, AgentProtocol.JsonOptions);
             agent.LastSeenAt = DateTime.UtcNow;
-            await context.SaveChangesAsync();
+            await context.SaveChangesAsync(ct);
+            agentName = agent.Name;
         }
+        await _telemetry.RecordAsync(agentId, info, agentName, ct);
     }
 
     private async Task MarkDisconnectedAsync(Guid agentId)

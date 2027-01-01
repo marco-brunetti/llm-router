@@ -85,7 +85,9 @@ The sidebar contains these current pages:
   selectors label runs `bench/<case>/<subject>` for promotion into the registry.
   See [`docs/playground.md`](docs/playground.md).
 - **Monitoring** — **Charts** (prompt/generation throughput, context usage, latency, token
-  breakdown) and **Requests** (filterable request log with per-request detail).
+  breakdown), **Nodes** (per-node CPU/RAM/GPU load and temperature history, live health cards via
+  `/statsHub`; samples default to every 5 s and are retained 14 days), and **Requests** (filterable
+  request log with per-request detail).
 - **Benchmarks** — file-based benchmark registry under the parent repo's `benchmarks/` directory
   (`BenchmarkRegistry:RootPath` / `LR_BENCHMARK_ROOT`): profile cards (also shown on Presets Edit),
   quality cases, performance runs, and blind A/B listening evaluations at
@@ -129,8 +131,8 @@ can allow all models or only selected presets. Admin pages, Playground endpoints
 `/metrics` are dashboard/admin surfaces and are not behind the API-key filter.
 
 SignalR hubs: `/serverHub` (server lifecycle), `/modelDownloadHub` (download progress),
-`/statsHub` (live statistics). `/health` and `/metrics` are documented in
-[`docs/api.md`](docs/api.md).
+`/statsHub` (live statistics: `ReceiveStatUpdate` and `ReceiveNodeTelemetry`). `/health` and
+`/metrics` are documented in [`docs/api.md`](docs/api.md).
 
 ## Build, run and deploy
 

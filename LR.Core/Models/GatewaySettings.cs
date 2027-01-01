@@ -81,6 +81,20 @@ public class GatewaySettings
     /// </summary>
     public int RequestLogRetentionDays { get; set; } = 7;
 
+    // ── Node telemetry settings ──────────────────────────────────────
+
+    /// <summary>
+    /// How often the router records a remote agent node's telemetry (CPU, memory, GPU) in seconds.
+    /// Default: 5.
+    /// </summary>
+    public int NodeTelemetryIntervalSeconds { get; set; } = 5;
+
+    /// <summary>
+    /// How many days to keep node telemetry samples. Samples older than this are purged hourly.
+    /// Default: 14. Set to 0 or less to keep samples indefinitely.
+    /// </summary>
+    public int NodeTelemetryRetentionDays { get; set; } = 14;
+
     // ── Backend timeout settings ─────────────────────────────────────
 
     /// <summary>
