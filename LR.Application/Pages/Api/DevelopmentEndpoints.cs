@@ -39,6 +39,7 @@ public static class DevelopmentEndpoints
             var (settings, selectors, effective) = await svc.GetSettingsResponseAsync(connections.IsAgentOnline, ct);
             return Results.Json(new JsonObject
             {
+                ["workspaceCodes"] = OperatingSystem.IsLinux(),
                 ["settings"] = settings,
                 ["selectors"] = selectors,
                 ["effectiveGlobalPolicy"] = effective

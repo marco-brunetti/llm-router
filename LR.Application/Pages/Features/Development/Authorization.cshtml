@@ -8,9 +8,23 @@
 <div class="min-h-screen bg-dark-bg text-text-primary px-6 py-8">
     <div class="max-w-5xl mx-auto">
         <h1 class="text-2xl font-semibold text-neon-cyan">Authorization</h1>
-        <p class="mt-1 text-sm text-text-secondary">Sign in before starting a headless request, then refresh to see new pending requests. Requests expire after 45 seconds. Allow once lasts for this session (up to 24 hours); remembered grants follow the default duration below. Revocation affects interactive approvals only; CLI grants are managed separately.</p>
+        <p class="mt-1 text-sm text-text-secondary">Workspace codes expire after five minutes. Enter the code, review the workspace and approve or deny. Then return to your agent. Desktop fallback requests expire after 45 seconds.</p>
 
         <partial name="_DevNav" />
+
+        @if (TempData["RedeemError"] is string redeemError)
+        {
+            <div class="mt-4 rounded-lg border border-red-500/30 bg-red-500/10 p-3 text-sm text-red-400" role="alert">@redeemError</div>
+        }
+
+        <section class="mt-6">
+            <h2 class="text-lg font-medium text-neon-cyan">Authorize a workspace</h2>
+            <p class="mt-1 text-xs text-text-secondary">Enter the 10-character code from your agent. This step only displays the request.</p>
+            <form method="post" asp-page="/Features/Development/Authorization" asp-page-handler="Redeem" class="mt-3 flex flex-wrap items-center gap-3">
+                <input type="text" name="code" maxlength="10" autocomplete="off" spellcheck="false" class="font-mono bg-dark-bg border border-gray-700/50 rounded px-3 py-2 text-sm text-text-primary" placeholder="XXXXXXXXXX" />
+                <button type="submit" class="px-3 py-1 rounded border border-neon-cyan text-neon-cyan text-sm hover:bg-neon-cyan/10">Redeem code</button>
+            </form>
+        </section>
 
         <section class="mt-6">
             <h2 class="text-lg font-medium text-neon-cyan">Pending Requests</h2>
@@ -73,6 +87,60 @@
             else
             {
                 <p class="mt-2 text-sm text-text-secondary">No active grants.</p>
+            }
+        </section>
+
+        <section class="mt-8">
+            <h2 class="text-lg font-medium text-neon-cyan">CLI grants (read-only)</h2>
+            <p class="mt-1 text-sm text-text-secondary">Managed by the local CLI, not by the interactive approval/revocation controls above. Shown for visibility only and not revoked here.</p>
+            <h3 class="mt-4 text-sm font-medium text-neon-cyan">Trusted project roots (trust.json)</h3>
+            @if (Model.CliTrustRoots.Any())
+            {
+                <div class="mt-2 overflow-x-auto">
+                    <table class="w-full text-xs">
+                        <thead><tr class="text-left text-text-secondary"><th>Path</th><th>Project ID</th><th>Alias</th></tr></thead>
+                        <tbody>
+                            @foreach (var root in Model.CliTrustRoots)
+                            {
+                                <tr class="border-t border-gray-700/20">
+                                    <td class="font-mono py-1 break-all">@root.Path</td>
+                                    <td class="font-mono py-1 break-all">@root.ProjectId</td>
+                                    <td class="py-1">@root.Alias</td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            }
+            else
+            {
+                <p class="mt-2 text-sm text-text-secondary">No trusted roots listed.</p>
+            }
+            <h3 class="mt-4 text-sm font-medium text-neon-cyan">External consents (external-consents.json)</h3>
+            @if (Model.CliConsents.Any())
+            {
+                <div class="mt-2 overflow-x-auto">
+                    <table class="w-full text-xs">
+                        <thead><tr class="text-left text-text-secondary"><th>ID</th><th>Grant method</th><th>Project ID</th><th>Alias</th><th>Revoked at</th><th>Expires at</th></tr></thead>
+                        <tbody>
+                            @foreach (var consent in Model.CliConsents)
+                            {
+                                <tr class="border-t border-gray-700/20">
+                                    <td class="font-mono py-1 break-all">@consent.Id</td>
+                                    <td class="py-1">@consent.GrantMethod</td>
+                                    <td class="font-mono py-1 break-all">@consent.ProjectId</td>
+                                    <td class="py-1">@consent.Alias</td>
+                                    <td class="py-1">@(string.IsNullOrEmpty(consent.RevokedAt) ? "—" : consent.RevokedAt)</td>
+                                    <td class="py-1">@(string.IsNullOrEmpty(consent.ExpiresAt) ? "—" : consent.ExpiresAt)</td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            }
+            else
+            {
+                <p class="mt-2 text-sm text-text-secondary">No CLI external consents listed.</p>
             }
         </section>
 

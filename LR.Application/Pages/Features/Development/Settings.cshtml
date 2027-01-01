@@ -24,8 +24,9 @@
         <div class="rounded-lg p-3 border border-red-500/30 bg-red-500/10 text-sm text-red-400" role="alert">@Model.ErrorMessage</div>
     }
 
-    <form method="post" hx-boost="false" class="space-y-6">
+    <form method="post" hx-boost="false" class="space-y-6" id="settingsForm">
         <input type="hidden" name="FormVersion" value="2" />
+        <input type="hidden" name="Revision" id="Revision" value="@Model.Revision" />
         <section class="bg-cyber-card rounded-xl border border-gray-700/30 p-6 space-y-4">
             <h2 class="text-lg font-semibold text-neon-cyan">Feature &amp; defaults</h2>
             <label class="flex items-center gap-3 text-sm">
@@ -58,6 +59,7 @@
                             <option value="@te" selected="@(Model.DefaultTeacherEffort == te)">@te</option>
                         }
                     </select>
+                    <p id="TeacherEffortStatus" class="text-xs mt-1 text-text-secondary" role="status" aria-live="polite"></p>
                 </div>
                 @{
                     string NormTarget(string? target, string? preset) =>
@@ -298,4 +300,70 @@
             </table>
         </div>
     </section>
+
+    <script>
+        (function () {
+            const form = document.getElementById('settingsForm');
+            const select = document.getElementById('DefaultTeacherEffort');
+            const status = document.getElementById('TeacherEffortStatus');
+            const revision = document.getElementById('Revision');
+            if (!form || !select || !status || !revision) return;
+            let pending = null;
+            let blocked = false;
+            let sequence = 0;
+            function setStatus(text, cls) {
+                status.textContent = text;
+                status.className = 'text-xs mt-1 ' + cls;
+            }
+            async function save() {
+                const mySeq = ++sequence;
+                const token = form.querySelector('input[name="__RequestVerificationToken"]');
+                const body = new FormData();
+                body.append('defaultTeacherEffort', select.value);
+                body.append('expectedRevision', revision.value);
+                if (token) body.append('__RequestVerificationToken', token.value);
+                setStatus('Saving…', 'text-text-secondary');
+                const response = await fetch('?handler=TeacherEffort', { method: 'POST', body, keepalive: true });
+                if (response.status === 401) {
+                    setStatus('Not signed in. Redirecting to login…', 'text-red-400');
+                    window.location = '/Features/Development/Login?ReturnUrl=' + encodeURIComponent(window.location.pathname + window.location.search);
+                    return;
+                }
+                const data = await response.json().catch(() => null);
+                if (!response.ok || !data || !data.ok) throw new Error(data && data.error ? data.error : 'Save failed.');
+                if (mySeq === sequence) {
+                    if (data.revision) revision.value = data.revision;
+                    blocked = false;
+                    setStatus(data.message || 'Teacher effort saved.', 'text-neon-green');
+                }
+            }
+            function fail(err) {
+                blocked = true;
+                setStatus('Save failed: ' + (err && err.message ? err.message : 'unknown error') + ' Reload before saving settings.', 'text-red-400');
+            }
+            select.addEventListener('change', function () {
+                select.disabled = true;
+                const p = save().catch(fail).finally(() => { select.disabled = false; });
+                pending = p;
+                p.finally(function () { if (pending === p) pending = null; });
+            });
+            form.addEventListener('submit', function (e) {
+                if (!pending && !blocked) return;
+                e.preventDefault();
+                if (!pending) {
+                    setStatus('Teacher effort save failed. Reload the page before saving settings.', 'text-red-400');
+                    return;
+                }
+                const submitter = e.submitter;
+                pending.finally(function () {
+                    if (blocked) {
+                        setStatus('Teacher effort save failed. Reload the page before saving settings.', 'text-red-400');
+                        return;
+                    }
+                    if (submitter && form.requestSubmit) form.requestSubmit(submitter);
+                    else form.submit();
+                });
+            });
+        })();
+    </script>
 </div>

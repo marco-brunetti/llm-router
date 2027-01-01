@@ -1,5 +1,6 @@
 using System.Text.Json.Nodes;
 
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 
 using LR.Application.Agents;
@@ -217,5 +218,37 @@ public sealed class SettingsModel : DevelopmentPageModel
         }
         await LoadAsync();
         return Page();
+    }
+
+    public async Task<IActionResult> OnPostTeacherEffortAsync(string? defaultTeacherEffort, long expectedRevision)
+    {
+        if (!_auth.IsAuthenticated(HttpContext))
+            return new JsonResult(new { ok = false, error = "Not signed in. Reload and sign in again." }) { StatusCode = StatusCodes.Status401Unauthorized };
+        if (defaultTeacherEffort is not ("standard" or "economy"))
+            return new JsonResult(new { ok = false, error = "Invalid teacher effort." }) { StatusCode = StatusCodes.Status400BadRequest };
+        if (expectedRevision <= 0)
+            return new JsonResult(new { ok = false, error = "Missing settings revision." }) { StatusCode = StatusCodes.Status400BadRequest };
+        try
+        {
+            var update = new JsonObject
+            {
+                ["defaultTeacherEffort"] = defaultTeacherEffort,
+                ["expectedRevision"] = expectedRevision
+            };
+            var saved = await _service.UpdateSettingsAsync(update, new DevelopmentPrincipal(true, null, null, "dashboard"), HttpContext.RequestAborted);
+            // Keep the revision returned by this write.
+            var revision = saved["settings"]?["revision"]?.GetValue<long>();
+            if (revision is null || revision.Value <= 0)
+                return new JsonResult(new { ok = false, error = "Saved, but could not read the new settings revision. Reload before saving again." }) { StatusCode = StatusCodes.Status500InternalServerError };
+            return new JsonResult(new { ok = true, revision, message = "Teacher effort saved." });
+        }
+        catch (DevelopmentApiException ex)
+        {
+            return new JsonResult(new { ok = false, error = $"{ex.Code}: {ex.Message}" }) { StatusCode = StatusCodes.Status400BadRequest };
+        }
+        catch (Exception)
+        {
+            return new JsonResult(new { ok = false, error = "Could not save teacher effort." }) { StatusCode = StatusCodes.Status500InternalServerError };
+        }
     }
 }
