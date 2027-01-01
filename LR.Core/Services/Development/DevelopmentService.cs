@@ -1522,6 +1522,7 @@ public sealed partial class DevelopmentService
                 ChangedPathsJson = DevelopmentJson.Serialize(DevelopmentJson.StringArray(changedPaths)),
                 ChecksJson = checks?.ToJsonString(),
                 EvidenceJson = evidenceJson,
+                UsageHistorySuppressed = !settings.UsageHistoryEnabled,
                 UsageJson = usageJson,
                 FailureCode = failureCode,
                 ErrorMessage = string.IsNullOrEmpty(errorMessage) ? null : errorMessage,

@@ -394,7 +394,7 @@ public sealed partial class DevelopmentService
     private async Task<DevelopmentUsageRecord?> EnsureUsageRecordForExistingAttemptAsync(
         DevelopmentTask task, DevelopmentTaskAttempt attempt, DevelopmentSettings settings, CancellationToken ct)
     {
-        if (!settings.UsageHistoryEnabled)
+        if (!settings.UsageHistoryEnabled || attempt.UsageHistorySuppressed)
             return null;
         var routerId = string.IsNullOrWhiteSpace(settings.RouterId) ? (await GetSettingsAsync(ct)).RouterId : settings.RouterId;
         var dedup = UsageDedupKey(routerId, task.ProjectId, task.SessionId, task.Id, attempt.AttemptNumber);
@@ -767,6 +767,7 @@ public sealed partial class DevelopmentService
                 bool anyAttemptUsage = tAttempts.Any(a => !string.IsNullOrWhiteSpace(a.UsageJson));
                 foreach (var attempt in tAttempts)
                 {
+                    if (attempt.UsageHistorySuppressed) continue;
                     var dedup = UsageDedupKey(routerId, task.ProjectId, task.SessionId, task.Id, attempt.AttemptNumber);
                     if (existingKeys.Contains(dedup))
                     {
@@ -777,7 +778,7 @@ public sealed partial class DevelopmentService
                     var rec = BuildUsageRecord(routerId, task, attempt, node, failed, now, "backfill_attempt", dedup);
                     AddRecord(rec, attempt);
                 }
-                if (!anyAttemptUsage && !string.IsNullOrWhiteSpace(task.UsageJson))
+                if (!anyAttemptUsage && !tAttempts.Any(a => a.UsageHistorySuppressed) && !string.IsNullOrWhiteSpace(task.UsageJson))
                 {
                     var (node, failed) = ParseStoredUsage(task.UsageJson);
                     var legacy = BuildLegacyUsageRecord(routerId, task, node, failed, now);
@@ -829,6 +830,28 @@ public sealed partial class DevelopmentService
         return dt.ToUniversalTime();
     }
 
+    // Keep operational attempts, but never reconstruct removed history on replay/backfill.
+    private async Task SuppressUsageSourcesAsync(IEnumerable<DevelopmentUsageRecord> rows, CancellationToken ct,
+        string? projectId = null)
+    {
+        var taskIds = rows.Select(r => r.TaskId).ToHashSet();
+        var attemptIds = rows.Where(r => r.AttemptId.HasValue).Select(r => r.AttemptId!.Value).ToHashSet();
+        var tasks = await _db.DevelopmentTasks
+            .Where(t => taskIds.Contains(t.Id) || (projectId != null && t.ProjectId == projectId))
+            .ToListAsync(ct);
+        foreach (var task in tasks) task.UsageJson = null;
+        var projectTasks = tasks.Select(t => t.Id).ToHashSet();
+        var attempts = await _db.DevelopmentTaskAttempts
+            .Where(a => attemptIds.Contains(a.Id) || (projectId != null && projectTasks.Contains(a.TaskId)))
+            .ToListAsync(ct);
+        foreach (var attempt in attempts)
+        {
+            attempt.UsageRecordId = null;
+            attempt.UsageHistorySuppressed = true;
+            attempt.UsageJson = null;
+        }
+    }
+
     public async Task<JsonObject> CleanupUsageAsync(JsonObject body, DevelopmentPrincipal auth, CancellationToken ct)
     {
         if (!auth.IsAdmin)
@@ -867,6 +890,7 @@ public sealed partial class DevelopmentService
             int syntheticUsage = usage.Count(r => r.Synthetic);
             if (!dryRun)
             {
+                await SuppressUsageSourcesAsync(usage, ct);
                 _db.DevelopmentUsageRecords.RemoveRange(usage);
                 _db.DevelopmentTeacherUsage.RemoveRange(teacher);
                 _db.DevelopmentSavingsComparisons.RemoveRange(comparisons);
@@ -895,13 +919,20 @@ public sealed partial class DevelopmentService
     {
         if (!auth.IsAdmin)
             throw new DevelopmentApiException(403, "admin_required", "usage deletion requires local administration");
-        var row = await _db.DevelopmentUsageRecords.FirstOrDefaultAsync(r => r.Id == id, ct)
-            ?? throw new DevelopmentApiException(404, "usage_record_not_found", "usage record not found");
-        _db.DevelopmentUsageRecords.Remove(row);
-        var attempts = await _db.DevelopmentTaskAttempts.Where(a => a.UsageRecordId == id).ToListAsync(ct);
-        foreach (var a in attempts) a.UsageRecordId = null;
-        await _db.SaveChangesAsync(ct);
-        return new JsonObject { ["deleted"] = true, ["id"] = id };
+        await TaskGate.WaitAsync(ct);
+        try
+        {
+            var row = await _db.DevelopmentUsageRecords.FirstOrDefaultAsync(r => r.Id == id, ct)
+                ?? throw new DevelopmentApiException(404, "usage_record_not_found", "usage record not found");
+            await SuppressUsageSourcesAsync([row], ct);
+            _db.DevelopmentUsageRecords.Remove(row);
+            await _db.SaveChangesAsync(ct);
+            return new JsonObject { ["deleted"] = true, ["id"] = id };
+        }
+        finally
+        {
+            TaskGate.Release();
+        }
     }
 
     public async Task<JsonObject> DeleteProjectUsageAsync(string projectId, DevelopmentPrincipal auth, CancellationToken ct)
@@ -923,10 +954,7 @@ public sealed partial class DevelopmentService
             _db.DevelopmentSavingsComparisons.RemoveRange(comparisons);
             _db.DevelopmentBaselineRuns.RemoveRange(runs);
             _db.DevelopmentBaselines.RemoveRange(baselines);
-            var attempts = await _db.DevelopmentTaskAttempts.Where(a => a.UsageRecordId != null).ToListAsync(ct);
-            var usageIds = usage.Select(u => u.Id).ToHashSet();
-            foreach (var a in attempts.Where(a => a.UsageRecordId is { } uid && usageIds.Contains(uid)))
-                a.UsageRecordId = null;
+            await SuppressUsageSourcesAsync(usage, ct, projectId);
             await _db.SaveChangesAsync(ct);
             return new JsonObject
             {

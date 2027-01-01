@@ -1202,6 +1202,9 @@ namespace LR.Core.Migrations
                     b.Property<bool?>("TaskSuccess")
                         .HasColumnType("INTEGER");
 
+                    b.Property<bool>("UsageHistorySuppressed")
+                        .HasColumnType("INTEGER");
+
                     b.Property<string>("UsageJson")
                         .HasColumnType("TEXT");
 

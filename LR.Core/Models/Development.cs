@@ -272,6 +272,7 @@ public class DevelopmentTaskAttempt
     public string? TargetSnapshotJson { get; set; }
 
     public Guid? UsageRecordId { get; set; }
+    public bool UsageHistorySuppressed { get; set; }
 
     /// <summary>True for synthetic/test runs; kept separate from real usage history totals.</summary>
     public bool Synthetic { get; set; }
