@@ -150,6 +150,25 @@ public static class DevelopmentEndpoints
             return Results.Json(await svc.GetTaskAsync(id, principal, ct));
         });
 
+        group.MapPost("/telemetry/tools", async (HttpContext http, DevelopmentService svc, CancellationToken ct) =>
+        {
+            var principal = await AuthAsync(http, svc, ct);
+            if (principal is null) return Unauthorized();
+            var body = await ReadJsonObjectAsync(http);
+            if (body is null) return BadRequest("invalid_json");
+            return Results.Json(await svc.RecordToolTelemetryAsync(body, principal, ct));
+        });
+
+        group.MapGet("/telemetry/tools", async (HttpContext http, DevelopmentService svc, CancellationToken ct) =>
+        {
+            var principal = await AuthAsync(http, svc, ct);
+            if (principal is null) return Unauthorized();
+            var q = http.Request.Query;
+            Guid? sid = Guid.TryParse(q["sessionId"].FirstOrDefault(), out var parsed) ? parsed : null;
+            int limit = int.TryParse(q["limit"].FirstOrDefault(), out var lim) ? lim : 100;
+            return Results.Json(await svc.ListToolTelemetryAsync(q["projectId"].FirstOrDefault(), sid, limit, principal, ct));
+        });
+
         group.MapPost("/tasks/{id:guid}/events", async (Guid id, HttpContext http, DevelopmentService svc, CancellationToken ct) =>
         {
             var principal = await AuthAsync(http, svc, ct);

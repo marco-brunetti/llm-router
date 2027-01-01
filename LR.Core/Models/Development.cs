@@ -25,6 +25,9 @@ public class DevelopmentSettings
     [MaxLength(64)]
     public string DefaultQuality { get; set; } = "balanced";
 
+    [MaxLength(32)]
+    public string DefaultTeacherEffort { get; set; } = "standard";
+
     [MaxLength(256)]
     public string? ImplementationPreset { get; set; } = "basalt-Agent-Venus-35B-A3B-NVFP4";
 
@@ -301,6 +304,11 @@ public class DevelopmentTaskAttempt
 
     [MaxLength(128)]
     public string? FailureCode { get; set; }
+
+    [MaxLength(64)]
+    public string? FailureCategory { get; set; }
+
+    public int? RecoveredFromAttempt { get; set; }
 
     [MaxLength(1024)]
     public string? ErrorMessage { get; set; }

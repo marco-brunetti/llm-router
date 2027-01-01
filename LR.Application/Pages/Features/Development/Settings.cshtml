@@ -50,6 +50,15 @@
                         }
                     </select>
                 </div>
+                <div>
+                    <label class="block text-text-secondary mb-1" for="DefaultTeacherEffort">Teacher effort (compact MCP responses in economy; worker quality/review unchanged)</label>
+                    <select id="DefaultTeacherEffort" name="DefaultTeacherEffort" class="w-full rounded-lg px-3 py-2 bg-cyber-surface border border-gray-600">
+                        @foreach (var te in new[] { "standard", "economy" })
+                        {
+                            <option value="@te" selected="@(Model.DefaultTeacherEffort == te)">@te</option>
+                        }
+                    </select>
+                </div>
                 @{
                     string NormTarget(string? target, string? preset) =>
                         !string.IsNullOrWhiteSpace(target) ? target! : (!string.IsNullOrWhiteSpace(preset) ? "local:" + preset : "");
@@ -145,7 +154,13 @@
                                 <td class="py-1">@(t["provider"]?.GetValue<string>())</td>
                                 <td class="py-1">@(t["model"]?.GetValue<string>())</td>
                                 <td class="py-1">@(t["enabled"]?.GetValue<bool>() == true ? "yes" : "no")</td>
-                                <td class="font-mono py-1">@(limits?["maxRequestsPerRun"]?.GetValue<int>()) / @(limits?["maxRequestBytes"]?.GetValue<int>()) / @(limits?["maxElapsedSeconds"]?.GetValue<int>())s / @(limits?["maxRetries"]?.GetValue<int>())</td>
+                                <td class="font-mono py-1">
+                                    @(limits?["maxRequestsPerRun"]?.GetValue<int>()) req / @(limits?["maxOutputTokens"]?.GetValue<int>()) out / @(limits?["maxElapsedSeconds"]?.GetValue<int>())s / retries @(limits?["maxRetries"]?.GetValue<int>())
+                                    @if (limits?["maxOutputTokens"]?.GetValue<int>() < 4096)
+                                    {
+                                        <span class="block text-amber-300">low output cap: prefer smaller tasks or raise the cap where supported</span>
+                                    }
+                                </td>
                                 <td class="py-1">@(disclosure?["summary"]?.GetValue<string>() ?? "Prompts, approved file scope filenames/source, tool outputs and diagnostics leave the machine.")</td>
                             </tr>
                         }

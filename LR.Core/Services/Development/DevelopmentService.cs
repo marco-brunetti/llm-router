@@ -113,6 +113,7 @@ public sealed partial class DevelopmentService
             ["enabled"] = s.Enabled,
             ["defaultMode"] = s.DefaultMode,
             ["defaultQuality"] = s.DefaultQuality,
+            ["defaultTeacherEffort"] = s.DefaultTeacherEffort,
             ["implementationPreset"] = s.ImplementationPreset,
             ["fastPreset"] = s.FastPreset,
             ["reviewPreset"] = s.ReviewPreset,
@@ -362,6 +363,7 @@ public sealed partial class DevelopmentService
                 case "enabled": s.Enabled = val!.GetValue<bool>(); break;
                 case "defaultMode": s.DefaultMode = val!.GetValue<string>(); break;
                 case "defaultQuality": s.DefaultQuality = val!.GetValue<string>(); break;
+                case "defaultTeacherEffort": s.DefaultTeacherEffort = val!.GetValue<string>(); break;
                 case "implementationPreset": s.ImplementationPreset = val?.GetValue<string>(); break;
                 case "fastPreset": s.FastPreset = val?.GetValue<string>(); break;
                 case "reviewPreset": s.ReviewPreset = val?.GetValue<string>(); break;
@@ -403,6 +405,7 @@ public sealed partial class DevelopmentService
         s.Enabled = fresh.Enabled;
         s.DefaultMode = fresh.DefaultMode;
         s.DefaultQuality = fresh.DefaultQuality;
+        s.DefaultTeacherEffort = fresh.DefaultTeacherEffort;
         s.ImplementationPreset = fresh.ImplementationPreset;
         s.FastPreset = fresh.FastPreset;
         s.ReviewPreset = fresh.ReviewPreset;
@@ -1415,6 +1418,15 @@ public sealed partial class DevelopmentService
         int? durationMs = body["durationMs"] is JsonValue dmv && dmv.TryGetValue<int>(out var dm) ? dm : null;
         var failureCode = body["failureCode"]?.GetValue<string?>();
         if (failureCode is not null && failureCode.Length > 128) failureCode = failureCode[..128];
+        var failureCategory = body["failureCategory"]?.GetValue<string?>();
+        if (failureCategory is not null)
+        {
+            failureCategory = failureCategory.Trim().ToLowerInvariant();
+            if (failureCategory.Length == 0) failureCategory = null;
+            else if (!System.Text.RegularExpressions.Regex.IsMatch(failureCategory, @"^[a-z][a-z0-9_]{0,63}$"))
+                throw new DevelopmentApiException(400, "invalid_failure_category", "failureCategory must be a safe lowercase token");
+        }
+        int? recoveredFromAttempt = body["recoveredFromAttempt"] is JsonValue rfv && rfv.TryGetValue<int>(out var rfa) && rfa > 0 ? rfa : null;
         var errorMessage = DevelopmentRedactor.Redact(body["errorMessage"]?.GetValue<string>(), 1024);
         var guidance = DevelopmentRedactor.Redact(body["guidance"]?.GetValue<string>(), 2000);
         var diffDigest = body["diffDigest"]?.GetValue<string?>();
@@ -1525,6 +1537,8 @@ public sealed partial class DevelopmentService
                 UsageHistorySuppressed = !settings.UsageHistoryEnabled,
                 UsageJson = usageJson,
                 FailureCode = failureCode,
+                FailureCategory = failureCategory,
+                RecoveredFromAttempt = recoveredFromAttempt,
                 ErrorMessage = string.IsNullOrEmpty(errorMessage) ? null : errorMessage,
                 Guidance = string.IsNullOrEmpty(guidance) ? null : guidance,
                 ArtifactHandle = artifactHandle,
@@ -1598,6 +1612,8 @@ public sealed partial class DevelopmentService
         ["evidence"] = DevelopmentJson.ParseNode(a.EvidenceJson),
         ["usage"] = DevelopmentJson.ParseNode(a.UsageJson),
         ["failureCode"] = a.FailureCode,
+        ["failureCategory"] = a.FailureCategory,
+        ["recoveredFromAttempt"] = a.RecoveredFromAttempt,
         ["errorMessage"] = a.ErrorMessage,
         ["guidance"] = a.Guidance,
         ["artifactHandle"] = a.ArtifactHandle,

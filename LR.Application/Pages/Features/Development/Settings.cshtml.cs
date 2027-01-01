@@ -32,6 +32,7 @@ public sealed class SettingsModel : DevelopmentPageModel
     [BindProperty] public bool EnableFeature { get; set; }
     [BindProperty] public string DefaultMode { get; set; } = "teacher-led";
     [BindProperty] public string DefaultQuality { get; set; } = "balanced";
+    [BindProperty] public string DefaultTeacherEffort { get; set; } = "standard";
     [BindProperty] public string? ImplementationPreset { get; set; }
     [BindProperty] public string? FastPreset { get; set; }
     [BindProperty] public string? ReviewPreset { get; set; }
@@ -91,6 +92,7 @@ public sealed class SettingsModel : DevelopmentPageModel
         EnableFeature = Settings["enabled"]?.GetValue<bool>() ?? false;
         DefaultMode = Settings["defaultMode"]?.GetValue<string>() ?? "teacher-led";
         DefaultQuality = Settings["defaultQuality"]?.GetValue<string>() ?? "balanced";
+        DefaultTeacherEffort = Settings["defaultTeacherEffort"]?.GetValue<string>() ?? "standard";
         ImplementationPreset = Settings["implementationPreset"]?.GetValue<string?>();
         FastPreset = Settings["fastPreset"]?.GetValue<string?>();
         ReviewPreset = Settings["reviewPreset"]?.GetValue<string?>();
@@ -169,6 +171,7 @@ public sealed class SettingsModel : DevelopmentPageModel
                 ["enabled"] = EnableFeature,
                 ["defaultMode"] = DefaultMode,
                 ["defaultQuality"] = DefaultQuality,
+                ["defaultTeacherEffort"] = DefaultTeacherEffort,
                 ["implementationPreset"] = formV2
                     ? (string.IsNullOrWhiteSpace(ImplementationTarget) ? (string.IsNullOrWhiteSpace(ImplementationPreset) ? null : ImplementationPreset!.Trim()) : PresetFromTarget(ImplementationTarget))
                     : (string.IsNullOrWhiteSpace(ImplementationPreset) ? null : ImplementationPreset!.Trim()),

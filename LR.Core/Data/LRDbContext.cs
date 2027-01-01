@@ -48,6 +48,7 @@ public class LRDbContext : DbContext
     public DbSet<Models.DevelopmentExternalTarget> DevelopmentExternalTargets => Set<Models.DevelopmentExternalTarget>();
     public DbSet<Models.DevelopmentExternalConsent> DevelopmentExternalConsents => Set<Models.DevelopmentExternalConsent>();
     public DbSet<Models.DevelopmentUsageRecord> DevelopmentUsageRecords => Set<Models.DevelopmentUsageRecord>();
+    public DbSet<Models.DevelopmentToolTelemetry> DevelopmentToolTelemetry => Set<Models.DevelopmentToolTelemetry>();
     public DbSet<Models.DevelopmentTeacherUsage> DevelopmentTeacherUsage => Set<Models.DevelopmentTeacherUsage>();
     public DbSet<Models.DevelopmentBaseline> DevelopmentBaselines => Set<Models.DevelopmentBaseline>();
     public DbSet<Models.DevelopmentBaselineRun> DevelopmentBaselineRuns => Set<Models.DevelopmentBaselineRun>();
@@ -288,6 +289,13 @@ public class LRDbContext : DbContext
             entity.HasIndex(e => e.DedupKey).IsUnique();
             entity.HasIndex(e => new { e.ProjectId, e.SessionId, e.CompletedAt });
             entity.HasIndex(e => new { e.TaskId, e.AttemptNumber });
+            entity.HasIndex(e => new { e.RouterId, e.ProjectId });
+        });
+        modelBuilder.Entity<Models.DevelopmentToolTelemetry>(entity =>
+        {
+            entity.ToTable("DevelopmentToolTelemetry");
+            entity.HasIndex(e => e.DedupKey).IsUnique();
+            entity.HasIndex(e => new { e.ProjectId, e.SessionId, e.RecordedAt });
             entity.HasIndex(e => new { e.RouterId, e.ProjectId });
         });
         modelBuilder.Entity<Models.DevelopmentTeacherUsage>(entity =>

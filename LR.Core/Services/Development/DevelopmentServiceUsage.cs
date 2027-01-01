@@ -279,6 +279,8 @@ public sealed partial class DevelopmentService
             RawCacheWrite = map.CacheWrite,
             TotalTokens = map.Total,
             UsageSource = SafeTrim(map.Source, 64),
+            FailureCategory = string.IsNullOrWhiteSpace(attempt.FailureCategory) ? null : SafeTrim(attempt.FailureCategory, 64),
+            RecoveredFromAttempt = attempt.RecoveredFromAttempt,
             UsageStatus = map.Status,
             LegacyPartial = map.LegacyPartial,
             ExcludedFromVerified = map.ExcludedFromVerified,
@@ -380,6 +382,8 @@ public sealed partial class DevelopmentService
         ["cacheWrite"] = r.RawCacheWrite,
         ["total"] = r.TotalTokens,
         ["usageSource"] = r.UsageSource,
+        ["failureCategory"] = r.FailureCategory,
+        ["recoveredFromAttempt"] = r.RecoveredFromAttempt,
         ["usageStatus"] = r.UsageStatus,
         ["legacyPartial"] = r.LegacyPartial,
         ["excludedFromVerified"] = r.ExcludedFromVerified,
@@ -501,6 +505,8 @@ public sealed partial class DevelopmentService
         public required Dictionary<Guid, List<DevelopmentTask>> TasksBySession { get; init; }
         public required List<DevelopmentUsageRecord> RealRecords { get; init; }
         public required List<DevelopmentUsageRecord> SyntheticRecords { get; init; }
+        public required List<DevelopmentToolTelemetry> RealToolTelemetry { get; init; }
+        public required List<DevelopmentToolTelemetry> SyntheticToolTelemetry { get; init; }
         public required List<DevelopmentTeacherUsage> RealTeacherRows { get; init; }
         public required List<DevelopmentTeacherUsage> SyntheticTeacherRows { get; init; }
         public required List<DevelopmentTeacherUsage> AllTeacherRows { get; init; }
@@ -536,6 +542,7 @@ public sealed partial class DevelopmentService
         IQueryable<DevelopmentSession> sQ = _db.DevelopmentSessions.AsNoTracking();
         IQueryable<DevelopmentTask> tQ = _db.DevelopmentTasks.AsNoTracking();
         IQueryable<DevelopmentUsageRecord> uQ = _db.DevelopmentUsageRecords.AsNoTracking();
+        IQueryable<DevelopmentToolTelemetry> ttQ = _db.DevelopmentToolTelemetry.AsNoTracking();
         IQueryable<DevelopmentTeacherUsage> tuQ = _db.DevelopmentTeacherUsage.AsNoTracking();
         IQueryable<DevelopmentSavingsComparison> cmpQ = _db.DevelopmentSavingsComparisons.AsNoTracking();
         IQueryable<DevelopmentBaseline> bQ = _db.DevelopmentBaselines.AsNoTracking();
@@ -544,6 +551,7 @@ public sealed partial class DevelopmentService
             sQ = sQ.Where(x => x.ProjectId == projectId);
             tQ = tQ.Where(x => x.ProjectId == projectId);
             uQ = uQ.Where(x => x.ProjectId == projectId);
+            ttQ = ttQ.Where(x => x.ProjectId == projectId);
             tuQ = tuQ.Where(x => x.ProjectId == projectId);
             cmpQ = cmpQ.Where(x => x.ProjectId == projectId);
             bQ = bQ.Where(x => x.ProjectId == projectId);
@@ -551,6 +559,7 @@ public sealed partial class DevelopmentService
         var sessions = await sQ.ToListAsync(ct);
         var tasks = await tQ.ToListAsync(ct);
         var allRecords = await uQ.ToListAsync(ct);
+        var allToolTelemetry = await ttQ.ToListAsync(ct);
         var allTeacher = await tuQ.ToListAsync(ct);
         var allComparisons = await cmpQ.ToListAsync(ct);
         var allBaselines = await bQ.ToListAsync(ct);
@@ -648,6 +657,11 @@ public sealed partial class DevelopmentService
             })
             .ToList();
 
+        var toolRowsInScope = allToolTelemetry
+            .Where(r => r.RecordedAt.ToUniversalTime() >= rangeInfo.From && r.RecordedAt.ToUniversalTime() < rangeInfo.To)
+            .Where(r => clientFilter is null || (r.SessionId is { } tsid && sessionMap.TryGetValue(tsid, out var tsess) && string.Equals(tsess.ClientId, clientFilter, StringComparison.OrdinalIgnoreCase)))
+            .Where(r => teacherFilter is null || (r.SessionId is { } tsid2 && teacherMatched.Contains(tsid2)))
+            .ToList();
         return new UsageContext
         {
             Settings = settings,
@@ -665,6 +679,8 @@ public sealed partial class DevelopmentService
             TasksBySession = tasksBySession,
             RealRecords = recordsInScope.Where(r => !r.Synthetic).ToList(),
             SyntheticRecords = recordsInScope.Where(r => r.Synthetic).ToList(),
+            RealToolTelemetry = toolRowsInScope.Where(r => !r.Synthetic).ToList(),
+            SyntheticToolTelemetry = toolRowsInScope.Where(r => r.Synthetic).ToList(),
             RealTeacherRows = teacherRowsInScope.Where(r => !r.Synthetic).ToList(),
             SyntheticTeacherRows = teacherRowsInScope.Where(r => r.Synthetic).ToList(),
             AllTeacherRows = teacherRowsInScope,
@@ -687,6 +703,180 @@ public sealed partial class DevelopmentService
         ["outcome"] = ctx.OutcomeFilter,
         ["includeSynthetic"] = ctx.IncludeSynthetic
     };
+
+    // ==================== TEACHER TOOL TELEMETRY ====================
+
+    private static int ReadNonNegInt(JsonObject body, string key, int fallback, int max = 1_000_000)
+    {
+        if (!body.TryGetPropertyValue(key, out var node) || node is null) return fallback;
+        if (node is not JsonValue v) throw new DevelopmentApiException(400, "invalid_value", $"{key} must be an integer");
+        int n;
+        if (!v.TryGetValue<int>(out n))
+        {
+            if (v.TryGetValue<long>(out var l) && l >= 0 && l <= max) n = (int)l;
+            else throw new DevelopmentApiException(400, "invalid_value", $"{key} must be a non-negative integer");
+        }
+        if (n < 0 || n > max) throw new DevelopmentApiException(400, "invalid_value", $"{key} must be between 0 and {max}");
+        return n;
+    }
+
+    private static long ReadNonNegLong(JsonObject body, string key, long fallback)
+    {
+        if (!body.TryGetPropertyValue(key, out var node) || node is null) return fallback;
+        if (node is not JsonValue v) throw new DevelopmentApiException(400, "invalid_value", $"{key} must be an integer");
+        long n;
+        if (v.TryGetValue<long>(out var l)) n = l;
+        else if (v.TryGetValue<int>(out var i)) n = i;
+        else throw new DevelopmentApiException(400, "invalid_value", $"{key} must be a non-negative integer");
+        if (n < 0 || n > 1_000_000_000_000_000L) throw new DevelopmentApiException(400, "invalid_value", $"{key} is out of range");
+        return n;
+    }
+
+    private JsonObject ToolTelemetryToJson(DevelopmentToolTelemetry t) => new()
+    {
+        ["id"] = t.Id,
+        ["projectId"] = t.ProjectId,
+        ["sessionId"] = t.SessionId,
+        ["taskId"] = t.TaskId,
+        ["toolName"] = t.ToolName,
+        ["calls"] = t.Calls,
+        ["requestBytes"] = t.RequestBytes,
+        ["responseBytes"] = t.ResponseBytes,
+        ["waitMs"] = t.WaitMs,
+        ["durationMs"] = t.DurationMs,
+        ["errorCalls"] = t.ErrorCalls,
+        ["retries"] = t.Retries,
+        ["failureCategory"] = t.FailureCategory,
+        ["synthetic"] = t.Synthetic,
+        ["firstAt"] = t.FirstAt.ToUniversalTime().ToString("O"),
+        ["lastAt"] = t.LastAt.ToUniversalTime().ToString("O"),
+        ["recordedAt"] = t.RecordedAt.ToUniversalTime().ToString("O")
+    };
+
+    public async Task<JsonObject> RecordToolTelemetryAsync(JsonObject body, DevelopmentPrincipal auth, CancellationToken ct)
+    {
+        var projectId = RequireProjectId(body["projectId"]?.GetValue<string>());
+        if (!auth.CanAccessProject(projectId))
+            throw new DevelopmentApiException(403, "project_scope_denied", "credential is not scoped to this project");
+        var settings = await GetSettingsAsync(ct);
+        if (!settings.UsageHistoryEnabled)
+            return new JsonObject { ["enabled"] = false, ["created"] = false, ["message"] = "Usage history collection is opted out; telemetry was not stored." };
+        var toolName = (body["toolName"]?.GetValue<string>() ?? "").Trim();
+        if (toolName.Length == 0 || toolName.Length > 64 || !SafeTokenRx.IsMatch(toolName))
+            throw new DevelopmentApiException(400, "invalid_tool_name", "toolName must be a bounded safe identifier");
+        Guid? sessionId = null;
+        if (body["sessionId"] is JsonValue sv && !string.IsNullOrWhiteSpace(sv.GetValue<string>()))
+            sessionId = Guid.TryParse(sv.GetValue<string>(), out var sid) ? sid : throw new DevelopmentApiException(400, "invalid_session_id", "sessionId must be a UUID");
+        Guid? taskId = null;
+        if (body["taskId"] is JsonValue tv && !string.IsNullOrWhiteSpace(tv.GetValue<string>()))
+            taskId = Guid.TryParse(tv.GetValue<string>(), out var tid) ? tid : throw new DevelopmentApiException(400, "invalid_task_id", "taskId must be a UUID");
+        if (sessionId is { } sidCheck)
+        {
+            var session = await _db.DevelopmentSessions.AsNoTracking().FirstOrDefaultAsync(s => s.Id == sidCheck, ct)
+                ?? throw new DevelopmentApiException(404, "session_not_found", "session not found");
+            if (session.ProjectId != projectId)
+                throw new DevelopmentApiException(403, "session_project_mismatch", "session does not belong to this project");
+        }
+        if (taskId is { } tidCheck)
+        {
+            var task = await _db.DevelopmentTasks.AsNoTracking().FirstOrDefaultAsync(t => t.Id == tidCheck, ct)
+                ?? throw new DevelopmentApiException(404, "task_not_found", "task not found");
+            if (task.ProjectId != projectId)
+                throw new DevelopmentApiException(403, "task_project_mismatch", "task does not belong to this project");
+            if (sessionId is { } sidCheck2 && task.SessionId.HasValue && task.SessionId.Value != sidCheck2)
+                throw new DevelopmentApiException(403, "task_session_mismatch", "task does not belong to the supplied session");
+        }
+        int calls = Math.Max(1, ReadNonNegInt(body, "calls", 1, 100000));
+        long requestBytes = ReadNonNegLong(body, "requestBytes", 0);
+        long responseBytes = ReadNonNegLong(body, "responseBytes", 0);
+        long waitMs = ReadNonNegLong(body, "waitMs", 0);
+        long durationMs = ReadNonNegLong(body, "durationMs", 0);
+        int errorCalls = ReadNonNegInt(body, "errorCalls", 0, 100000);
+        int retries = ReadNonNegInt(body, "retries", 0, 100000);
+        string? failureCategory = body["failureCategory"]?.GetValue<string?>();
+        if (!string.IsNullOrWhiteSpace(failureCategory))
+        {
+            failureCategory = failureCategory.Trim().ToLowerInvariant();
+            if (!System.Text.RegularExpressions.Regex.IsMatch(failureCategory, @"^[a-z][a-z0-9_]{0,63}$"))
+                throw new DevelopmentApiException(400, "invalid_failure_category", "failureCategory must be a safe lowercase token");
+        }
+        else failureCategory = null;
+        bool synthetic = body["synthetic"] is JsonValue synV && synV.TryGetValue<bool>(out var synB) && synB;
+        var at = ParseOptionalUtc(body, "at") ?? DateTimeOffset.UtcNow;
+        var callerDedupKey = body["dedupKey"]?.GetValue<string>();
+        string dedupInput;
+        if (string.IsNullOrWhiteSpace(callerDedupKey))
+        {
+            var raw = $"{settings.RouterId}|{projectId}|{sessionId:N}|{taskId:N}|{toolName}|{at:O}|{calls}|{requestBytes}|{responseBytes}|{waitMs}|{durationMs}|{errorCalls}|{retries}|{failureCategory}|{synthetic}";
+            dedupInput = "auto:" + raw;
+        }
+        else
+        {
+            callerDedupKey = callerDedupKey.Trim();
+            if (callerDedupKey.Length > 512) throw new DevelopmentApiException(400, "invalid_dedup_key", "dedupKey is too long");
+            dedupInput = "caller:" + callerDedupKey;
+        }
+        // Deduplication is namespaced by router + project: caller-supplied keys can only dedupe
+        // records within their own project and can never read or collide with another project's row.
+        var scopedRaw = $"{settings.RouterId}\n{projectId}\n{dedupInput}";
+        var dedupKey = "tt1p:" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(scopedRaw))).ToLowerInvariant();
+        await TaskGate.WaitAsync(ct);
+        try
+        {
+            var existing = await _db.DevelopmentToolTelemetry.FirstOrDefaultAsync(t => t.DedupKey == dedupKey && t.ProjectId == projectId, ct);
+            if (existing is not null)
+                return new JsonObject { ["created"] = false, ["telemetry"] = ToolTelemetryToJson(existing) };
+            var row = new DevelopmentToolTelemetry
+            {
+                RouterId = settings.RouterId,
+                DedupKey = dedupKey,
+                ProjectId = projectId,
+                SessionId = sessionId,
+                TaskId = taskId,
+                ToolName = toolName,
+                Calls = calls,
+                RequestBytes = requestBytes,
+                ResponseBytes = responseBytes,
+                WaitMs = waitMs,
+                DurationMs = durationMs,
+                ErrorCalls = errorCalls,
+                Retries = retries,
+                FailureCategory = failureCategory,
+                Synthetic = synthetic,
+                FirstAt = at,
+                LastAt = at,
+                RecordedAt = DateTimeOffset.UtcNow
+            };
+            _db.DevelopmentToolTelemetry.Add(row);
+            await _db.SaveChangesAsync(ct);
+            return new JsonObject { ["created"] = true, ["telemetry"] = ToolTelemetryToJson(row) };
+        }
+        finally
+        {
+            TaskGate.Release();
+        }
+    }
+
+    public async Task<JsonObject> ListToolTelemetryAsync(string? projectId, Guid? sessionId, int limit, DevelopmentPrincipal auth, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(projectId) && !auth.IsAdmin)
+            projectId = auth.ProjectId;
+        if (!string.IsNullOrWhiteSpace(projectId))
+        {
+            projectId = RequireProjectId(projectId);
+            if (!auth.CanAccessProject(projectId))
+                throw new DevelopmentApiException(403, "project_scope_denied", "credential is not scoped to this project");
+        }
+        limit = Math.Clamp(limit, 1, 500);
+        var q = _db.DevelopmentToolTelemetry.AsNoTracking().AsQueryable();
+        if (!string.IsNullOrWhiteSpace(projectId)) q = q.Where(t => t.ProjectId == projectId);
+        if (sessionId is { } sid) q = q.Where(t => t.SessionId == sid);
+        var loadedRows = await q.ToListAsync(ct);
+        var rows = loadedRows.OrderByDescending(t => t.RecordedAt).Take(limit).ToList();
+        var arr = new JsonArray();
+        foreach (var r in rows) arr.Add(ToolTelemetryToJson(r));
+        return new JsonObject { ["telemetry"] = arr, ["count"] = arr.Count };
+    }
 
     // ==================== RECORD ATTEMPT / BACKFILL / CLEANUP ====================
 
@@ -887,6 +1077,8 @@ public sealed partial class DevelopmentService
                 .Where(r => r.WindowEnd < cutoff || r.RecordedAt < cutoff).ToList();
             var comparisons = (await _db.DevelopmentSavingsComparisons.ToListAsync(ct))
                 .Where(c => c.CreatedAt < cutoff).ToList();
+            var toolTelemetry = (await _db.DevelopmentToolTelemetry.ToListAsync(ct))
+                .Where(t => t.RecordedAt < cutoff).ToList();
             int syntheticUsage = usage.Count(r => r.Synthetic);
             if (!dryRun)
             {
@@ -894,6 +1086,7 @@ public sealed partial class DevelopmentService
                 _db.DevelopmentUsageRecords.RemoveRange(usage);
                 _db.DevelopmentTeacherUsage.RemoveRange(teacher);
                 _db.DevelopmentSavingsComparisons.RemoveRange(comparisons);
+                _db.DevelopmentToolTelemetry.RemoveRange(toolTelemetry);
                 await _db.SaveChangesAsync(ct);
             }
             return new JsonObject
@@ -906,6 +1099,7 @@ public sealed partial class DevelopmentService
                 ["deletedSyntheticUsageRecords"] = syntheticUsage,
                 ["deletedTeacherUsage"] = teacher.Count,
                 ["deletedComparisons"] = comparisons.Count,
+                ["deletedToolTelemetry"] = toolTelemetry.Count,
                 ["artifactGcIndependent"] = true
             };
         }
@@ -949,9 +1143,11 @@ public sealed partial class DevelopmentService
             var usage = await _db.DevelopmentUsageRecords.Where(r => r.ProjectId == projectId).ToListAsync(ct);
             var teacher = await _db.DevelopmentTeacherUsage.Where(r => r.ProjectId == projectId).ToListAsync(ct);
             var comparisons = await _db.DevelopmentSavingsComparisons.Where(c => c.ProjectId == projectId).ToListAsync(ct);
+            var toolTelemetry = await _db.DevelopmentToolTelemetry.Where(t => t.ProjectId == projectId).ToListAsync(ct);
             _db.DevelopmentUsageRecords.RemoveRange(usage);
             _db.DevelopmentTeacherUsage.RemoveRange(teacher);
             _db.DevelopmentSavingsComparisons.RemoveRange(comparisons);
+            _db.DevelopmentToolTelemetry.RemoveRange(toolTelemetry);
             _db.DevelopmentBaselineRuns.RemoveRange(runs);
             _db.DevelopmentBaselines.RemoveRange(baselines);
             await SuppressUsageSourcesAsync(usage, ct, projectId);
@@ -964,7 +1160,8 @@ public sealed partial class DevelopmentService
                 ["deletedTeacherUsage"] = teacher.Count,
                 ["deletedComparisons"] = comparisons.Count,
                 ["deletedBaselines"] = baselines.Count,
-                ["deletedBaselineRuns"] = runs.Count
+                ["deletedBaselineRuns"] = runs.Count,
+                ["deletedToolTelemetry"] = toolTelemetry.Count
             };
         }
         finally
@@ -1842,6 +2039,7 @@ public sealed partial class DevelopmentService
             ["teacherModel"] = b.TeacherModel,
             ["provider"] = b.Provider,
             ["countingConvention"] = b.CountingConvention,
+            ["teacherEffort"] = b.TeacherEffort,
             ["startingRevision"] = b.StartingRevision,
             ["goalFingerprint"] = b.GoalFingerprint,
             ["method"] = b.Method,
@@ -1875,7 +2073,7 @@ public sealed partial class DevelopmentService
         var allowed = new HashSet<string>(StringComparer.Ordinal)
         {
             "projectId", "label", "teacherClient", "teacherModel", "provider", "countingConvention",
-            "startingRevision", "goalFingerprint", "method", "notes", "synthetic", "runs"
+            "teacherEffort", "startingRevision", "goalFingerprint", "method", "notes", "synthetic", "runs"
         };
         foreach (var kv in body)
             if (!allowed.Contains(kv.Key))
@@ -1890,6 +2088,9 @@ public sealed partial class DevelopmentService
             : null;
         if (string.IsNullOrWhiteSpace(provider)) provider = null;
         var convention = ParseSafeLabel(body["countingConvention"]?.GetValue<string>() ?? UsageMappingName, "countingConvention", 64, "invalid_baseline");
+        string? baselineTeacherEffort = null;
+        if (body["teacherEffort"] is { } teNode)
+            baselineTeacherEffort = DevelopmentPolicy.ValidateTeacherEffort(teNode);
         var startingRevision = (body["startingRevision"]?.GetValue<string>() ?? "").Trim();
         if (startingRevision.Length == 0 || startingRevision.Length > 128 || startingRevision.Any(c => c < 32))
             throw new DevelopmentApiException(400, "starting_revision_required", "startingRevision is required");
@@ -1990,6 +2191,7 @@ public sealed partial class DevelopmentService
             TeacherModel = teacherModel,
             Provider = provider,
             CountingConvention = convention,
+            TeacherEffort = baselineTeacherEffort,
             StartingRevision = startingRevision,
             GoalFingerprint = goalFingerprint,
             Method = method,
@@ -2440,6 +2642,51 @@ public sealed partial class DevelopmentService
         return obj;
     }
 
+    /// <summary>
+    /// Derive historical guided teacher effort only from immutable task policy snapshots captured
+    /// at task registration. Missing snapshots are unknown (never guessed as standard), and
+    /// sessions containing both standard and economy tasks are attributed as mixed.
+    /// </summary>
+    private static (string Effort, JsonObject Coverage) DeriveHistoricalTeacherEffort(IEnumerable<DevelopmentTask> tasks)
+    {
+        int total = 0, standard = 0, economy = 0, unknown = 0;
+        foreach (var task in tasks)
+        {
+            total++;
+            string? effort = null;
+            try
+            {
+                var snap = DevelopmentJson.ParseObject(task.PolicySnapshotJson);
+                if (snap["teacherEffort"] is JsonValue tev && tev.TryGetValue<string>(out var raw) && !string.IsNullOrWhiteSpace(raw))
+                    effort = raw.Trim().ToLowerInvariant();
+            }
+            catch
+            {
+                effort = null;
+            }
+            if (effort == "standard") standard++;
+            else if (effort == "economy") economy++;
+            else unknown++;
+        }
+        bool mixed = standard > 0 && economy > 0;
+        string resolved = mixed ? "mixed"
+            : unknown > 0 ? "unknown"
+            : standard > 0 ? "standard"
+            : economy > 0 ? "economy"
+            : "unknown";
+        var coverage = new JsonObject
+        {
+            ["tasks"] = total,
+            ["standard"] = standard,
+            ["economy"] = economy,
+            ["unknown"] = unknown,
+            ["complete"] = total > 0 && unknown == 0,
+            ["mixed"] = mixed,
+            ["source"] = "task_policy_snapshots"
+        };
+        return (resolved, coverage);
+    }
+
     public async Task<JsonObject> CompareSavingsAsync(JsonObject body, DevelopmentPrincipal auth, CancellationToken ct)
     {
         if (!auth.IsAdmin)
@@ -2467,6 +2714,7 @@ public sealed partial class DevelopmentService
         var usageRecords = await _db.DevelopmentUsageRecords.AsNoTracking().Where(r => r.SessionId == sessionId).ToListAsync(ct);
         var externalSummary = BuildExternalStudentSummary(usageRecords, baseline.Synthetic);
         var attDate = (session.ClosedAt ?? session.CreatedAt).ToUniversalTime();
+        var (sessionEffort, sessionEffortCoverage) = DeriveHistoricalTeacherEffort(tasksOrdered);
         var sessionStarting = ComputeSessionStartingRevision(tasksOrdered);
         var sessionGoal = ComputeSessionGoalFingerprint(tasksOrdered);
         bool workCompleted = SessionWorkCompleted(tasksOrdered, session, out var qualityOutcome);
@@ -2509,6 +2757,9 @@ public sealed partial class DevelopmentService
             ["teacherClient"] = baseline.TeacherClient,
             ["teacherModel"] = baseline.TeacherModel,
             ["provider"] = baseline.Provider,
+            ["teacherEffort"] = sessionEffort,
+            ["teacherEffortCoverage"] = sessionEffortCoverage,
+            ["baselineTeacherEffort"] = baseline.TeacherEffort,
             ["startingRevision"] = baseline.StartingRevision,
             ["sessionStartingRevision"] = sessionStarting,
             ["goalFingerprint"] = baseline.GoalFingerprint,
@@ -2640,6 +2891,9 @@ public sealed partial class DevelopmentService
             ["estimatedTeacherSavings"] = c.TeacherSavings,
             ["savingsPercent"] = c.SavingsPercent,
             ["qualityOutcome"] = c.QualityOutcome,
+            ["teacherEffort"] = snap["teacherEffort"]?.GetValue<string>() ?? "unknown",
+            ["teacherEffortCoverage"] = snap["teacherEffortCoverage"]?.DeepClone(),
+            ["baselineTeacherEffort"] = snap["baselineTeacherEffort"]?.GetValue<string>(),
             ["synthetic"] = snap["synthetic"]?.GetValue<bool>() ?? false,
             ["sessionCompletionDate"] = snap["sessionCompletionDate"]?.DeepClone(),
             ["createdAt"] = c.CreatedAt.ToUniversalTime().ToString("O"),
@@ -2921,10 +3175,54 @@ public sealed partial class DevelopmentService
                 ["cacheRead"] = kv.Value[3], ["cacheWrite"] = kv.Value[4], ["total"] = kv.Value[5]
             });
         }
+        var effortGroups = new Dictionary<string, JsonObject>(StringComparer.Ordinal);
+        var effortKeys = new[] { "standard", "economy", "mixed", "unknown" };
+        foreach (var c in matched)
+        {
+            var snap = DevelopmentJson.ParseObject(c.SnapshotJson);
+            var rawEffort = snap["teacherEffort"]?.GetValue<string>() ?? "unknown";
+            var effort = effortKeys.Contains(rawEffort) ? rawEffort : "unknown";
+            if (!effortGroups.TryGetValue(effort, out var grp))
+            {
+                grp = new JsonObject
+                {
+                    ["sessions"] = 0L,
+                    ["baselineTeacherTokens"] = 0L,
+                    ["guidedTeacherTokens"] = 0L
+                };
+                effortGroups[effort] = grp;
+            }
+            grp["sessions"] = (grp["sessions"]?.GetValue<long>() ?? 0) + 1;
+            grp["baselineTeacherTokens"] = (grp["baselineTeacherTokens"]?.GetValue<long>() ?? 0) + (c.BaselineTokens ?? 0);
+            grp["guidedTeacherTokens"] = (grp["guidedTeacherTokens"]?.GetValue<long>() ?? 0) + (c.GuidedTeacherTokens ?? 0);
+        }
+        var effortArr = new JsonArray();
+        foreach (var effort in effortKeys)
+        {
+            if (!effortGroups.TryGetValue(effort, out var grp))
+            {
+                effortArr.Add(new JsonObject { ["teacherEffort"] = effort, ["sessions"] = 0, ["baselineTeacherTokens"] = null, ["guidedTeacherTokens"] = null, ["estimatedTeacherSavings"] = null, ["savingsPercent"] = null });
+                continue;
+            }
+            var b = grp["baselineTeacherTokens"]?.GetValue<long>() ?? 0;
+            var g = grp["guidedTeacherTokens"]?.GetValue<long>() ?? 0;
+            effortArr.Add(new JsonObject
+            {
+                ["teacherEffort"] = effort,
+                ["sessions"] = grp["sessions"]?.GetValue<long>() ?? 0,
+                ["baselineTeacherTokens"] = b,
+                ["guidedTeacherTokens"] = g,
+                ["estimatedTeacherSavings"] = b - g,
+                ["savingsPercent"] = b > 0 ? Math.Round(100.0 * (b - g) / b, 4) : null
+            });
+        }
         return new JsonObject
         {
             ["comparableSessions"] = matchedCount,
             ["totalSessions"] = totalSessions,
+            ["byTeacherEffort"] = effortArr,
+            ["teacherEffortAttribution"] = "Derived from immutable task policy snapshots captured at task registration; mixed-effort and unknown sessions are reported separately and never guessed as standard.",
+            ["comparisonKindNote"] = "Baselines are teacher-only runs; teacherEffort describes the guided session (standard/economy/mixed/unknown) separately from the teacher-only baseline.",
             ["coverage"] = new JsonObject
             {
                 ["comparable"] = matchedCount,
@@ -2965,6 +3263,42 @@ public sealed partial class DevelopmentService
         }
         int retries = ctx.RealRecords.Count(r => r.AttemptNumber > 1);
         long elapsedMs = ctx.RealRecords.Sum(r => (long)(r.DurationMs ?? 0));
+        int recoveredAttempts = ctx.RealRecords.Count(r => r.RecoveredFromAttempt.HasValue);
+        int reviewAttempts = ctx.RealRecords.Count(r => string.Equals(r.AttemptRole, "review", StringComparison.OrdinalIgnoreCase) || string.Equals(r.TaskKind, "review", StringComparison.OrdinalIgnoreCase));
+        int failedAttempts = ctx.RealRecords.Count(r => !string.Equals(r.Outcome, "passed", StringComparison.OrdinalIgnoreCase));
+        var failureCategories = new Dictionary<string, int>(StringComparer.Ordinal);
+        foreach (var r in ctx.RealRecords)
+        {
+            var cat = string.IsNullOrWhiteSpace(r.FailureCategory) ? null : r.FailureCategory;
+            if (cat is null)
+            {
+                if (string.Equals(r.Outcome, "passed", StringComparison.OrdinalIgnoreCase)) continue;
+                cat = "unknown";
+            }
+            failureCategories[cat] = failureCategories.TryGetValue(cat, out var fc) ? fc + 1 : 1;
+        }
+        int acceptedChanges = ctx.Tasks.Count(t => t.Kind == "implement" && t.AppliedAt.HasValue && (ctx.ProjectFilter is null || t.ProjectId == ctx.ProjectFilter) && t.AppliedAt.Value >= ctx.Range.From && t.AppliedAt.Value < ctx.Range.To);
+        var toolTotals = new JsonObject
+        {
+            ["calls"] = ctx.RealToolTelemetry.Sum(t => (long)t.Calls),
+            ["requestBytes"] = ctx.RealToolTelemetry.Sum(t => t.RequestBytes),
+            ["responseBytes"] = ctx.RealToolTelemetry.Sum(t => t.ResponseBytes),
+            ["waitMs"] = ctx.RealToolTelemetry.Sum(t => t.WaitMs),
+            ["durationMs"] = ctx.RealToolTelemetry.Sum(t => t.DurationMs),
+            ["errorCalls"] = ctx.RealToolTelemetry.Sum(t => (long)t.ErrorCalls),
+            ["retries"] = ctx.RealToolTelemetry.Sum(t => (long)t.Retries),
+            ["failureCategories"] = new JsonObject(),
+            ["note"] = "Serialized tool bytes are measured separately from tokens and are never treated as token savings."
+        };
+        var toolFailure = new Dictionary<string, int>(StringComparer.Ordinal);
+        foreach (var t in ctx.RealToolTelemetry)
+            if (!string.IsNullOrWhiteSpace(t.FailureCategory))
+                toolFailure[t.FailureCategory!] = toolFailure.TryGetValue(t.FailureCategory!, out var tc) ? tc + 1 : t.ErrorCalls;
+        var toolFailObj = new JsonObject();
+        foreach (var kv in toolFailure.OrderBy(k => k.Key)) toolFailObj[kv.Key] = kv.Value;
+        toolTotals["failureCategories"] = toolFailObj;
+        var failureObj = new JsonObject();
+        foreach (var kv in failureCategories.OrderBy(k => k.Key)) failureObj[kv.Key] = kv.Value;
 
         // Sessions considered for teacher/savings in range after filters.
         var sessionsInScope = ctx.RangeSessionIds
@@ -3075,6 +3409,16 @@ public sealed partial class DevelopmentService
         {
             if (r.TargetKind == "external") synExternal.Add(r); else synLocal.Add(r);
         }
+        var synTool = new JsonObject
+        {
+            ["calls"] = ctx.SyntheticToolTelemetry.Sum(t => (long)t.Calls),
+            ["requestBytes"] = ctx.SyntheticToolTelemetry.Sum(t => t.RequestBytes),
+            ["responseBytes"] = ctx.SyntheticToolTelemetry.Sum(t => t.ResponseBytes),
+            ["waitMs"] = ctx.SyntheticToolTelemetry.Sum(t => t.WaitMs),
+            ["durationMs"] = ctx.SyntheticToolTelemetry.Sum(t => t.DurationMs),
+            ["errorCalls"] = ctx.SyntheticToolTelemetry.Sum(t => (long)t.ErrorCalls),
+            ["retries"] = ctx.SyntheticToolTelemetry.Sum(t => (long)t.Retries)
+        };
         var synSessions = ctx.RangeSessionIds.OrderBy(x => x).ToList();
         var synTeacherRows = ctx.SyntheticTeacherRows.Where(r => synSessions.Contains(r.SessionId)).ToList();
         var synTeacher = BuildTeacherTotals(ctx, synTeacherRows, synSessions, out _);
@@ -3087,13 +3431,34 @@ public sealed partial class DevelopmentService
                      .OrderByDescending(c => c.CompletedAt ?? c.CreatedAt).Take(100))
             comparisonsArr.Add(ComparisonToJson(c));
 
+        var synFailures = new Dictionary<string, int>(StringComparer.Ordinal);
+        foreach (var r in ctx.SyntheticRecords)
+        {
+            var cat = string.IsNullOrWhiteSpace(r.FailureCategory) ? null : r.FailureCategory;
+            if (cat is null)
+            {
+                if (string.Equals(r.Outcome, "passed", StringComparison.OrdinalIgnoreCase)) continue;
+                cat = "unknown";
+            }
+            synFailures[cat] = synFailures.TryGetValue(cat, out var sfc) ? sfc + 1 : 1;
+        }
+        var synFailObj = new JsonObject();
+        foreach (var kv in synFailures.OrderBy(k => k.Key)) synFailObj[kv.Key] = kv.Value;
         var synthetic = new JsonObject
         {
             ["excludedFromRealTotals"] = true,
             ["usageRecords"] = ctx.SyntheticRecords.Count,
+            ["attempts"] = ctx.SyntheticRecords.Count,
+            ["measuredAttempts"] = ctx.SyntheticRecords.Count(r => r.UsageStatus == "measured"),
+            ["retries"] = ctx.SyntheticRecords.Count(r => r.AttemptNumber > 1),
+            ["recoveredAttempts"] = ctx.SyntheticRecords.Count(r => r.RecoveredFromAttempt.HasValue),
+            ["failedAttempts"] = ctx.SyntheticRecords.Count(r => !string.Equals(r.Outcome, "passed", StringComparison.OrdinalIgnoreCase)),
+            ["reviewAttempts"] = ctx.SyntheticRecords.Count(r => string.Equals(r.AttemptRole, "review", StringComparison.OrdinalIgnoreCase) || string.Equals(r.TaskKind, "review", StringComparison.OrdinalIgnoreCase)),
+            ["failureCategories"] = synFailObj,
             ["localStudent"] = synLocal.ToJson(),
             ["externalStudent"] = synExternal.ToJson(),
             ["teacher"] = synTeacher,
+            ["toolTelemetry"] = synTool,
             ["comparisons"] = synComparisons,
             ["baselines"] = synBaselines,
             ["note"] = "Synthetic test records are excluded from real totals and comparisons."
@@ -3113,11 +3478,17 @@ public sealed partial class DevelopmentService
                 ["attempts"] = ctx.RealRecords.Count,
                 ["measuredAttempts"] = ctx.RealRecords.Count(r => r.UsageStatus == "measured"),
                 ["retries"] = retries,
+                ["recoveredAttempts"] = recoveredAttempts,
+                ["failedAttempts"] = failedAttempts,
+                ["reviewAttempts"] = reviewAttempts,
+                ["acceptedChanges"] = acceptedChanges,
+                ["failureCategories"] = failureObj,
                 ["elapsedMs"] = elapsedMs,
                 ["unverified"] = UnverifiedToJson(ctx.RealRecords),
                 ["localStudent"] = localTotals.ToJson("local"),
                 ["externalStudent"] = externalTotals.ToJson("external"),
-                ["teacher"] = teacherTotals
+                ["teacher"] = teacherTotals,
+                ["telemetry"] = toolTotals
             },
             ["savings"] = savings,
             ["mixedProviderTotals"] = new JsonObject
@@ -3356,6 +3727,8 @@ public sealed partial class DevelopmentService
             foreach (var r in teacherRows) tArr.Add(TeacherUsageToJson(r));
             var cArr = new JsonArray();
             foreach (var c in comparisons) cArr.Add(ComparisonToJson(c));
+            var ttArr = new JsonArray();
+            foreach (var t in ctx.RealToolTelemetry.OrderByDescending(t => t.RecordedAt)) ttArr.Add(ToolTelemetryToJson(t));
             var payload = new JsonObject
             {
                 ["exportVersion"] = 1,
@@ -3368,7 +3741,8 @@ public sealed partial class DevelopmentService
                 ["summary"] = summary,
                 ["usageRecords"] = recArr,
                 ["teacherUsage"] = tArr,
-                ["comparisons"] = cArr
+                ["comparisons"] = cArr,
+                ["toolTelemetry"] = ttArr
             };
             return ("application/json", payload.ToJsonString(new JsonSerializerOptions { WriteIndented = true }), $"guided-usage-{stamp}.json");
         }

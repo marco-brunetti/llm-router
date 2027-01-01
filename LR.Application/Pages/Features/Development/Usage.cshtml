@@ -17,6 +17,9 @@
     var trend = Model.Summary["trend"] as JsonArray ?? new JsonArray();
     var projects = Model.Summary["projects"] as JsonArray ?? new JsonArray();
     var comparisons = Model.Summary["comparisons"] as JsonArray ?? new JsonArray();
+    var telemetryTotals = totals["telemetry"] as JsonObject ?? new JsonObject();
+    var failureCats = totals["failureCategories"] as JsonObject ?? new JsonObject();
+    var effortBreakdown = savings["byTeacherEffort"] as JsonArray ?? new JsonArray();
     var sessions = Model.Sessions["sessions"] as JsonArray ?? new JsonArray();
     var teacherRecords = Model.TeacherUsage["records"] as JsonArray ?? new JsonArray();
     var baselines = Model.Baselines["baselines"] as JsonArray ?? new JsonArray();
@@ -143,10 +146,42 @@
         <div class="flex flex-wrap gap-x-6 gap-y-1">
             <span>Attempts: @Model.Num(totals["attempts"]) (@Model.Num(totals["measuredAttempts"]) measured)</span>
             <span>Retries: @Model.Num(totals["retries"])</span>
+            <span>Recovered: @Model.Num(totals["recoveredAttempts"])</span>
+            <span>Failed attempts: @Model.Num(totals["failedAttempts"])</span>
+            <span>Review attempts: @Model.Num(totals["reviewAttempts"])</span>
+            <span>Accepted changes: @Model.Num(totals["acceptedChanges"])</span>
             <span>Elapsed: @Model.Num(totals["elapsedMs"]) ms</span>
             <span>Partial: @Model.Num(unverified["partial"]) · Missing: @Model.Num(unverified["missing"]) · Malformed: @Model.Num(unverified["malformed"]) · Unavailable: @Model.Num(unverified["unavailable"]) · Legacy partial (excluded): @Model.Num(unverified["legacyPartial"])</span>
             <span>Synthetic (excluded): @Model.Num(synthetic["usageRecords"]) records, local @Model.Num((synthetic["localStudent"] as JsonObject)?["total"]), external @Model.Num((synthetic["externalStudent"] as JsonObject)?["total"]), teacher @Model.Num((synthetic["teacher"] as JsonObject)?["total"]), comparisons @Model.Num(synthetic["comparisons"])</span>
         </div>
+        <div class="flex flex-wrap gap-x-6 gap-y-1 text-text-secondary">
+            <span>Tool calls: @Model.Num(telemetryTotals["calls"])</span>
+            <span>Request bytes: @Model.Num(telemetryTotals["requestBytes"])</span>
+            <span>Response bytes: @Model.Num(telemetryTotals["responseBytes"])</span>
+            <span>Waits ms: @Model.Num(telemetryTotals["waitMs"])</span>
+            <span>Tool errors: @Model.Num(telemetryTotals["errorCalls"])</span>
+            <span>Tool retries: @Model.Num(telemetryTotals["retries"])</span>
+            <span>Byte counts are separate from tokens and never treated as token savings.</span>
+        </div>
+        @if (failureCats.Count > 0)
+        {
+            <div>Attempt failure categories: @foreach (var kv in failureCats) { <span class="mr-3 font-mono">@kv.Key=@kv.Value?.ToJsonString()</span> }</div>
+        }
+        @if (effortBreakdown.Count > 0)
+        {
+            <div class="overflow-x-auto">
+                <div class="font-semibold text-neon-cyan mt-2">Guided teacher effort breakdown (teacher-only baselines are separate)</div>
+                <table class="w-full text-xs mt-1">
+                    <thead><tr class="text-left text-text-secondary"><th>Teacher effort</th><th>Sessions</th><th>Teacher-only baseline tokens</th><th>Guided teacher tokens</th><th>Estimated teacher savings</th><th>%</th></tr></thead>
+                    <tbody>
+                        @foreach (var e in effortBreakdown.OfType<JsonObject>())
+                        {
+                            <tr class="border-t border-gray-700/20"><td>@Model.Str(e["teacherEffort"])</td><td>@Model.Num(e["sessions"])</td><td>@Model.Num(e["baselineTeacherTokens"])</td><td>@Model.Num(e["guidedTeacherTokens"])</td><td>@(e["estimatedTeacherSavings"] is null ? "—" : Model.Num(e["estimatedTeacherSavings"]))</td><td>@(e["savingsPercent"] is null ? "—" : Model.Num(e["savingsPercent"]))</td></tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        }
         @if (savings["unavailableReasons"] is JsonObject reasons && reasons.Count > 0)
         {
             <div>Unmatched session reasons: @foreach (var kv in reasons) { <span class="mr-3 font-mono">@kv.Key=@kv.Value?.ToJsonString()</span> }</div>

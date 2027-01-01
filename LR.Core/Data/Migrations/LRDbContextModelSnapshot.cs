@@ -359,6 +359,10 @@ namespace LR.Core.Migrations
                         .HasMaxLength(64)
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("TeacherEffort")
+                        .HasMaxLength(32)
+                        .HasColumnType("TEXT");
+
                     b.Property<string>("TeacherModel")
                         .IsRequired()
                         .HasMaxLength(256)
@@ -871,6 +875,11 @@ namespace LR.Core.Migrations
                         .HasMaxLength(64)
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("DefaultTeacherEffort")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("TEXT");
+
                     b.Property<bool>("Enabled")
                         .HasColumnType("INTEGER");
 
@@ -1150,6 +1159,10 @@ namespace LR.Core.Migrations
                     b.Property<int?>("ExitCode")
                         .HasColumnType("INTEGER");
 
+                    b.Property<string>("FailureCategory")
+                        .HasMaxLength(64)
+                        .HasColumnType("TEXT");
+
                     b.Property<string>("FailureCode")
                         .HasMaxLength(128)
                         .HasColumnType("TEXT");
@@ -1173,6 +1186,9 @@ namespace LR.Core.Migrations
                     b.Property<string>("Provider")
                         .HasMaxLength(64)
                         .HasColumnType("TEXT");
+
+                    b.Property<int?>("RecoveredFromAttempt")
+                        .HasColumnType("INTEGER");
 
                     b.Property<DateTimeOffset>("StartedAt")
                         .HasColumnType("TEXT");
@@ -1439,6 +1455,87 @@ namespace LR.Core.Migrations
                     b.ToTable("DevelopmentTeacherUsage", (string)null);
                 });
 
+            modelBuilder.Entity("LR.Core.Models.DevelopmentToolTelemetry", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("Calls")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("DedupKey")
+                        .IsRequired()
+                        .HasMaxLength(512)
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("DurationMs")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("ErrorCalls")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("FailureCategory")
+                        .HasMaxLength(64)
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTimeOffset>("FirstAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTimeOffset>("LastAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ProjectId")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTimeOffset>("RecordedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("RequestBytes")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long>("ResponseBytes")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("Retries")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("RouterId")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid?>("SessionId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<bool>("Synthetic")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<Guid?>("TaskId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ToolName")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("WaitMs")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("DedupKey")
+                        .IsUnique();
+
+                    b.HasIndex("RouterId", "ProjectId");
+
+                    b.HasIndex("ProjectId", "SessionId", "RecordedAt");
+
+                    b.ToTable("DevelopmentToolTelemetry", (string)null);
+                });
+
             modelBuilder.Entity("LR.Core.Models.DevelopmentUsageRecord", b =>
                 {
                     b.Property<Guid>("Id")
@@ -1469,6 +1566,10 @@ namespace LR.Core.Migrations
 
                     b.Property<bool>("ExcludedFromVerified")
                         .HasColumnType("INTEGER");
+
+                    b.Property<string>("FailureCategory")
+                        .HasMaxLength(64)
+                        .HasColumnType("TEXT");
 
                     b.Property<bool>("LegacyPartial")
                         .HasColumnType("INTEGER");
@@ -1526,6 +1627,9 @@ namespace LR.Core.Migrations
 
                     b.Property<DateTimeOffset>("RecordedAt")
                         .HasColumnType("TEXT");
+
+                    b.Property<int?>("RecoveredFromAttempt")
+                        .HasColumnType("INTEGER");
 
                     b.Property<string>("RouterId")
                         .IsRequired()

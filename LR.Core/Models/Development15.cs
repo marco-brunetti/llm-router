@@ -144,6 +144,11 @@ public class DevelopmentUsageRecord
     [MaxLength(64)]
     public string UsageSource { get; set; } = "unavailable";
 
+    [MaxLength(64)]
+    public string? FailureCategory { get; set; }
+
+    public int? RecoveredFromAttempt { get; set; }
+
     /// <summary>passed | failed | cancelled | blocked | interrupted | unknown</summary>
     [MaxLength(32)]
     public string Outcome { get; set; } = "unknown";
@@ -285,6 +290,9 @@ public class DevelopmentBaseline
     [MaxLength(64)]
     public string CountingConvention { get; set; } = "usage-mapping-v1";
 
+    [MaxLength(32)]
+    public string? TeacherEffort { get; set; }
+
     [MaxLength(128)]
     public string StartingRevision { get; set; } = string.Empty;
 
@@ -388,6 +396,58 @@ public class DevelopmentSavingsComparison
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
 
     public DateTimeOffset? CompletedAt { get; set; }
+}
+
+/// <summary>
+/// Sanitized teacher tool-call telemetry: aggregated calls, serialized byte counts, waits, retries
+/// and failure categories. No prompts, paths, diffs, tool bodies or raw responses are stored.
+/// </summary>
+[Table("DevelopmentToolTelemetry")]
+public class DevelopmentToolTelemetry
+{
+    [Key]
+    public Guid Id { get; set; } = Guid.NewGuid();
+
+    [MaxLength(128)]
+    public string RouterId { get; set; } = string.Empty;
+
+    [Required, MaxLength(512)]
+    public string DedupKey { get; set; } = string.Empty;
+
+    [Required, MaxLength(128)]
+    public string ProjectId { get; set; } = string.Empty;
+
+    public Guid? SessionId { get; set; }
+
+    public Guid? TaskId { get; set; }
+
+    [MaxLength(64)]
+    public string ToolName { get; set; } = string.Empty;
+
+    public int Calls { get; set; } = 1;
+
+    public long RequestBytes { get; set; }
+
+    public long ResponseBytes { get; set; }
+
+    public long WaitMs { get; set; }
+
+    public long DurationMs { get; set; }
+
+    public int ErrorCalls { get; set; }
+
+    public int Retries { get; set; }
+
+    [MaxLength(64)]
+    public string? FailureCategory { get; set; }
+
+    public bool Synthetic { get; set; }
+
+    public DateTimeOffset FirstAt { get; set; } = DateTimeOffset.UtcNow;
+
+    public DateTimeOffset LastAt { get; set; } = DateTimeOffset.UtcNow;
+
+    public DateTimeOffset RecordedAt { get; set; } = DateTimeOffset.UtcNow;
 }
 
 /// <summary>Operator-supplied versioned model rate for optional cost comparison estimates.</summary>

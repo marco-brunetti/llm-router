@@ -37,13 +37,14 @@ public static class DevelopmentPolicy
     public static readonly string[] AvailableModes = ["teacher-led"];
     public static readonly string[] UnavailableModes = ["router-led", "local-led"];
     public static readonly string[] Qualities = ["maximum", "balanced", "economy", "custom"];
+    public static readonly string[] TeacherEfforts = ["standard", "economy"];
     public static readonly string[] Integrations = ["review-before-apply", "apply-after-review"];
     public static readonly string[] ReviewTriggers =
         ["contract", "slice", "milestone", "failure", "repeated_failure", "risky", "final"];
 
     private static readonly string[] OverrideFields =
     [
-        "mode", "quality", "implementationPreset", "fastPreset", "reviewPreset",
+        "mode", "quality", "teacherEffort", "implementationPreset", "fastPreset", "reviewPreset",
         "implementationTarget", "fastTarget", "reviewTarget", "integration",
         "maxAttempts", "taskDeadlineSeconds", "coldStartAllowanceSeconds", "reportLimitBytes",
         "reviewTriggers", "requireReviewBeforeApply", "reportBatchRoutine", "escalateRepeatedFailures"
@@ -51,7 +52,7 @@ public static class DevelopmentPolicy
 
     private static readonly string[] GlobalSettingFields =
     [
-        "enabled", "defaultMode", "defaultQuality", "implementationPreset", "fastPreset", "reviewPreset",
+        "enabled", "defaultMode", "defaultQuality", "defaultTeacherEffort", "implementationPreset", "fastPreset", "reviewPreset",
         "implementationTarget", "fastTarget", "reviewTarget",
         "integration", "maxAttempts", "taskDeadlineSeconds", "coldStartAllowanceSeconds", "reportLimitBytes",
         "reviewTriggers", "requireReviewBeforeApply", "reportBatchRoutine", "escalateRepeatedFailures",
@@ -131,6 +132,9 @@ public static class DevelopmentPolicy
                 case "quality":
                     result[key] = ValidateQuality(value);
                     break;
+                case "teacherEffort":
+                    result[key] = ValidateTeacherEffort(value);
+                    break;
                 case "implementationPreset":
                 case "fastPreset":
                 case "reviewPreset":
@@ -171,6 +175,13 @@ public static class DevelopmentPolicy
     {
         if (node is not JsonValue v || !v.TryGetValue<string>(out var raw) || !Qualities.Contains(raw.Trim().ToLowerInvariant()))
             throw new DevelopmentApiException(400, "invalid_quality", $"quality must be one of {string.Join(", ", Qualities)}");
+        return raw.Trim().ToLowerInvariant();
+    }
+
+    public static string ValidateTeacherEffort(JsonNode? node)
+    {
+        if (node is not JsonValue v || !v.TryGetValue<string>(out var raw) || !TeacherEfforts.Contains(raw.Trim().ToLowerInvariant()))
+            throw new DevelopmentApiException(400, "invalid_teacher_effort", $"teacherEffort must be one of {string.Join(", ", TeacherEfforts)}");
         return raw.Trim().ToLowerInvariant();
     }
 
@@ -281,6 +292,10 @@ public static class DevelopmentPolicy
             {
                 result[key] = ValidateQuality(value ?? throw new DevelopmentApiException(400, "invalid_quality", "defaultQuality is required"));
             }
+            else if (key == "defaultTeacherEffort")
+            {
+                result[key] = ValidateTeacherEffort(value ?? throw new DevelopmentApiException(400, "invalid_teacher_effort", "defaultTeacherEffort is required"));
+            }
             else if (key is "implementationPreset" or "fastPreset" or "reviewPreset")
             {
                 if (value is null)
@@ -354,7 +369,7 @@ public static class DevelopmentPolicy
         var layer = new JsonObject();
         var mapping = new (string Src, string Dst)[]
         {
-            ("defaultMode", "mode"), ("defaultQuality", "quality"), ("implementationPreset", "implementationPreset"),
+            ("defaultMode", "mode"), ("defaultQuality", "quality"), ("defaultTeacherEffort", "teacherEffort"), ("implementationPreset", "implementationPreset"),
             ("fastPreset", "fastPreset"), ("reviewPreset", "reviewPreset"),
             ("implementationTarget", "implementationTarget"), ("fastTarget", "fastTarget"), ("reviewTarget", "reviewTarget"),
             ("integration", "integration"),
@@ -415,11 +430,15 @@ public static class DevelopmentPolicy
         var (quality, qualitySrc) = Pick("quality", "balanced");
         if (!Qualities.Contains(quality))
             throw new DevelopmentApiException(400, "invalid_quality", $"unknown quality '{quality}'");
+        var (teacherEffort, teacherEffortSrc) = Pick("teacherEffort", "standard");
+        if (!TeacherEfforts.Contains(teacherEffort))
+            throw new DevelopmentApiException(400, "invalid_teacher_effort", $"unknown teacherEffort '{teacherEffort}'");
 
         var values = new Dictionary<string, JsonNode?>
         {
             ["mode"] = JsonValue.Create(mode),
             ["quality"] = JsonValue.Create(quality),
+            ["teacherEffort"] = JsonValue.Create(teacherEffort),
             ["implementationPreset"] = JsonValue.Create("basalt-Agent-Venus-35B-A3B-NVFP4"),
             ["fastPreset"] = null,
             ["reviewPreset"] = null,
@@ -444,6 +463,7 @@ public static class DevelopmentPolicy
             sources[key] = "builtin";
         sources["mode"] = modeSrc;
         sources["quality"] = qualitySrc;
+        sources["teacherEffort"] = teacherEffortSrc;
 
         foreach (var kv in ProfileDefaults[quality])
         {
@@ -657,6 +677,7 @@ public static class DevelopmentPolicy
             ["policyVersion"] = PolicyVersion,
             ["mode"] = mode,
             ["quality"] = quality,
+            ["teacherEffort"] = teacherEffort,
             ["implementationPreset"] = displayedLegacy["implementation"] is { } ip ? JsonValue.Create(ip) : null,
             ["fastPreset"] = displayedLegacy["fast"] is { } fp ? JsonValue.Create(fp) : null,
             ["reviewPreset"] = displayedLegacy["review"] is { } rp ? JsonValue.Create(rp) : null,
@@ -741,6 +762,9 @@ public static class DevelopmentPolicy
         result["availableModes"] = modes;
         result["unavailableModes"] = unavailable;
         result["availableQualities"] = qs;
+        var tes = new JsonArray();
+        foreach (var te in TeacherEfforts) tes.Add(te);
+        result["availableTeacherEfforts"] = tes;
         result["teacherUsage"] = "unknown unless supplied by the client";
         result["externalEnabled"] = externalEnabled;
         if (presetMetadata is not null)
