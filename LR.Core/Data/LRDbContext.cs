@@ -36,6 +36,15 @@ public class LRDbContext : DbContext
     public DbSet<Models.VllmRecipe> VllmRecipes => Set<Models.VllmRecipe>();
     public DbSet<Models.DiscoveryExclusion> DiscoveryExclusions => Set<Models.DiscoveryExclusion>();
     public DbSet<Models.SyclKeepAliveSettings> SyclKeepAliveSettings => Set<Models.SyclKeepAliveSettings>();
+    public DbSet<Models.DevelopmentSettings> DevelopmentSettings => Set<Models.DevelopmentSettings>();
+    public DbSet<Models.DevelopmentProjectPreferences> DevelopmentProjectPreferences => Set<Models.DevelopmentProjectPreferences>();
+    public DbSet<Models.DevelopmentSession> DevelopmentSessions => Set<Models.DevelopmentSession>();
+    public DbSet<Models.DevelopmentTask> DevelopmentTasks => Set<Models.DevelopmentTask>();
+    public DbSet<Models.DevelopmentTaskAttempt> DevelopmentTaskAttempts => Set<Models.DevelopmentTaskAttempt>();
+    public DbSet<Models.DevelopmentTaskEvent> DevelopmentTaskEvents => Set<Models.DevelopmentTaskEvent>();
+    public DbSet<Models.DevelopmentTaskControl> DevelopmentTaskControls => Set<Models.DevelopmentTaskControl>();
+    public DbSet<Models.DevelopmentCredential> DevelopmentCredentials => Set<Models.DevelopmentCredential>();
+    public DbSet<Models.DevelopmentLease> DevelopmentLeases => Set<Models.DevelopmentLease>();
 
     public LRDbContext(DbContextOptions<LRDbContext> options) : base(options)
     {
@@ -185,6 +194,74 @@ public class LRDbContext : DbContext
         {
             entity.ToTable("SyclKeepAliveSettings");
             entity.Property(e => e.Id).ValueGeneratedNever();
+        });
+
+        // --- Guided Development (Phase 1 ledger) ---
+        modelBuilder.Entity<Models.DevelopmentSettings>(entity =>
+        {
+            entity.ToTable("DevelopmentSettings");
+            entity.Property(e => e.Id).ValueGeneratedNever();
+        });
+        modelBuilder.Entity<Models.DevelopmentProjectPreferences>(entity =>
+        {
+            entity.ToTable("DevelopmentProjectPreferences");
+            entity.HasIndex(e => e.ProjectId).IsUnique();
+        });
+        modelBuilder.Entity<Models.DevelopmentSession>(entity =>
+        {
+            entity.ToTable("DevelopmentSessions");
+            entity.HasIndex(e => new { e.ClientId, e.ProjectId, e.IdempotencyKey }).IsUnique();
+            entity.HasIndex(e => new { e.ProjectId, e.State });
+        });
+        modelBuilder.Entity<Models.DevelopmentTask>(entity =>
+        {
+            entity.ToTable("DevelopmentTasks");
+            entity.HasIndex(e => new { e.ProjectId, e.IdempotencyKey }).IsUnique();
+            entity.HasIndex(e => new { e.ProjectId, e.State });
+            entity.HasIndex(e => new { e.SessionId, e.CreatedAt });
+            entity.HasOne<Models.DevelopmentSession>()
+                .WithMany()
+                .HasForeignKey(t => t.SessionId)
+                .OnDelete(DeleteBehavior.SetNull);
+        });
+        modelBuilder.Entity<Models.DevelopmentTaskAttempt>(entity =>
+        {
+            entity.ToTable("DevelopmentTaskAttempts");
+            entity.HasIndex(e => new { e.TaskId, e.AttemptNumber }).IsUnique();
+            entity.HasOne<Models.DevelopmentTask>()
+                .WithMany()
+                .HasForeignKey(a => a.TaskId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+        modelBuilder.Entity<Models.DevelopmentTaskEvent>(entity =>
+        {
+            entity.ToTable("DevelopmentTaskEvents");
+            entity.HasIndex(e => new { e.TaskId, e.Sequence }).IsUnique();
+            entity.HasOne<Models.DevelopmentTask>()
+                .WithMany()
+                .HasForeignKey(e => e.TaskId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+        modelBuilder.Entity<Models.DevelopmentTaskControl>(entity =>
+        {
+            entity.ToTable("DevelopmentTaskControls");
+            entity.HasIndex(e => new { e.TaskId, e.State });
+            entity.HasOne<Models.DevelopmentTask>()
+                .WithMany()
+                .HasForeignKey(c => c.TaskId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+        modelBuilder.Entity<Models.DevelopmentCredential>(entity =>
+        {
+            entity.ToTable("DevelopmentCredentials");
+            entity.HasIndex(e => e.TokenHash).IsUnique();
+            entity.HasIndex(e => new { e.ProjectId, e.Enabled });
+        });
+        modelBuilder.Entity<Models.DevelopmentLease>(entity =>
+        {
+            entity.ToTable("DevelopmentLeases");
+            entity.Property(e => e.LeaseKey).ValueGeneratedNever();
+            entity.HasIndex(e => new { e.TaskId, e.HolderId });
         });
 
         // ModelPreset configurations

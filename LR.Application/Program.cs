@@ -10,6 +10,7 @@ using LR.Core.Data;
 using LR.Core.Interfaces;
 using LR.Core.Models;
 using LR.Core.Services;
+using LR.Core.Services.Development;
 using LR.Providers;
 using LR.Application.Services;
 using LR.Application.Pages.Api;
@@ -75,6 +76,12 @@ dbPath = Path.GetFullPath(dbPath);
 Directory.CreateDirectory(Path.GetDirectoryName(dbPath)!);
 var connectionString = $"Data Source={dbPath}";
 builder.Services.AddDbContext<LRDbContext>(options => options.UseSqlite(connectionString));
+
+// Guided Development Phase 1: local admin token file (mode 600, beside the DB) + scoped ledger.
+var developmentAdminTokens = new DevelopmentAdminTokenStore(dbPath);
+builder.Services.AddSingleton(developmentAdminTokens);
+builder.Services.AddScoped<DevelopmentService>();
+builder.Services.AddScoped<LR.Application.Services.DevelopmentPageAuth>();
 
 // Provider registry (Singleton — holds runtime IBackendProvider references across scopes)
 builder.Services.AddSingleton<ProviderRegistry>();
@@ -295,9 +302,14 @@ using (var scope = app.Services.CreateScope())
     {
         // First use creates the single AgentSettings row (and its enrollment token).
         await scope.ServiceProvider.GetRequiredService<AgentSettingsService>().GetAsync();
+        // Guided Development settings row + local admin token (feature remains disabled by default).
+        await scope.ServiceProvider.GetRequiredService<DevelopmentService>().GetSettingsAsync();
+        developmentAdminTokens.GetOrCreateToken();
         Console.WriteLine($"database migrated: {dbPath}");
         return 0;
     }
+    await scope.ServiceProvider.GetRequiredService<DevelopmentService>().GetSettingsAsync();
+    developmentAdminTokens.GetOrCreateToken();
 }
 
 // Re-attach to any wrapper processes that outlived a previous router process before accepting
@@ -392,7 +404,28 @@ app.Use(async (context, next) =>
         context.Response.StatusCode = StatusCodes.Status504GatewayTimeout;
         await context.Response.WriteAsJsonAsync(new { error = new { message = ex.Message, type = "timeout_error", code = "queue_timeout" } });
     }
+    catch (LR.Core.Services.Development.DevelopmentApiException ex) when (!context.Response.HasStarted && context.Request.Path.StartsWithSegments("/api/development"))
+    {
+        context.Response.StatusCode = ex.StatusCode;
+        await context.Response.WriteAsJsonAsync(new
+        {
+            error = new
+            {
+                code = ex.Code,
+                message = ex.Message,
+                details = ex.Details
+            }
+        });
+    }
+    catch (System.Text.Json.JsonException) when (!context.Response.HasStarted && context.Request.Path.StartsWithSegments("/api/development"))
+    {
+        context.Response.StatusCode = StatusCodes.Status400BadRequest;
+        await context.Response.WriteAsJsonAsync(new { error = new { code = "invalid_json", message = "request body is not valid JSON" } });
+    }
 });
+
+// Guided Development boundary: loopback-only local administration by default, Host/Origin checks.
+app.UseDevelopmentBoundary();
 
 app.UseStaticFiles();
 app.UseWebSockets();
@@ -569,6 +602,9 @@ app.MapPlaygroundEndpoints();
 
 // Benchmark registry API (profiles/cases/evaluations/ratings/artifacts) — admin-only
 app.MapBenchmarkEndpoints();
+
+// Guided Development control API (authenticated local admin + scoped bridge credentials)
+app.MapDevelopmentEndpoints();
 
 // Map stats API endpoints (Razor Pages return JSON via JsonResult)
 // These are accessible at /api/stats/* routes

@@ -1,0 +1,173 @@
+@page
+@using System.Text.Json.Nodes
+@using LR.Application.Pages.Features.Development
+@model LR.Application.Pages.Features.Development.TasksModel
+@{
+    ViewData["Title"] = "Guided Development · Tasks";
+    ViewData["DevTab"] = "Tasks";
+    var detail = Model.Selected;
+}
+<div class="max-w-7xl mx-auto px-4 py-2 space-y-6">
+    <div>
+        <h1 class="text-3xl font-bold text-neon-cyan">Guided Development</h1>
+        <p class="text-sm text-text-secondary mt-1">Sanitized task ledger: no raw source, credentials, screenshots or unrestricted paths. Artifacts stay on the local bridge.</p>
+    </div>
+    <partial name="_DevNav" />
+    @if (!string.IsNullOrEmpty(Model.FlashMessage))
+    {
+        <div class="rounded-lg p-3 border border-neon-green/30 bg-neon-green/10 text-sm text-neon-green" role="status">@Model.FlashMessage</div>
+    }
+    @if (!string.IsNullOrEmpty(Model.ErrorMessage))
+    {
+        <div class="rounded-lg p-3 border border-red-500/30 bg-red-500/10 text-sm text-red-400" role="alert">@Model.ErrorMessage</div>
+    }
+    @if (!Model.FeatureEnabled)
+    {
+        <div class="bg-cyber-card rounded-xl border border-amber-500/30 p-6 text-sm">
+            Guided Development is disabled on this router. Enable it in <a href="/Features/Development/Settings" class="text-neon-cyan underline">Settings</a>.
+        </div>
+    }
+    else
+    {
+        <form method="get" class="flex flex-wrap gap-2 text-sm items-end">
+            <div>
+                <label class="block text-xs text-text-secondary">Project id</label>
+                <input name="ProjectFilter" value="@Model.ProjectFilter" class="rounded-lg px-3 py-2 bg-cyber-surface border border-gray-600" />
+            </div>
+            <div>
+                <label class="block text-xs text-text-secondary">State</label>
+                <select name="StateFilter" class="rounded-lg px-3 py-2 bg-cyber-surface border border-gray-600">
+                    <option value="">— any —</option>
+                    @foreach (var s in new[] { "queued", "preparing", "running", "validating", "awaiting_review", "applying", "completed", "blocked", "paused", "cancelling", "cancelled", "failed", "interrupted", "conflict" })
+                    {
+                        <option value="@s" selected="@(Model.StateFilter == s)">@s</option>
+                    }
+                </select>
+            </div>
+            <div>
+                <label class="block text-xs text-text-secondary">Kind</label>
+                <select name="KindFilter" class="rounded-lg px-3 py-2 bg-cyber-surface border border-gray-600">
+                    <option value="">— any —</option>
+                    @foreach (var k in new[] { "implement", "inspect", "review" })
+                    {
+                        <option value="@k" selected="@(Model.KindFilter == k)">@k</option>
+                    }
+                </select>
+            </div>
+            <button type="submit" class="px-4 py-2 rounded-lg border border-neon-cyan/30 text-neon-cyan">Filter</button>
+        </form>
+
+        <section class="bg-cyber-card rounded-xl border border-gray-700/30 p-4 overflow-x-auto">
+            <table class="w-full text-xs">
+                <thead><tr class="text-left text-text-secondary"><th>Project</th><th>Mode / profile</th><th>Kind</th><th>State</th><th>Worker preset</th><th>Elapsed</th><th>Attempts</th><th>Checks</th><th>Usage</th><th>Heartbeat</th><th>Reason</th><th></th></tr></thead>
+                <tbody>
+                    @foreach (var t in Model.Tasks)
+                    {
+                        var tid = TasksModel.Text(t, "id");
+                        <tr class="border-t border-gray-700/20">
+                            <td class="py-2">@(TasksModel.Text(t, "projectAlias").Length > 0 ? TasksModel.Text(t, "projectAlias") : TasksModel.Text(t, "projectId"))</td>
+                            <td class="py-2">@TasksModel.Text(t, "mode") · @TasksModel.Text(t, "quality")</td>
+                            <td class="py-2">@TasksModel.Text(t, "kind")</td>
+                            <td class="py-2 font-mono">@TasksModel.Text(t, "state")</td>
+                            <td class="py-2 font-mono">@TasksModel.Text(t, "workerPreset")</td>
+                            <td class="py-2">@TasksModel.Text(t, "elapsedSeconds")s</td>
+                            <td class="py-2">@TasksModel.Text(t, "attemptCount") / @TasksModel.Text(t, "maxAttempts")</td>
+                            <td class="py-2">@TasksModel.Text(t, "checkCount")</td>
+                            <td class="py-2">@TasksModel.Text(t, "localUsage", "source")</td>
+                            <td class="py-2">@TasksModel.Text(t, "lastHeartbeatAt")</td>
+                            <td class="py-2 text-amber-400">@TasksModel.Text(t, "lastFailureCode")</td>
+                            <td class="py-2"><a class="text-neon-cyan hover:underline" href="/Features/Development/Tasks?Id=@Uri.EscapeDataString(tid)&StateFilter=@Uri.EscapeDataString(Model.StateFilter ?? "")&ProjectFilter=@Uri.EscapeDataString(Model.ProjectFilter ?? "")&KindFilter=@Uri.EscapeDataString(Model.KindFilter ?? "")">Details</a></td>
+                        </tr>
+                    }
+                    @if (Model.Tasks.Count == 0)
+                    {
+                        <tr><td colspan="12" class="py-4 text-text-secondary">No tasks recorded yet.</td></tr>
+                    }
+                </tbody>
+            </table>
+        </section>
+
+        @if (detail is not null)
+        {
+            var summary = detail["summary"];
+            <section class="bg-cyber-card rounded-xl border border-gray-700/30 p-6 space-y-4">
+                <div class="flex flex-wrap items-start justify-between gap-3">
+                    <div>
+                        <h2 class="text-lg font-semibold text-neon-cyan">Task @TasksModel.Text(summary, "id")</h2>
+                        <p class="text-xs text-text-secondary">@TasksModel.Text(summary, "kind") · @TasksModel.Text(summary, "objective")</p>
+                    </div>
+                    <div class="flex gap-2">
+                        <form method="post" hx-boost="false">
+                            <input type="hidden" name="TaskId" value="@TasksModel.Text(summary, "id")" />
+                            <button type="submit" asp-page-handler="Pause" class="text-xs px-3 py-1.5 rounded border border-gray-600 text-text-secondary">Pause</button>
+                            <button type="submit" asp-page-handler="Resume" class="text-xs px-3 py-1.5 rounded border border-gray-600 text-text-secondary">Resume</button>
+                            <button type="submit" asp-page-handler="Cancel" class="text-xs px-3 py-1.5 rounded border border-red-500/40 text-red-400">Cancel</button>
+                        </form>
+                    </div>
+                </div>
+                <dl class="grid grid-cols-2 md:grid-cols-4 gap-3 text-xs">
+                    <div><dt class="text-text-secondary">State</dt><dd class="font-mono">@TasksModel.Text(summary, "state")</dd></div>
+                    <div><dt class="text-text-secondary">Project alias</dt><dd>@TasksModel.Text(summary, "projectAlias")</dd></div>
+                    <div><dt class="text-text-secondary">Mode / quality</dt><dd>@TasksModel.Text(summary, "mode") · @TasksModel.Text(summary, "quality")</dd></div>
+                    <div><dt class="text-text-secondary">Implementation preset</dt><dd class="font-mono">@TasksModel.Text(summary, "workerPreset")</dd></div>
+                    <div><dt class="text-text-secondary">Attempts</dt><dd>@TasksModel.Text(summary, "attemptCount") / @TasksModel.Text(summary, "maxAttempts")</dd></div>
+                    <div><dt class="text-text-secondary">Elapsed</dt><dd>@TasksModel.Text(summary, "elapsedSeconds")s</dd></div>
+                    <div><dt class="text-text-secondary">Last heartbeat</dt><dd>@(TasksModel.Text(summary, "lastHeartbeatAt").Length > 0 ? TasksModel.Text(summary, "lastHeartbeatAt") : "—")</dd></div>
+                    <div><dt class="text-text-secondary">Checks recorded</dt><dd>@TasksModel.Text(summary, "checkCount")</dd></div>
+                    <div><dt class="text-text-secondary">Changed paths</dt><dd>@TasksModel.Text(summary, "changedPathCount")</dd></div>
+                    <div><dt class="text-text-secondary">Diff digest</dt><dd class="font-mono break-all">@(TasksModel.Text(summary, "diffDigest").Length > 0 ? TasksModel.Text(summary, "diffDigest") : "—")</dd></div>
+                    <div><dt class="text-text-secondary">Local usage</dt><dd class="font-mono">@TasksModel.Text(summary, "localUsage", "source")</dd></div>
+                    <div><dt class="text-text-secondary">Reason for intervention</dt><dd class="text-amber-400">@(TasksModel.Text(summary, "lastFailureCode").Length > 0 ? TasksModel.Text(summary, "lastFailureCode") + ": " + TasksModel.Text(summary, "errorMessage") : "—")</dd></div>
+                </dl>
+                <div>
+                    <h3 class="text-sm font-semibold text-text-secondary mb-1">Pending / acknowledged controls</h3>
+                    <ul class="text-xs space-y-1">
+                        @if (detail["controls"] is JsonArray controls)
+                        {
+                            foreach (var c in controls.OfType<JsonObject>())
+                            {
+                                <li class="font-mono">@TasksModel.Text(c, "action") · @TasksModel.Text(c, "state") · @TasksModel.Text(c, "requestedBy") · @TasksModel.Text(c, "requestedAt")</li>
+                            }
+                        }
+                    </ul>
+                </div>
+                <div>
+                    <h3 class="text-sm font-semibold text-text-secondary mb-1">Attempts</h3>
+                    <div class="overflow-x-auto">
+                        <table class="w-full text-xs">
+                            <thead><tr class="text-left text-text-secondary"><th>#</th><th>Kind</th><th>State</th><th>Process</th><th>Task</th><th>Exit</th><th>Duration ms</th><th>Diff digest</th><th>Failure</th><th>Artifact</th></tr></thead>
+                            <tbody>
+                                @if (detail["attempts"] is JsonArray attempts)
+                                {
+                                    foreach (var a in attempts.OfType<JsonObject>())
+                                    {
+                                        <tr class="border-t border-gray-700/20">
+                                            <td class="py-1">@TasksModel.Text(a, "attemptNumber")</td>
+                                            <td class="py-1">@TasksModel.Text(a, "kind")</td>
+                                            <td class="py-1">@TasksModel.Text(a, "state")</td>
+                                            <td class="py-1">@TasksModel.BoolText(a, "processSuccess")</td>
+                                            <td class="py-1">@TasksModel.BoolText(a, "taskSuccess")</td>
+                                            <td class="py-1">@TasksModel.Text(a, "exitCode")</td>
+                                            <td class="py-1">@TasksModel.Text(a, "durationMs")</td>
+                                            <td class="py-1 font-mono">@TasksModel.Text(a, "diffDigest")</td>
+                                            <td class="py-1">@TasksModel.Text(a, "failureCode")</td>
+                                            <td class="py-1 font-mono">@TasksModel.Text(a, "artifactHandle")</td>
+                                        </tr>
+                                    }
+                                }
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+                <div>
+                    <h3 class="text-sm font-semibold text-text-secondary mb-1">Evidence summary (sanitized)</h3>
+                    <pre class="text-xs whitespace-pre-wrap break-words bg-cyber-surface rounded-lg p-3 border border-gray-700/30 max-h-96 overflow-auto">@(detail["evidence"]?.ToJsonString(new System.Text.Json.JsonSerializerOptions { WriteIndented = true }) ?? "{}")</pre>
+                </div>
+                <div>
+                    <h3 class="text-sm font-semibold text-text-secondary mb-1">Recent events (sanitized, newest last)</h3>
+                    <pre class="text-xs whitespace-pre-wrap break-words bg-cyber-surface rounded-lg p-3 border border-gray-700/30 max-h-96 overflow-auto">@(detail["events"]?.ToJsonString(new System.Text.Json.JsonSerializerOptions { WriteIndented = true }) ?? "[]")</pre>
+                </div>
+            </section>
+        }
+    }
+</div>

@@ -1,0 +1,22 @@
+@page
+@model LR.Application.Pages.Features.Development.DevelopmentLoginModel
+@{
+    ViewData["Title"] = "Guided Development";
+}
+<div class="max-w-xl mx-auto px-4 py-8">
+    <h1 class="text-3xl font-bold text-neon-cyan mb-2">Guided Development</h1>
+    <p class="text-sm text-text-secondary mb-6">Local administration is required. The token is stored outside the repository in a restricted user file; read it with <code class="font-mono">python3 scripts/guided.py admin-token</code> on the router host.</p>
+    @if (!string.IsNullOrEmpty(Model.Error))
+    {
+        <div class="mb-4 rounded-lg p-3 border border-red-500/30 bg-red-500/10 text-sm text-red-400" role="alert">@Model.Error</div>
+    }
+    <form method="post" class="bg-cyber-card rounded-xl border border-gray-700/30 p-6 space-y-4">
+        <input type="hidden" name="ReturnUrl" value="@Model.ReturnUrl" />
+        <div>
+            <label for="admin-token" class="block text-sm font-medium text-text-primary mb-1">Local administration token</label>
+            <input id="admin-token" name="Token" type="password" autocomplete="off" required
+                   class="w-full rounded-lg px-3 py-2 bg-cyber-surface border border-gray-600 text-text-primary font-mono text-sm" />
+        </div>
+        <button type="submit" class="px-4 py-2 rounded-lg bg-neon-cyan/10 text-neon-cyan border border-neon-cyan/30 hover:bg-neon-cyan/20 text-sm font-medium">Sign in</button>
+    </form>
+</div>

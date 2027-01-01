@@ -1,0 +1,208 @@
+@page
+@model LR.Application.Pages.Features.Development.SettingsModel
+@{
+    ViewData["Title"] = "Guided Development · Settings";
+    ViewData["DevTab"] = "Settings";
+}
+<div class="max-w-6xl mx-auto px-4 py-2 space-y-6">
+    <div class="flex flex-wrap items-end justify-between gap-3">
+        <div>
+            <h1 class="text-3xl font-bold text-neon-cyan">Guided Development</h1>
+            <p class="text-sm text-text-secondary mt-1">Phase 1 · Teacher-led. The feature is off by default; normal sessions remain unguided until explicitly activated.</p>
+        </div>
+        <span class="text-xs px-2 py-1 rounded border @(Model.Settings["enabled"]?.GetValue<bool>() == true ? "border-neon-green text-neon-green" : "border-gray-700/50 text-text-secondary")">
+            @(Model.Settings["enabled"]?.GetValue<bool>() == true ? "Enabled" : "Disabled")
+        </span>
+    </div>
+    <partial name="_DevNav" />
+    @if (!string.IsNullOrEmpty(Model.FlashMessage))
+    {
+        <div class="rounded-lg p-3 border border-neon-green/30 bg-neon-green/10 text-sm text-neon-green" role="status">@Model.FlashMessage</div>
+    }
+    @if (!string.IsNullOrEmpty(Model.ErrorMessage))
+    {
+        <div class="rounded-lg p-3 border border-red-500/30 bg-red-500/10 text-sm text-red-400" role="alert">@Model.ErrorMessage</div>
+    }
+
+    <form method="post" hx-boost="false" class="space-y-6">
+        <section class="bg-cyber-card rounded-xl border border-gray-700/30 p-6 space-y-4">
+            <h2 class="text-lg font-semibold text-neon-cyan">Feature &amp; defaults</h2>
+            <label class="flex items-center gap-3 text-sm">
+                <input type="checkbox" name="EnableFeature" value="true" checked="@Model.EnableFeature" />
+                <span>Enable Guided Development on this router (still requires explicit activation per session)</span>
+            </label>
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-4 text-sm">
+                <div>
+                    <label class="block text-text-secondary mb-1" for="DefaultMode">Default mode</label>
+                    <select id="DefaultMode" name="DefaultMode" class="w-full rounded-lg px-3 py-2 bg-cyber-surface border border-gray-600">
+                        <option value="teacher-led" selected="@(Model.DefaultMode == "teacher-led")">Teacher-led</option>
+                        <option value="router-led" disabled>Router-led (unavailable in Phase 1; Phase 2)</option>
+                        <option value="local-led" disabled>Local-led (unavailable in Phase 1; Phase 3)</option>
+                    </select>
+                </div>
+                <div>
+                    <label class="block text-text-secondary mb-1" for="DefaultQuality">Quality profile</label>
+                    <select id="DefaultQuality" name="DefaultQuality" class="w-full rounded-lg px-3 py-2 bg-cyber-surface border border-gray-600">
+                        @foreach (var q in new[] { "maximum", "balanced", "economy", "custom" })
+                        {
+                            <option value="@q" selected="@(Model.DefaultQuality == q)">@q</option>
+                        }
+                    </select>
+                </div>
+                <div>
+                    <label class="block text-text-secondary mb-1" for="ImplementationPreset">Implementation preset (Basalt preferred)</label>
+                    <select id="ImplementationPreset" name="ImplementationPreset" class="w-full rounded-lg px-3 py-2 bg-cyber-surface border border-gray-600">
+                        <option value="">— select required —</option>
+                        @foreach (var p in Model.Presets)
+                        {
+                            var name = p["name"]?.GetValue<string>() ?? "";
+                            var avail = p["available"]?.GetValue<bool>() == true;
+                            var reason = p["unavailableReason"]?.GetValue<string>();
+                            <option value="@name" selected="@(Model.ImplementationPreset == name)">@name @(avail ? "" : $"(unavailable: {reason})")</option>
+                        }
+                    </select>
+                    <p class="text-xs text-text-secondary mt-1">No silent substitution: an unavailable or missing preset blocks worker execution.</p>
+                </div>
+                <div>
+                    <label class="block text-text-secondary mb-1" for="FastPreset">Fast role preset (blank = inherit implementation)</label>
+                    <select id="FastPreset" name="FastPreset" class="w-full rounded-lg px-3 py-2 bg-cyber-surface border border-gray-600">
+                        <option value="">— inherit implementation preset —</option>
+                        @foreach (var p in Model.Presets)
+                        {
+                            var name = p["name"]?.GetValue<string>() ?? "";
+                            <option value="@name" selected="@(Model.FastPreset == name)">@name</option>
+                        }
+                    </select>
+                </div>
+                <div>
+                    <label class="block text-text-secondary mb-1" for="ReviewPreset">Review role preset (blank = inherit implementation)</label>
+                    <select id="ReviewPreset" name="ReviewPreset" class="w-full rounded-lg px-3 py-2 bg-cyber-surface border border-gray-600">
+                        <option value="">— inherit implementation preset —</option>
+                        @foreach (var p in Model.Presets)
+                        {
+                            var name = p["name"]?.GetValue<string>() ?? "";
+                            <option value="@name" selected="@(Model.ReviewPreset == name)">@name</option>
+                        }
+                    </select>
+                </div>
+                <div>
+                    <label class="block text-text-secondary mb-1" for="Integration">Integration</label>
+                    <select id="Integration" name="Integration" class="w-full rounded-lg px-3 py-2 bg-cyber-surface border border-gray-600">
+                        <option value="review-before-apply" selected="@(Model.Integration == "review-before-apply")">Review before applying</option>
+                        <option value="apply-after-review" selected="@(Model.Integration == "apply-after-review")">Apply after review</option>
+                    </select>
+                </div>
+            </div>
+        </section>
+
+        <section class="bg-cyber-card rounded-xl border border-gray-700/30 p-6 space-y-4">
+            <h2 class="text-lg font-semibold text-neon-cyan">Limits &amp; profile thresholds</h2>
+            <div class="grid grid-cols-1 md:grid-cols-3 gap-4 text-sm">
+                <div>
+                    <label class="block text-text-secondary mb-1" for="MaxAttempts">Total attempts (ceiling 3)</label>
+                    <input id="MaxAttempts" name="MaxAttempts" type="number" min="1" max="3" value="@Model.MaxAttempts" class="w-full rounded-lg px-3 py-2 bg-cyber-surface border border-gray-600" />
+                </div>
+                <div>
+                    <label class="block text-text-secondary mb-1" for="TaskDeadlineSeconds">Task deadline (s, ceiling 7200)</label>
+                    <input id="TaskDeadlineSeconds" name="TaskDeadlineSeconds" type="number" min="30" max="7200" value="@Model.TaskDeadlineSeconds" class="w-full rounded-lg px-3 py-2 bg-cyber-surface border border-gray-600" />
+                </div>
+                <div>
+                    <label class="block text-text-secondary mb-1" for="ColdStartAllowanceSeconds">Cold-start allowance (s, ceiling 900)</label>
+                    <input id="ColdStartAllowanceSeconds" name="ColdStartAllowanceSeconds" type="number" min="0" max="900" value="@Model.ColdStartAllowanceSeconds" class="w-full rounded-lg px-3 py-2 bg-cyber-surface border border-gray-600" />
+                </div>
+                <div>
+                    <label class="block text-text-secondary mb-1" for="ReportLimitBytes">Report limit (bytes, default 4096)</label>
+                    <input id="ReportLimitBytes" name="ReportLimitBytes" type="number" min="512" max="16384" value="@Model.ReportLimitBytes" class="w-full rounded-lg px-3 py-2 bg-cyber-surface border border-gray-600" />
+                </div>
+                <div>
+                    <label class="block text-text-secondary mb-1" for="EvidenceRetentionDays">Evidence retention (days)</label>
+                    <input id="EvidenceRetentionDays" name="EvidenceRetentionDays" type="number" min="1" max="90" value="@Model.EvidenceRetentionDays" class="w-full rounded-lg px-3 py-2 bg-cyber-surface border border-gray-600" />
+                </div>
+                <div>
+                    <label class="block text-text-secondary mb-1" for="EscalateRepeatedFailures">Escalate repeated failures after (blank = profile)</label>
+                    <input id="EscalateRepeatedFailures" name="EscalateRepeatedFailures" type="number" min="1" max="5" value="@Model.EscalateRepeatedFailures" class="w-full rounded-lg px-3 py-2 bg-cyber-surface border border-gray-600" />
+                </div>
+                <div>
+                    <label class="block text-text-secondary mb-1" for="RequireReviewBeforeApply">Require independent review before apply</label>
+                    <select id="RequireReviewBeforeApply" name="RequireReviewBeforeApply" class="w-full rounded-lg px-3 py-2 bg-cyber-surface border border-gray-600">
+                        <option value="" selected="@(string.IsNullOrEmpty(Model.RequireReviewBeforeApply))">Profile default</option>
+                        <option value="false" selected="@(Model.RequireReviewBeforeApply == "false")">No override (false)</option>
+                        <option value="true" selected="@(Model.RequireReviewBeforeApply == "true")">Require (true)</option>
+                    </select>
+                </div>
+                <div>
+                    <label class="block text-text-secondary mb-1" for="ReportBatchRoutine">Batch routine reports</label>
+                    <select id="ReportBatchRoutine" name="ReportBatchRoutine" class="w-full rounded-lg px-3 py-2 bg-cyber-surface border border-gray-600">
+                        <option value="" selected="@(string.IsNullOrEmpty(Model.ReportBatchRoutine))">Profile default</option>
+                        <option value="false" selected="@(Model.ReportBatchRoutine == "false")">No override (false)</option>
+                        <option value="true" selected="@(Model.ReportBatchRoutine == "true")">Batch (true)</option>
+                    </select>
+                </div>
+            </div>
+            <div class="text-sm space-y-2">
+                <label class="flex items-center gap-2">
+                    <input type="checkbox" name="UseProfileReviewTriggers" value="true" checked="@Model.UseProfileReviewTriggers" />
+                    <span>Use quality-profile review triggers (unchecked = explicit selection below)</span>
+                </label>
+                <div class="flex flex-wrap gap-3">
+                    @foreach (var t in new[] { "contract", "slice", "milestone", "failure", "repeated_failure", "risky", "final" })
+                    {
+                        <label class="flex items-center gap-1 text-xs">
+                            <input type="checkbox" name="ReviewTriggers" value="@t" checked="@(Model.ReviewTriggers.Contains(t))" />
+                            <span>@t</span>
+                        </label>
+                    }
+                </div>
+            </div>
+            <label class="flex items-center gap-3 text-sm">
+                <input type="checkbox" name="AllowLanAdmin" value="true" checked="@Model.AllowLanAdmin" />
+                <span>Allow LAN administration (still requires authentication and Host/Origin validation; loopback is the default)</span>
+            </label>
+            <p class="text-xs text-text-secondary">Tokens are reported from worker events when the provider supplies them; they are not a hard cap. Native teacher usage is unknown unless supplied by the client.</p>
+            <div class="flex gap-3">
+                <button type="submit" name="action" value="save" class="px-4 py-2 rounded-lg bg-neon-cyan/10 text-neon-cyan border border-neon-cyan/30 hover:bg-neon-cyan/20 text-sm font-medium">Save settings</button>
+                <button type="submit" name="action" value="reset" class="px-4 py-2 rounded-lg border border-gray-600 text-text-secondary hover:text-red-400 text-sm">Reset to defaults</button>
+            </div>
+        </section>
+    </form>
+
+    <section class="bg-cyber-card rounded-xl border border-gray-700/30 p-6 space-y-3">
+        <h2 class="text-lg font-semibold text-neon-cyan">Effective global policy (preview)</h2>
+        <p class="text-xs text-text-secondary">Precedence: built-in defaults → quality profile → global → project → session → task. Global disable, unavailable modes, trust and hard ceilings always win.</p>
+        <div class="overflow-x-auto">
+            <table class="w-full text-xs">
+                <thead><tr class="text-left text-text-secondary"><th>Field</th><th>Effective value</th><th>Source</th></tr></thead>
+                <tbody>
+                    @foreach (var row in Model.EffectiveRows)
+                    {
+                        <tr class="border-t border-gray-700/20"><td class="font-mono py-1">@row.Field</td><td class="font-mono py-1 break-all">@row.Value</td><td class="py-1">@row.Source</td></tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    </section>
+
+    <section class="bg-cyber-card rounded-xl border border-gray-700/30 p-6 space-y-3">
+        <h2 class="text-lg font-semibold text-neon-cyan">Compatible preset selectors</h2>
+        <p class="text-xs text-text-secondary">No downloads, presets edits, forced takeovers or parallel model swaps are performed. Cold start uses the normal router queue; unavailable presets are shown with their reason.</p>
+        <div class="overflow-x-auto">
+            <table class="w-full text-xs">
+                <thead><tr class="text-left text-text-secondary"><th>Preset</th><th>Server</th><th>Engine</th><th>Available</th><th>Loaded</th><th>Health probe</th><th>Reason</th></tr></thead>
+                <tbody>
+                    @foreach (var p in Model.Presets)
+                    {
+                        <tr class="border-t border-gray-700/20">
+                            <td class="font-mono py-1">@(p["name"]?.GetValue<string>()) @(p["recommended"]?.GetValue<bool>() == true ? "★" : "")</td>
+                            <td class="py-1">@(p["serverName"]?.GetValue<string>())</td>
+                            <td class="py-1">@(p["engine"]?.GetValue<string>())</td>
+                            <td class="py-1">@(p["available"]?.GetValue<bool>() == true ? "yes" : "no")</td>
+                            <td class="py-1">@(p["loaded"]?.GetValue<bool>() == true ? "yes" : "no (cold start)")</td>
+                            <td class="py-1">@(p["lastHealthProbe"]?.GetValue<string>() ?? "—")</td>
+                            <td class="py-1 text-amber-400">@(p["unavailableReason"]?.GetValue<string>() ?? "")</td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    </section>
+</div>

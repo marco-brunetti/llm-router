@@ -67,6 +67,7 @@
     bool isStats = path.StartsWith("/Features/Stats");
     bool isMonitoring = path.StartsWith("/Features/Stats") || path.StartsWith("/Features/RequestLog");
     bool isBenchmarks = path.StartsWith("/Features/Benchmarks");
+    bool isDevelopment = path.StartsWith("/Features/Development");
     bool isPlayground = path.StartsWith("/Features/Playground");
     bool isApiKeys = path.StartsWith("/Features/ApiKeys");
     bool isSettings = path.StartsWith("/Features/Settings");
@@ -109,6 +110,14 @@
                     <svg class="w-5 h-5" aria-hidden="true" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z" /></svg>
                     <span class="text-sm font-medium">Benchmarks</span>
                 </a>
+
+                <a href="/Features/Development/Settings" aria-current="@(isDevelopment ? "page" : null)" class="@(isDevelopment ? activeClasses : inactiveClasses) flex items-center gap-3 px-3 py-2 rounded-lg transition-all" style="@(isDevelopment ? activeStyle : inactiveStyle)">
+                    <svg class="w-5 h-5" aria-hidden="true" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17.25 6.75L22.5 12l-5.25 5.25m-10.5 0L1.5 12l5.25-5.25m7.5-3l-4.5 16.5" /></svg>
+                    <span class="text-sm font-medium">Development</span>
+                </a>
+                <a href="/Features/Development/Settings" class="flex items-center gap-2 pl-11 pr-3 py-1 rounded-lg text-xs transition-all @(path.StartsWith("/Features/Development/Settings") ? "text-neon-cyan font-medium" : "text-text-secondary hover:text-neon-cyan")">Settings</a>
+                <a href="/Features/Development/Projects" class="flex items-center gap-2 pl-11 pr-3 py-1 rounded-lg text-xs transition-all @(path.StartsWith("/Features/Development/Projects") ? "text-neon-cyan font-medium" : "text-text-secondary hover:text-neon-cyan")">Projects</a>
+                <a href="/Features/Development/Tasks" class="flex items-center gap-2 pl-11 pr-3 py-1 rounded-lg text-xs transition-all @(path.StartsWith("/Features/Development/Tasks") ? "text-neon-cyan font-medium" : "text-text-secondary hover:text-neon-cyan")">Tasks</a>
 
                 <div class="pt-2 mt-2 border-t" style="border-color: color-mix(in srgb, var(--neon-cyan) 10%, transparent)">
                     <a href="/Features/ApiKeys/Index" aria-current="@(isApiKeys ? "page" : null)" class="@(isApiKeys ? activeClasses : inactiveClasses) flex items-center gap-3 px-3 py-2 rounded-lg transition-all" style="@(isApiKeys ? activeStyle : inactiveStyle)">

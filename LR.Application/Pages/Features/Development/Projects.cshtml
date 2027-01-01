@@ -1,0 +1,150 @@
+@page
+@model LR.Application.Pages.Features.Development.ProjectsModel
+@{
+    ViewData["Title"] = "Guided Development · Projects";
+    ViewData["DevTab"] = "Projects";
+}
+<div class="max-w-6xl mx-auto px-4 py-2 space-y-6">
+    <div>
+        <h1 class="text-3xl font-bold text-neon-cyan">Guided Development</h1>
+        <p class="text-sm text-text-secondary mt-1">Projects are opaque local identities; this page stores only preferences and aliases, never repository paths or source.</p>
+    </div>
+    <partial name="_DevNav" />
+    @if (!string.IsNullOrEmpty(Model.FlashMessage))
+    {
+        <div class="rounded-lg p-3 border border-neon-green/30 bg-neon-green/10 text-sm text-neon-green" role="status">@Model.FlashMessage</div>
+    }
+    @if (!string.IsNullOrEmpty(Model.ErrorMessage))
+    {
+        <div class="rounded-lg p-3 border border-red-500/30 bg-red-500/10 text-sm text-red-400" role="alert">@Model.ErrorMessage</div>
+    }
+    @if (!Model.FeatureEnabled)
+    {
+        <div class="bg-cyber-card rounded-xl border border-amber-500/30 p-6 text-sm">
+            Guided Development is disabled on this router. Enable it in <a href="/Features/Development/Settings" class="text-neon-cyan underline">Settings</a>.
+        </div>
+    }
+    else
+    {
+        <form method="get" class="flex gap-2 text-sm">
+            <input name="Search" value="@Model.Search" placeholder="Filter alias or project id" class="flex-1 rounded-lg px-3 py-2 bg-cyber-surface border border-gray-600" />
+            <button type="submit" class="px-4 py-2 rounded-lg border border-neon-cyan/30 text-neon-cyan">Filter</button>
+        </form>
+        <section class="bg-cyber-card rounded-xl border border-gray-700/30 p-4">
+            <table class="w-full text-xs">
+                <thead><tr class="text-left text-text-secondary"><th>Project alias</th><th>Opaque id</th><th>Overrides</th><th>Revision</th><th>Updated</th><th></th></tr></thead>
+                <tbody>
+                    @foreach (var p in Model.Projects)
+                    {
+                        var pid = p["projectId"]?.GetValue<string>() ?? "";
+                        <tr class="border-t border-gray-700/20">
+                            <td class="py-2">@(p["projectAlias"]?.GetValue<string>() ?? "—")</td>
+                            <td class="font-mono py-2">@pid</td>
+                            <td class="font-mono py-2 text-text-secondary">@(p["overrides"]?.ToJsonString() ?? "{}")</td>
+                            <td class="py-2">@(p["revision"]?.GetValue<long>() ?? 0)</td>
+                            <td class="py-2">@(p["updatedAt"]?.GetValue<string>() ?? "—")</td>
+                            <td class="py-2"><a class="text-neon-cyan hover:underline" href="/Features/Development/Projects?ProjectId=@Uri.EscapeDataString(pid)&Search=@Uri.EscapeDataString(Model.Search ?? "")">Edit</a></td>
+                        </tr>
+                    }
+                    @if (Model.Projects.Count == 0)
+                    {
+                        <tr><td colspan="6" class="py-4 text-text-secondary">No project preferences yet. Activating guided mode creates an opaque project entry with its alias.</td></tr>
+                    }
+                </tbody>
+            </table>
+        </section>
+
+        @if (Model.Selected is not null)
+        {
+            <section class="bg-cyber-card rounded-xl border border-gray-700/30 p-6 space-y-4">
+                <h2 class="text-lg font-semibold text-neon-cyan">Project preferences · <span class="font-mono text-sm">@Model.ProjectId</span></h2>
+                <form method="post" hx-boost="false" class="space-y-4">
+                    <input type="hidden" name="ProjectId" value="@Model.ProjectId" />
+                    <input type="hidden" name="Revision" value="@Model.Revision" />
+                    <div class="grid grid-cols-1 md:grid-cols-3 gap-4 text-sm">
+                        <div>
+                            <label class="block text-text-secondary mb-1">Alias</label>
+                            <input name="Alias" value="@Model.Alias" class="w-full rounded-lg px-3 py-2 bg-cyber-surface border border-gray-600" />
+                        </div>
+                        <div>
+                            <label class="block text-text-secondary mb-1">Mode override (blank = inherit)</label>
+                            <select name="Mode" class="w-full rounded-lg px-3 py-2 bg-cyber-surface border border-gray-600">
+                                <option value="">— inherit —</option>
+                                <option value="teacher-led" selected="@(Model.Mode == "teacher-led")">teacher-led</option>
+                            </select>
+                        </div>
+                        <div>
+                            <label class="block text-text-secondary mb-1">Quality override</label>
+                            <select name="Quality" class="w-full rounded-lg px-3 py-2 bg-cyber-surface border border-gray-600">
+                                <option value="">— inherit —</option>
+                                @foreach (var q in new[] { "maximum", "balanced", "economy", "custom" })
+                                {
+                                    <option value="@q" selected="@(Model.Quality == q)">@q</option>
+                                }
+                            </select>
+                        </div>
+                        <div><label class="block text-text-secondary mb-1">Implementation preset</label><input name="ImplementationPreset" value="@Model.ImplementationPreset" class="w-full rounded-lg px-3 py-2 bg-cyber-surface border border-gray-600" /></div>
+                        <div><label class="block text-text-secondary mb-1">Fast preset</label><input name="FastPreset" value="@Model.FastPreset" class="w-full rounded-lg px-3 py-2 bg-cyber-surface border border-gray-600" /></div>
+                        <div><label class="block text-text-secondary mb-1">Review preset</label><input name="ReviewPreset" value="@Model.ReviewPreset" class="w-full rounded-lg px-3 py-2 bg-cyber-surface border border-gray-600" /></div>
+                        <div>
+                            <label class="block text-text-secondary mb-1">Integration</label>
+                            <select name="Integration" class="w-full rounded-lg px-3 py-2 bg-cyber-surface border border-gray-600">
+                                <option value="">— inherit —</option>
+                                <option value="review-before-apply" selected="@(Model.Integration == "review-before-apply")">review-before-apply</option>
+                                <option value="apply-after-review" selected="@(Model.Integration == "apply-after-review")">apply-after-review</option>
+                            </select>
+                        </div>
+                        <div><label class="block text-text-secondary mb-1">Max attempts (blank inherit)</label><input name="MaxAttempts" value="@Model.MaxAttempts" type="number" min="1" max="3" class="w-full rounded-lg px-3 py-2 bg-cyber-surface border border-gray-600" /></div>
+                        <div><label class="block text-text-secondary mb-1">Task deadline seconds</label><input name="TaskDeadlineSeconds" value="@Model.TaskDeadlineSeconds" type="number" min="30" max="7200" class="w-full rounded-lg px-3 py-2 bg-cyber-surface border border-gray-600" /></div>
+                        <div><label class="block text-text-secondary mb-1">Cold-start allowance seconds</label><input name="ColdStartAllowanceSeconds" value="@Model.ColdStartAllowanceSeconds" type="number" min="0" max="900" class="w-full rounded-lg px-3 py-2 bg-cyber-surface border border-gray-600" /></div>
+                        <div><label class="block text-text-secondary mb-1">Report limit bytes</label><input name="ReportLimitBytes" value="@Model.ReportLimitBytes" type="number" min="512" max="16384" class="w-full rounded-lg px-3 py-2 bg-cyber-surface border border-gray-600" /></div>
+                        <div><label class="block text-text-secondary mb-1">Escalate repeated failures</label><input name="EscalateRepeatedFailures" value="@Model.EscalateRepeatedFailures" type="number" min="1" max="5" class="w-full rounded-lg px-3 py-2 bg-cyber-surface border border-gray-600" /></div>
+                        <div>
+                            <label class="block text-text-secondary mb-1">Require review before apply</label>
+                            <select name="RequireReviewBeforeApply" class="w-full rounded-lg px-3 py-2 bg-cyber-surface border border-gray-600">
+                                <option value="" selected="@(string.IsNullOrWhiteSpace(Model.RequireReviewBeforeApply))">— inherit —</option>
+                                <option value="true" selected="@(Model.RequireReviewBeforeApply == "true")">true</option>
+                                <option value="false" selected="@(Model.RequireReviewBeforeApply == "false")">false</option>
+                            </select>
+                        </div>
+                        <div>
+                            <label class="block text-text-secondary mb-1">Batch routine reports</label>
+                            <select name="ReportBatchRoutine" class="w-full rounded-lg px-3 py-2 bg-cyber-surface border border-gray-600">
+                                <option value="" selected="@(string.IsNullOrWhiteSpace(Model.ReportBatchRoutine))">— inherit —</option>
+                                <option value="true" selected="@(Model.ReportBatchRoutine == "true")">true</option>
+                                <option value="false" selected="@(Model.ReportBatchRoutine == "false")">false</option>
+                            </select>
+                        </div>
+                    </div>
+                    <div class="text-sm space-y-2">
+                        <label class="flex items-center gap-2"><input type="checkbox" name="UseProfileReviewTriggers" value="true" checked="@Model.UseProfileReviewTriggers" /><span>Use profile/global review triggers</span></label>
+                        <div class="flex flex-wrap gap-3">
+                            @foreach (var t in new[] { "contract", "slice", "milestone", "failure", "repeated_failure", "risky", "final" })
+                            {
+                                <label class="flex items-center gap-1 text-xs"><input type="checkbox" name="ReviewTriggers" value="@t" checked="@(Model.ReviewTriggers.Contains(t))" /><span>@t</span></label>
+                            }
+                        </div>
+                    </div>
+                    <div class="flex gap-3">
+                        <button type="submit" asp-page-handler="Save" class="px-4 py-2 rounded-lg bg-neon-cyan/10 text-neon-cyan border border-neon-cyan/30 text-sm">Save preferences</button>
+                        <button type="submit" asp-page-handler="Reset" class="px-4 py-2 rounded-lg border border-gray-600 text-text-secondary hover:text-red-400 text-sm">Reset overrides</button>
+                    </div>
+                </form>
+                @if (Model.EffectiveRows.Count > 0)
+                {
+                    <div class="overflow-x-auto">
+                        <table class="w-full text-xs">
+                            <thead><tr class="text-left text-text-secondary"><th>Effective field</th><th>Value</th><th>Source</th></tr></thead>
+                            <tbody>
+                                @foreach (var row in Model.EffectiveRows)
+                                {
+                                    <tr class="border-t border-gray-700/20"><td class="font-mono py-1">@row.Field</td><td class="font-mono py-1 break-all">@row.Value</td><td class="py-1">@row.Source</td></tr>
+                                }
+                            </tbody>
+                        </table>
+                    </div>
+                }
+            </section>
+        }
+    }
+</div>

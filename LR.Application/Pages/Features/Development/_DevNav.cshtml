@@ -1,0 +1,14 @@
+@{
+    var tab = ViewData["DevTab"] as string ?? "";
+    string TabClass(string name) => tab == name
+        ? "px-4 py-2 -mb-px text-sm font-medium text-neon-cyan border-b-2 border-neon-cyan"
+        : "px-4 py-2 -mb-px text-sm font-medium text-text-secondary border-b-2 border-transparent hover:text-neon-cyan";
+}
+<div class="flex flex-wrap items-center gap-1 border-b border-gray-700/40 mb-6">
+    <a href="/Features/Development/Settings" class="@TabClass("Settings")">Settings</a>
+    <a href="/Features/Development/Projects" class="@TabClass("Projects")">Projects</a>
+    <a href="/Features/Development/Tasks" class="@TabClass("Tasks")">Tasks</a>
+    <form method="post" asp-page="/Features/Development/Login" asp-page-handler="Logout" class="ml-auto pb-1">
+        <button type="submit" class="text-xs px-3 py-1 rounded border border-gray-700/50 text-text-secondary hover:text-neon-cyan">Sign out</button>
+    </form>
+</div>
