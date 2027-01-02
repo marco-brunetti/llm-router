@@ -1,6 +1,7 @@
 using System.Text.Json;
 
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Options;
 
 using LR.Application.Services.Assistant;
 using LR.Core.Services.Development;
@@ -9,6 +10,99 @@ namespace LR.Core.Tests.Services;
 
 public class AssistantTests
 {
+    private sealed class TestOptionsMonitor : IOptionsMonitor<AssistantOptions>
+    {
+        public TestOptionsMonitor(AssistantOptions value) => CurrentValue = value;
+        public AssistantOptions CurrentValue { get; }
+        public AssistantOptions Get(string? name) => CurrentValue;
+        public IDisposable? OnChange(Action<AssistantOptions, string?> listener) => null;
+    }
+
+    [Fact]
+    public void SourceSearch_FindsReadsAndBrowsesWithinConfiguredRoots()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), "lr-assistant-source-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(Path.Combine(tempDir, "src"));
+        Directory.CreateDirectory(Path.Combine(tempDir, "docs"));
+        try
+        {
+            File.WriteAllText(Path.Combine(tempDir, "src", "Example.cs"),
+                "namespace Demo;\npublic class PrefixCacheRouter\n{\n    public void UseCache() { }\n}\n");
+            File.WriteAllText(Path.Combine(tempDir, "docs", "guide.md"),
+                "# Guide\nprefix cache routing documentation\n");
+            File.WriteAllBytes(Path.Combine(tempDir, "src", "binary.cs"), [0x00, 0x01, 0x02, 0x03]);
+            File.WriteAllText(Path.Combine(tempDir, "src", "skip.dat"), "not an allowed extension PrefixCacheRouter");
+            File.WriteAllText(Path.Combine(Path.GetDirectoryName(tempDir)!, "outside-" + Guid.NewGuid().ToString("N") + ".txt"), "outside");
+
+            var opts = new AssistantOptions { SourceRoots = tempDir };
+            var svc = new AssistantSourceSearchService(new TestOptionsMonitor(opts));
+            var label = new DirectoryInfo(tempDir).Name;
+            Assert.Contains(label, svc.GetRootsSummary());
+
+            var search = svc.Search("PrefixCacheRouter", null, false, false, 10);
+            Assert.True(search.Ok);
+            Assert.Contains($"{label}/src/Example.cs:2:", search.Content);
+            Assert.DoesNotContain("skip.dat", search.Content);
+
+            var read = svc.ReadFile($"{label}/src/Example.cs", 1, 3);
+            Assert.True(read.Ok);
+            Assert.Contains("2: public class PrefixCacheRouter", read.Content);
+            Assert.Contains("3: {", read.Content);
+            Assert.DoesNotContain("UseCache", read.Content);
+
+            var find = svc.FindFiles("Guide", null, 10);
+            Assert.True(find.Ok);
+            Assert.Contains($"{label}/docs/guide.md", find.Content);
+
+            var ctx = svc.CollectSourceContextForQuestion("Where is PrefixCacheRouter implemented?", 4000);
+            Assert.Contains("src/Example.cs:2", ctx);
+            Assert.Contains("PrefixCacheRouter", ctx);
+            Assert.Equal(string.Empty, svc.CollectSourceContextForQuestion("what is the", 4000));
+        }
+        finally
+        {
+            try { Directory.Delete(tempDir, true); } catch { }
+        }
+    }
+
+    [Fact]
+    public void SourceSearch_RejectsTraversalAbsolutePathsAndBinaries()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), "lr-assistant-source-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            File.WriteAllText(Path.Combine(tempDir, "ok.cs"), "class Ok {}\n");
+            File.WriteAllBytes(Path.Combine(tempDir, "binary.cs"), [0x00, 0x41, 0x42]);
+            var opts = new AssistantOptions { SourceRoots = tempDir };
+            var svc = new AssistantSourceSearchService(new TestOptionsMonitor(opts));
+            var label = new DirectoryInfo(tempDir).Name;
+
+            Assert.False(svc.ReadFile($"{label}/../outside.txt", 1, 10).Ok);
+            Assert.False(svc.ReadFile("/etc/passwd", 1, 10).Ok);
+            Assert.False(svc.ReadFile($"{label}/no-such-file.cs", 1, 10).Ok);
+            Assert.False(svc.ReadFile($"{label}/binary.cs", 1, 10).Ok);
+            Assert.False(svc.ReadFile($"{label}/ok.cs", 999, 10).Ok);
+            Assert.False(svc.Search("", null, false, false, 10).Ok);
+            Assert.False(svc.Search("x", "../outside", false, false, 10).Ok);
+            Assert.False(svc.Search("[", null, true, false, 10).Ok);
+        }
+        finally
+        {
+            try { Directory.Delete(tempDir, true); } catch { }
+        }
+    }
+
+    [Fact]
+    public void SourceSearch_NotConfiguredReturnsEmptyContextAndClearError()
+    {
+        var opts = new AssistantOptions { SourceRoots = Path.Combine(Path.GetTempPath(), "does-not-exist-" + Guid.NewGuid().ToString("N")) };
+        var svc = new AssistantSourceSearchService(new TestOptionsMonitor(opts));
+        var search = svc.Search("anything", null, false, false, 5);
+        Assert.False(search.Ok);
+        Assert.Contains("not configured", search.Content, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(string.Empty, svc.CollectSourceContextForQuestion("where is something implemented", 2000));
+    }
     [Fact]
     public void ToolRegistry_ExposesOnlyReadToolsInReadMode()
     {

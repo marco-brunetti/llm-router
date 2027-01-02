@@ -519,7 +519,7 @@
         if (state.messages.length === 0) {
             var empty = document.createElement('div');
             empty.className = 'assistant-empty';
-            empty.innerHTML = 'Ask about the router — servers, presets, models, settings, errors, or where to change something.<ul><li>“Which model is currently loaded?”</li><li>“Why is a preset unavailable?”</li><li>“Where do I change the queue timeout?”</li></ul>';
+            empty.innerHTML = 'Ask about the router — servers, presets, models, settings, errors, source code, or where to change something.<ul><li>“Which model is currently loaded?”</li><li>“Why is a preset unavailable?”</li><li>“Where is prefix caching implemented?”</li></ul>';
             container.appendChild(empty);
             return;
         }

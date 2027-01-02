@@ -50,4 +50,11 @@ public sealed class AssistantOptions
     /// all chat-capable local presets are offered (tool failures still fail safe server-side).
     /// </summary>
     public string ToolCapableModels { get; set; } = string.Empty;
+
+    /// <summary>
+    /// Optional semicolon-separated read-only source roots for search_source/read_source_file/
+    /// find_source_files. Blank auto-detects the nested llm-router repo (LR.slnx) and its parent
+    /// ai-balancer repo (when AGENTS.md + scripts exist). Entries may be "label=path".
+    /// </summary>
+    public string SourceRoots { get; set; } = string.Empty;
 }

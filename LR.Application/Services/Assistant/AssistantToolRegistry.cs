@@ -140,6 +140,41 @@ internal static class AssistantToolDefinitions
             AssistantToolRisk.Read, """{"type":"object","properties":{"query":{"type":"string","description":"Optional keyword filter"}},"additionalProperties":false}""",
             GetHelp);
 
+        yield return Def("search_source",
+            "Search the router/repo source code and documentation (read-only) for a literal string (case-insensitive by default) or regex. Returns virtual file:line matches; use read_source_file to inspect surrounding lines.",
+            AssistantToolRisk.Read, """
+                {"type":"object","properties":{
+                  "query":{"type":"string","description":"Text (or .NET regex when regex=true) to search for"},
+                  "path":{"type":"string","description":"Optional virtual subpath from a previous result, e.g. 'llm-router/LR.Application/Services' or 'ai-balancer/docs'"},
+                  "regex":{"type":"boolean","description":"Treat query as a .NET regular expression (default false)"},
+                  "case_sensitive":{"type":"boolean","description":"Case-sensitive search (default false)"},
+                  "max_results":{"type":"integer","minimum":1,"maximum":50,"description":"Maximum matches (default 20)"}
+                },"required":["query"],"additionalProperties":false}
+                """,
+            SearchSource);
+
+        yield return Def("read_source_file",
+            "Read a bounded range of lines from a source/document file returned by search_source/find_source_files (read-only). Paths are virtual like 'llm-router/LR.Application/Program.cs'.",
+            AssistantToolRisk.Read, """
+                {"type":"object","properties":{
+                  "path":{"type":"string","description":"Virtual path from a search result, e.g. 'llm-router/LR.Application/Program.cs'"},
+                  "start_line":{"type":"integer","minimum":1,"description":"1-based first line (default 1)"},
+                  "max_lines":{"type":"integer","minimum":1,"maximum":200,"description":"Number of lines to return (default 80, max 200)"}
+                },"required":["path"],"additionalProperties":false}
+                """,
+            ReadSourceFile);
+
+        yield return Def("find_source_files",
+            "Find source/document files by filename substring and optional virtual subpath (read-only). Returns virtual paths for use with read_source_file.",
+            AssistantToolRisk.Read, """
+                {"type":"object","properties":{
+                  "query":{"type":"string","description":"Optional filename substring filter"},
+                  "path":{"type":"string","description":"Optional virtual subpath, e.g. 'llm-router/LR.Application'"},
+                  "max_results":{"type":"integer","minimum":1,"maximum":100,"description":"Maximum files (default 40)"}
+                },"additionalProperties":false}
+                """,
+            FindSourceFiles);
+
         // ---------- WRITE TOOLS ----------
         yield return Def("start_server",
             "Start a stopped/errored server (optionally selecting a preset). Requires Read + write mode and user confirmation.",
@@ -631,6 +666,38 @@ internal static class AssistantToolDefinitions
             sb.AppendLine($"[{h.Title}]({h.Path}) — {h.Help}");
         if (pages.Count == 0) sb.AppendLine("No help topic matched.");
         return Task.FromResult(new AssistantToolResult(true, Short(sb.ToString(), 5000), "Dashboard help"));
+    }
+
+    private static Task<AssistantToolResult> SearchSource(AssistantToolContext ctx, JsonElement args, CancellationToken ct)
+    {
+        var svc = ctx.Services.GetRequiredService<AssistantSourceSearchService>();
+        var query = Str(args, "query", out _);
+        var pathFilter = Str(args, "path", out _);
+        var useRegex = Bool(args, "regex") ?? false;
+        var caseSensitive = Bool(args, "case_sensitive") ?? false;
+        var max = Int(args, "max_results", out _) ?? 20;
+        var outcome = svc.Search(query, pathFilter, useRegex, caseSensitive, max);
+        return Task.FromResult(new AssistantToolResult(outcome.Ok, outcome.Content, outcome.Ok ? "Source search" : null));
+    }
+
+    private static Task<AssistantToolResult> ReadSourceFile(AssistantToolContext ctx, JsonElement args, CancellationToken ct)
+    {
+        var svc = ctx.Services.GetRequiredService<AssistantSourceSearchService>();
+        var path = Str(args, "path", out _);
+        var start = Int(args, "start_line", out _) ?? 1;
+        var max = Int(args, "max_lines", out _) ?? 80;
+        var outcome = svc.ReadFile(path, start, max);
+        return Task.FromResult(new AssistantToolResult(outcome.Ok, outcome.Content, outcome.Ok ? "Source file" : null));
+    }
+
+    private static Task<AssistantToolResult> FindSourceFiles(AssistantToolContext ctx, JsonElement args, CancellationToken ct)
+    {
+        var svc = ctx.Services.GetRequiredService<AssistantSourceSearchService>();
+        var query = Str(args, "query", out _);
+        var pathFilter = Str(args, "path", out _);
+        var max = Int(args, "max_results", out _) ?? 40;
+        var outcome = svc.FindFiles(query, pathFilter, max);
+        return Task.FromResult(new AssistantToolResult(outcome.Ok, outcome.Content, outcome.Ok ? "Source files" : null));
     }
 
     // ---------- write tool prepare/execute ----------

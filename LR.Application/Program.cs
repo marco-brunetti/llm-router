@@ -222,6 +222,7 @@ builder.Services.AddSingleton<AssistantAdminAuth>();
 builder.Services.AddSingleton<AssistantConversationStore>();
 builder.Services.AddSingleton<AssistantActionStore>();
 builder.Services.AddSingleton<AssistantToolRegistry>();
+builder.Services.AddSingleton<AssistantSourceSearchService>();
 builder.Services.AddSingleton<AssistantContextBuilder>();
 builder.Services.AddSingleton<AssistantAuditService>();
 builder.Services.AddSingleton<LocalGatewayAssistantModel>();

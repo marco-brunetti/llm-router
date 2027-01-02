@@ -30,6 +30,9 @@ changes that the user must explicitly approve.
     `~/.config/opencode/service.json` (mode 600) or `Assistant:OpenCodeServiceFile` /
     `LR_ASSISTANT_OPENCODE_PASSWORD` / `Assistant:OpenCodePassword`; it is never returned to the
     browser. Start/stop/restart/reset clean up OpenCode sessions through the service API.
+    Because OpenCode has no router tools, source questions automatically get a bounded server-side
+    source retrieval context (matching lines + snippets from the scoped roots, extracted from the
+    question terms) injected with the snapshot; it is read-only and labelled untrusted data.
 - **Access mode**
   - `Read only` (default) — read tools only.
   - `Read + write` — requires `Assistant:AllowReadWrite=true` and local admin unlock when
@@ -56,7 +59,19 @@ Write v1 allowlist:
 
 Read tools: `get_router_overview`, `list_servers`, `get_server`, `list_presets`, `get_preset`,
 `list_models`, `list_agents`, `get_settings`, `get_recent_errors`, `get_stats`,
-`get_benchmarks_summary`, `get_help`.
+`get_benchmarks_summary`, `get_help`, plus read-only source/docs tools:
+- `search_source` — literal (case-insensitive default) or .NET regex search across configured
+  source roots, with optional virtual subpath filter, max 50 matches, scanned-file/result caps,
+  1 s regex timeout, bounded previews.
+- `read_source_file` — bounded numbered line range (default 80, max 200 lines, 512 KB file cap,
+  binary rejected) from a virtual path like `llm-router/LR.Application/Program.cs`.
+- `find_source_files` — filename substring listing with optional virtual subpath.
+Source roots auto-detect the nested router repo (`LR.slnx` upward from the app/cwd) and its
+parent `ai-balancer` repo (when `AGENTS.md` + `scripts/` exist), or are explicitly configured via
+`Assistant:SourceRoots` (`;`-separated absolute/relative paths, optional `label=path`). Traversal
+(`..`, absolute paths, colon drives), symlinks/reparse points, nested `.git` repos, `bin/obj`,
+`node_modules`, `.venv`, `wwwroot/lib`, and non-allowlisted extensions are rejected/skipped.
+Local models call these tools interactively; OpenCode API gets bounded source excerpts instead.
 
 Every write proposal/decision/execution writes an append-only `AssistantAuditEvents` row (tool,
 target, redacted summary, args SHA-256, outcome, duration, remote IP) via migration
@@ -102,9 +117,14 @@ stored in the audit row. Conversation state is in-memory (4 h idle prune, max 20
   "TurnTimeoutSeconds": 600,
   "ApprovalExpirySeconds": 120,
   "AllowedHosts": "",
-  "ToolCapableModels": ""
+  "ToolCapableModels": "",
+  "SourceRoots": ""
 }
 ```
+
+- `SourceRoots` blank auto-detects `llm-router` and its parent `ai-balancer` repo; set e.g.
+  `"llm-router=/mnt/nasdata/repositories/personal-projects/ai-balancer/llm-router;repo=/mnt/nasdata/repositories/personal-projects/ai-balancer"`
+  to explicitly control roots. Source tools are read-only and never write files.
 
 - `LocalGatewayBaseUrl` blank derives `http://127.0.0.1:<Gateway:RoutingPort or Gateway:Port>`.
   If `Gateway:RequireApiKey` is enabled, set `Assistant:LocalGatewayApiKey` (or add loopback auth)
