@@ -34,6 +34,7 @@ public class OpenAiHandler
     private readonly GatewaySettings _gatewaySettings;
     private readonly IApiKeyRequestContext _apiKeyContext;
     private readonly EmbeddingsGateway _embeddings;
+    private readonly RerankGateway _rerank;
     private readonly IEngineCatalog _engines;
 
     public OpenAiHandler(
@@ -48,6 +49,7 @@ public class OpenAiHandler
         GatewaySettings gatewaySettings,
         IApiKeyRequestContext apiKeyContext,
         EmbeddingsGateway embeddings,
+        RerankGateway rerank,
         IEngineCatalog engines)
     {
         _logger = logger;
@@ -61,10 +63,11 @@ public class OpenAiHandler
         _gatewaySettings = gatewaySettings;
         _apiKeyContext = apiKeyContext;
         _embeddings = embeddings;
+        _rerank = rerank;
         _engines = engines;
     }
 
-    public async Task<object> HandleListModelsAsync()
+    public async Task<object> HandleListModelsAsync(string? task = null)
     {
         var presets = await _presetManager.GetAllPresetsAsync();
         var instances = (await _serverManager.GetAllInstancesAsync()).Where(i => i.IsEnabled).ToList();
@@ -79,12 +82,20 @@ public class OpenAiHandler
         var models = enabledPresets
             .GroupBy(p => p.Name, StringComparer.Ordinal)
             .Select(g => g.OrderBy(p => p.Priority ?? byId[p.ServerInstanceId].Priority).First())
-            .Select(p => new ModelInfo
+            .Select(p =>
             {
-                Id = p.Name,
-                Created = DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
-                OwnedBy = "local"
+                var modality = _engines.ModalityOf(byId[p.ServerInstanceId].Engine);
+                return new ModelInfo
+                {
+                    Id = p.Name,
+                    Created = DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
+                    OwnedBy = "local",
+                    Task = PresetTaskClassifier.TaskOf(p, modality),
+                    SupportsEmbeddings = PresetTaskClassifier.SupportsEmbeddings(p, modality),
+                    SupportsRerank = PresetTaskClassifier.SupportsRerank(p, modality),
+                };
             })
+            .Where(m => string.IsNullOrWhiteSpace(task) || string.Equals(m.Task, task.Trim(), StringComparison.OrdinalIgnoreCase))
             .ToList();
 
         return new { data = models };
@@ -121,28 +132,9 @@ public class OpenAiHandler
         var loadState = PresetLoadState.Of(instance, preset.Id);
         var modality = instance is null ? EngineModality.Text : _engines.ModalityOf(instance.Engine);
         var isText = modality == EngineModality.Text;
-        var audioTask = modality == EngineModality.Audio ? AudioPresetSettings.TaskOf(preset) : null;
-        var audioKind = modality == EngineModality.Audio ? AudioPresetSettings.KindOfTask(audioTask) : (AudioTaskKind?)null;
-        var inputs = modality switch
-        {
-            EngineModality.Audio => audioKind switch
-            {
-                AudioTaskKind.Speech => audioTask == "clon" ? new[] { "text", "audio" } : new[] { "text" },
-                AudioTaskKind.Music => new[] { "text" },
-                AudioTaskKind.Transcription => new[] { "audio" },
-                _ => new[] { "audio", "text" },
-            },
-            EngineModality.Image => new[] { "text", "image" },
-            _ => !string.IsNullOrEmpty(preset.Mmproj) || !string.IsNullOrEmpty(preset.MmprojUrl)
-                ? new[] { "text", "image" } : new[] { "text" },
-        };
-        var outputs = modality switch
-        {
-            EngineModality.Audio => audioKind == AudioTaskKind.Transcription
-                ? new[] { "text" } : new[] { "audio", "text", "artifact" },
-            EngineModality.Image => new[] { "image", "video" },
-            _ => new[] { "text" },
-        };
+        var isChat = isText && PresetTaskClassifier.TextTaskOf(preset) == PresetTaskClassifier.Chat;
+        var inputs = PresetTaskClassifier.InputsOf(preset, modality);
+        var outputs = PresetTaskClassifier.OutputsOf(preset, modality);
 
         // When the preset's server is running, its live /props modalities are the most accurate
         // source for vision/audio support — fall back to preset data otherwise.
@@ -156,8 +148,9 @@ public class OpenAiHandler
 
         // PredictN (-n) is an explicit generation cap when set and positive. Otherwise fall back
         // to a fraction of the context window, since llama.cpp has no fixed output limit of its
-        // own and a client still needs a concrete number to budget against.
-        var maxOutputTokens = isText
+        // own and a client still needs a concrete number to budget against. Non-chat tasks
+        // (embeddings, reranking, decisions) don't generate completion tokens.
+        var maxOutputTokens = isChat
             ? (preset.PredictN is > 0 ? preset.PredictN.Value : Math.Max(contextLength / 2, 1024))
             : 0;
 
@@ -174,12 +167,12 @@ public class OpenAiHandler
             Audio = modality == EngineModality.Audio || (props?.Audio ?? false),
             // Tool calling relies on llama.cpp's jinja template rendering; only an explicit
             // Jinja=false rules it out, since null means "use llama.cpp's default".
-            ToolCalling = isText && preset.Jinja != false,
+            ToolCalling = isChat && preset.Jinja != false,
             ParameterSize = preset.GgufParameterSize,
             Quantization = preset.GgufQuantizationLevel,
-            SupportsReasoningEffort = isText && ReasoningCapabilityDetector.SupportsReasoningEffort(preset.GgufChatTemplate, _templateVariableExtractor),
+            SupportsReasoningEffort = isChat && ReasoningCapabilityDetector.SupportsReasoningEffort(preset.GgufChatTemplate, _templateVariableExtractor),
             ReasoningEffort = preset.ReasoningEffort,
-            ReasoningEffortOptions = isText
+            ReasoningEffortOptions = isChat
                 ? ReasoningCapabilityDetector.GetReasoningEffortOptions(preset.GgufChatTemplate, _templateVariableExtractor)
                 : [],
             Loaded = loadState == PresetLoadState.Loaded,
@@ -187,7 +180,9 @@ public class OpenAiHandler
             AdmissionClass = preset.AdmissionClass.ToString(),
             Modality = modality.ToString().ToLowerInvariant(),
             Engine = instance?.Engine.ToString(),
-            Task = modality == EngineModality.Audio ? audioTask : modality == EngineModality.Image ? "image" : "chat",
+            Task = PresetTaskClassifier.TaskOf(preset, modality),
+            SupportsEmbeddings = PresetTaskClassifier.SupportsEmbeddings(preset, modality),
+            SupportsRerank = PresetTaskClassifier.SupportsRerank(preset, modality),
             Family = modality == EngineModality.Audio ? AudioPresetSettings.FamilyOf(preset) : null,
             Inputs = inputs,
             Outputs = outputs,
@@ -213,6 +208,13 @@ public class OpenAiHandler
             {
                 error = new { message = $"Model '{request.Model}' is not accessible with this API key.", type = "invalid_request_error" }
             }, statusCode: 403);
+        }
+        if (PresetTaskClassifier.ChatMismatchMessage(request.Model, requestedPresets) is { } chatMismatch)
+        {
+            return Microsoft.AspNetCore.Http.Results.Json(new
+            {
+                error = new { message = chatMismatch, type = "invalid_request_error", code = "model_not_supported" }
+            }, statusCode: 400);
         }
 
         // Build internal RouteRequest from the OpenAI request
@@ -562,6 +564,42 @@ public class OpenAiHandler
         Microsoft.AspNetCore.Http.Results.Json(new
         {
             error = new { message, type = statusCode == 404 ? "not_found_error" : "invalid_request_error" }
+        }, statusCode: statusCode);
+
+    /// <summary>
+    /// <c>POST /v1/rerank</c> — validates the llama.cpp rerank body (Jina <c>documents</c> or TEI
+    /// <c>texts</c>), forwards it verbatim to the rerank preset's backend <c>/v1/rerank</c>, and
+    /// returns the backend's JSON (Jina object or TEI array) unchanged. No streaming.
+    /// </summary>
+    public async Task<IResult> HandleRerankAsync(HttpRequest httpRequest, CancellationToken cancellationToken)
+    {
+        using var reader = new StreamReader(httpRequest.Body);
+        var body = await reader.ReadToEndAsync(cancellationToken);
+
+        var validation = RerankRequestValidator.Validate(body);
+        if (!validation.IsValid)
+            return GatewayError(validation.StatusCode, validation.Error!);
+
+        var result = await _rerank.RerankAsync(ApiProtocol.OpenAI, RerankGateway.Path, body, validation.Model, body, cancellationToken);
+        return result.IsSuccess
+            ? Microsoft.AspNetCore.Http.Results.Content(result.Response!.Payload, "application/json")
+            : GatewayError(result.StatusCode, result.Error!);
+    }
+
+    private static IResult GatewayError(int statusCode, string message) =>
+        Microsoft.AspNetCore.Http.Results.Json(new
+        {
+            error = new
+            {
+                message,
+                type = statusCode switch
+                {
+                    404 => "not_found_error",
+                    403 => "permission_error",
+                    >= 500 => "api_error",
+                    _ => "invalid_request_error",
+                }
+            }
         }, statusCode: statusCode);
 
     private async Task<object> ProcessOnServer(

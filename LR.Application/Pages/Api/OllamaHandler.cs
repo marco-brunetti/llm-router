@@ -264,6 +264,8 @@ public class OllamaHandler
         {
             return Microsoft.AspNetCore.Http.Results.Json(new { error = $"Model '{request.Model}' is not accessible with this API key." }, statusCode: 403);
         }
+        if (PresetTaskClassifier.ChatMismatchMessage(request.Model, requestedPresets) is { } chatMismatch)
+            return Microsoft.AspNetCore.Http.Results.Json(new { error = chatMismatch }, statusCode: 400);
 
         // Build internal RouteRequest from the Ollama request
         var routeRequest = BuildRouteRequest(request);
@@ -470,6 +472,8 @@ public class OllamaHandler
         {
             return Microsoft.AspNetCore.Http.Results.Json(new { error = $"Model '{request.Model}' is not accessible with this API key." }, statusCode: 403);
         }
+        if (PresetTaskClassifier.ChatMismatchMessage(request.Model, requestedPresets) is { } chatMismatch)
+            return Microsoft.AspNetCore.Http.Results.Json(new { error = chatMismatch }, statusCode: 400);
 
         // Convert generate request to chat-style internal request
         using var backendCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);

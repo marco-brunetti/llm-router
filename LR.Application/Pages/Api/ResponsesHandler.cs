@@ -125,6 +125,8 @@ public class ResponsesHandler
         if (requestedPresets.Count > 0
             && !_apiKeyContext.IsAnyModelAllowed(requestedPresets.Select(p => p.Id)))
             return Results.Json(new { error = new { message = $"Model '{request.Model}' is not accessible with this API key." } }, statusCode: 403);
+        if (PresetTaskClassifier.ChatMismatchMessage(request.Model, requestedPresets) is { } chatMismatch)
+            return Results.Json(new { error = new { message = chatMismatch, type = "invalid_request_error", code = "model_not_supported" } }, statusCode: 400);
 
         // Background + non-streaming: fire-and-forget, return "queued" immediately so the caller
         // can poll GET /v1/responses/{id} or cancel it — llama.cpp itself is always synchronous

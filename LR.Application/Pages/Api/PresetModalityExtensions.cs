@@ -21,13 +21,14 @@ public static class PresetModalityExtensions
 
     /// <summary>
     /// The text presets a chat client can talk to: <see cref="OfModality"/> Text, minus native
-    /// decision models that only answer <c>/v1/systemone</c> — llama-server rejects
-    /// chat/completions for them.
+    /// decision models that only answer <c>/v1/systemone</c> and embedding/rerank presets that
+    /// serve <c>/v1/embeddings</c> or <c>/v1/rerank</c> — llama-server rejects chat/completions
+    /// for them.
     /// </summary>
     public static IEnumerable<ModelPreset> ForChat(
         this IEnumerable<ModelPreset> presets, IEnumerable<ServerInstance> servers, IEngineCatalog engines) =>
         presets.OfModality(servers, engines, EngineModality.Text)
-            .Where(p => !ModelKindClassifier.IsDecisionOnly(p.GgufDecisionType));
+            .Where(p => PresetTaskClassifier.IsChatPreset(p, EngineModality.Text));
 
     /// <summary>
     /// The presets that answer <c>/v1/systemone</c>: text presets whose model is a native

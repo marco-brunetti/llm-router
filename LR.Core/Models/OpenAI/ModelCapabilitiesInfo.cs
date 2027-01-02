@@ -100,9 +100,21 @@ public class ModelCapabilitiesInfo
     [JsonPropertyName("engine")]
     public string? Engine { get; set; }
 
-    /// <summary>Audio task (gen, tts, clon, asr, vc, ...) or image/chat kind.</summary>
+    /// <summary>
+    /// Primary serving task: <c>chat</c>, <c>embedding</c>, <c>rerank</c> or <c>decision</c> for
+    /// text engines; <c>image</c> for image engines; the audio.cpp task (gen, tts, clon, asr, vc,
+    /// ...) for audio engines.
+    /// </summary>
     [JsonPropertyName("task")]
     public string? Task { get; set; }
+
+    /// <summary>True when the preset serves <c>/v1/embeddings</c> (llama.cpp <c>--embeddings</c>).</summary>
+    [JsonPropertyName("supports_embeddings")]
+    public bool SupportsEmbeddings { get; set; }
+
+    /// <summary>True when the preset serves <c>/v1/rerank</c> (llama.cpp <c>--reranking</c>).</summary>
+    [JsonPropertyName("supports_rerank")]
+    public bool SupportsRerank { get; set; }
 
     /// <summary>audio.cpp family (ace_music, kokoro_tts, ...), when applicable.</summary>
     [JsonPropertyName("family")]
@@ -112,7 +124,7 @@ public class ModelCapabilitiesInfo
     [JsonPropertyName("inputs")]
     public IReadOnlyList<string> Inputs { get; set; } = [];
 
-    /// <summary>Declared output kinds (text, audio, image, video, artifact).</summary>
+    /// <summary>Declared output kinds (text, audio, image, video, artifact, embedding, rerank).</summary>
     [JsonPropertyName("outputs")]
     public IReadOnlyList<string> Outputs { get; set; } = [];
 }

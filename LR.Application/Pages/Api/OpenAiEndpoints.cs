@@ -12,9 +12,11 @@ public static class OpenAiEndpoints
     /// Maps OpenAI-compatible endpoints:
     /// - POST /v1/chat/completions
     /// - POST /v1/embeddings
+    /// - POST /v1/rerank
     /// - POST /v1/images/generations
     /// - POST /v1/systemone (decision models)
-    /// - GET  /v1/models
+    /// - GET  /v1/models[?task=...]
+    /// - GET  /v1/models/capabilities
     /// </summary>
     public static IEndpointRouteBuilder MapOpenAiEndpoints(this IEndpointRouteBuilder app)
     {
@@ -35,6 +37,14 @@ public static class OpenAiEndpoints
                 CancellationToken ct) =>
             {
                 return await handler.HandleEmbeddingsAsync(httpRequest, ct);
+            });
+
+        group.MapPost(RerankGateway.Path, async (
+                OpenAiHandler handler,
+                HttpRequest httpRequest,
+                CancellationToken ct) =>
+            {
+                return await handler.HandleRerankAsync(httpRequest, ct);
             });
 
         group.MapPost(ImagesGateway.GenerationsPath, async (
@@ -96,9 +106,11 @@ public static class OpenAiEndpoints
                 await audio.HandleVoicesAsync(httpRequest, ct));
 
         group.MapGet("/v1/models", async (
-                OpenAiHandler handler) =>
+                OpenAiHandler handler,
+                HttpRequest httpRequest) =>
             {
-                var result = await handler.HandleListModelsAsync();
+                var task = httpRequest.Query.TryGetValue("task", out var taskValue) ? taskValue.ToString() : null;
+                var result = await handler.HandleListModelsAsync(task);
                 return Results.Json(result);
             });
 

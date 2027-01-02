@@ -273,6 +273,7 @@ builder.Services.AddScoped<ServerLifecycleService>();
 
 // Protocol handlers (scoped — need DbContext access via preset manager)
 builder.Services.AddScoped<LR.Application.Pages.Api.EmbeddingsGateway>();
+builder.Services.AddScoped<LR.Application.Pages.Api.RerankGateway>();
 builder.Services.AddScoped<LR.Application.Pages.Api.ImagesGateway>();
 builder.Services.AddScoped<LR.Application.Pages.Api.AudioGateway>();
 builder.Services.AddScoped<LR.Application.Pages.Api.SystemOneGateway>();

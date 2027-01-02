@@ -87,6 +87,14 @@ public class ClaudeHandler
                 error = new { type = "permission_error", message = $"Model '{request.Model}' is not accessible with this API key." }
             }, statusCode: 403);
         }
+        if (PresetTaskClassifier.ChatMismatchMessage(request.Model, requestedPresets) is { } chatMismatch)
+        {
+            return Microsoft.AspNetCore.Http.Results.Json(new
+            {
+                type = "error",
+                error = new { type = "invalid_request_error", message = chatMismatch }
+            }, statusCode: 400);
+        }
 
         // Build internal RouteRequest from the Claude request
         var routeRequest = BuildRouteRequest(request);

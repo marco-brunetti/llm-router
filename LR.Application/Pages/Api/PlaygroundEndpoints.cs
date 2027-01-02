@@ -66,7 +66,7 @@ public static class PlaygroundEndpoints
             {
                 if (!servers.TryGetValue(p.ServerInstanceId, out var server) || !server.IsEnabled) continue;
                 var modality = engines.ModalityOf(server.Engine);
-                if (modality == EngineModality.Text && ModelKindClassifier.IsDecisionOnly(p.GgufDecisionType)) continue;
+                if (modality == EngineModality.Text && !PresetTaskClassifier.IsChatPreset(p, modality)) continue;
                 DateTimeOffset? last = activity.TryGetValue(p.Id, out var t) ? t : null;
                 if (last is { } ts && (latest is null || ts > latest)) latest = ts;
                 listed.Add((p, server, modality, last));

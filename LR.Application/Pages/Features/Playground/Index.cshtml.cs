@@ -45,7 +45,7 @@ public class IndexModel : PageModel
                 return modality switch
                 {
                     EngineModality.Audio or EngineModality.Image => true,
-                    _ => !ModelKindClassifier.IsDecisionOnly(p.GgufDecisionType),
+                    _ => PresetTaskClassifier.IsChatPreset(p, modality),
                 };
             })
             .OrderBy(p => p.Name, StringComparer.OrdinalIgnoreCase)
