@@ -99,6 +99,13 @@ The sidebar contains these current pages:
 - **Settings** — Display preferences (theme/timestamp zone in the browser), Request Logging
   (enabled, full payloads, retention, cleanup), API Gateway (require API key, routing port, queue
   size/timeout, default parallel slots, context-aware queuing), and Model Library root folder.
+- **Assistant** — floating chat button in the lower-right corner of every page
+  (`/api/assistant/*`, admin listener only). Answers questions from a compact live router snapshot
+  and read-only tools; model selector offers local gateway presets (defaults to the running model;
+  cold-start/swap requires confirmation) or the optional OpenCode API adapter (read-only, cloud
+  provider warning). `Read + write` mode requires admin unlock (Guided Development admin token) and
+  proposes server lifecycle / allowlisted preset-field changes through explicit Approve/Cancel
+  cards with an `AssistantAuditEvents` audit trail. See [`docs/router-assistant.md`](docs/router-assistant.md).
 
 Routing resolves a preset name to a server, cold-starts it when allowed, queues when capacity is
 full, and evicts least-recently-used idle servers in a memory group when VRAM is needed. Replica

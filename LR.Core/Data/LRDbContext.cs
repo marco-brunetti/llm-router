@@ -54,6 +54,7 @@ public class LRDbContext : DbContext
     public DbSet<Models.DevelopmentBaselineRun> DevelopmentBaselineRuns => Set<Models.DevelopmentBaselineRun>();
     public DbSet<Models.DevelopmentSavingsComparison> DevelopmentSavingsComparisons => Set<Models.DevelopmentSavingsComparison>();
     public DbSet<Models.DevelopmentRate> DevelopmentRates => Set<Models.DevelopmentRate>();
+    public DbSet<Models.AssistantAuditEvent> AssistantAuditEvents => Set<Models.AssistantAuditEvent>();
 
     public LRDbContext(DbContextOptions<LRDbContext> options) : base(options)
     {
@@ -74,6 +75,13 @@ public class LRDbContext : DbContext
                 .WithOne(s => s.Agent)
                 .HasForeignKey(s => s.AgentId)
                 .OnDelete(DeleteBehavior.Restrict);
+        });
+        modelBuilder.Entity<Models.AssistantAuditEvent>(entity =>
+        {
+            entity.ToTable("AssistantAuditEvents");
+            entity.HasIndex(e => e.Timestamp);
+            entity.HasIndex(e => e.ConversationId);
+            entity.HasIndex(e => e.ToolName);
         });
         modelBuilder.Entity<Models.EngineBuild>()
             .HasOne(b => b.Agent).WithMany().HasForeignKey(b => b.AgentId).OnDelete(DeleteBehavior.Cascade);

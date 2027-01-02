@@ -1,0 +1,270 @@
+/* In-page router assistant widget (self-contained; uses the dashboard theme variables). */
+.assistant-widget {
+    position: fixed;
+    right: 20px;
+    bottom: 20px;
+    z-index: 40;
+    font-family: Raleway, sans-serif;
+    color: var(--text-primary);
+}
+.assistant-widget.assistant-hidden { display: none !important; }
+.assistant-widget h1, .assistant-widget h2, .assistant-widget h3, .assistant-widget h4 { font-family: Oswald, sans-serif; }
+
+.assistant-fab {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    height: 48px;
+    min-width: 48px;
+    padding: 0 16px;
+    border-radius: 9999px;
+    border: 1px solid color-mix(in srgb, var(--neon-cyan) 45%, transparent);
+    background: color-mix(in srgb, var(--bg-surface) 92%, var(--neon-cyan) 8%);
+    color: var(--neon-cyan);
+    box-shadow: 0 8px 24px rgba(0, 0, 0, .28), 0 0 0 1px color-mix(in srgb, var(--neon-cyan) 12%, transparent);
+    cursor: pointer;
+    font-size: 13px;
+    font-weight: 600;
+    transition: transform .15s, background .15s, box-shadow .15s;
+}
+.assistant-fab:hover { background: color-mix(in srgb, var(--bg-surface) 82%, var(--neon-cyan) 18%); transform: translateY(-1px); }
+.assistant-fab svg { width: 20px; height: 20px; }
+
+.assistant-panel {
+    position: absolute;
+    right: 0;
+    bottom: 60px;
+    width: min(430px, calc(100vw - 24px));
+    height: min(660px, calc(100vh - 96px));
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    border-radius: 16px;
+    border: 1px solid color-mix(in srgb, var(--neon-cyan) 28%, transparent);
+    background: var(--bg-surface);
+    box-shadow: 0 20px 55px rgba(0, 0, 0, .45);
+}
+.assistant-panel.assistant-hidden { display: none !important; }
+
+.assistant-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 12px 14px 10px;
+    border-bottom: 1px solid color-mix(in srgb, var(--neon-cyan) 12%, transparent);
+    background: color-mix(in srgb, var(--bg-card) 85%, var(--neon-cyan) 6%);
+}
+.assistant-title { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.assistant-title strong { font-size: 15px; color: var(--neon-cyan); letter-spacing: .02em; }
+.assistant-title small { font-size: 11px; color: var(--text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.assistant-icon-btn {
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--text-secondary);
+    width: 28px;
+    height: 28px;
+    border-radius: 8px;
+    cursor: pointer;
+    font-size: 18px;
+    line-height: 1;
+}
+.assistant-icon-btn:hover { color: var(--text-primary); background: color-mix(in srgb, var(--neon-cyan) 10%, transparent); }
+
+.assistant-controls {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    align-items: center;
+    padding: 10px 14px;
+    border-bottom: 1px solid color-mix(in srgb, var(--neon-cyan) 10%, transparent);
+}
+.assistant-model-wrap { flex: 1 1 180px; min-width: 150px; display: flex; flex-direction: column; gap: 3px; }
+.assistant-model-wrap label { font-size: 10px; text-transform: uppercase; letter-spacing: .06em; color: var(--text-secondary); }
+.assistant-model-wrap select {
+    width: 100%;
+    font-size: 12px;
+    border-radius: 8px;
+    border: 1px solid color-mix(in srgb, var(--neon-cyan) 22%, transparent);
+    background: var(--bg-card);
+    color: var(--text-primary);
+    padding: 6px 8px;
+    outline: none;
+}
+.assistant-mode { display: inline-flex; border-radius: 9px; overflow: hidden; border: 1px solid color-mix(in srgb, var(--neon-cyan) 22%, transparent); }
+.assistant-mode button {
+    border: 0;
+    background: transparent;
+    color: var(--text-secondary);
+    font-size: 11px;
+    font-weight: 600;
+    padding: 7px 9px;
+    cursor: pointer;
+    white-space: nowrap;
+}
+.assistant-mode button.active { background: color-mix(in srgb, var(--neon-cyan) 16%, transparent); color: var(--neon-cyan); }
+.assistant-mode button[data-mode="write"].active { background: color-mix(in srgb, var(--neon-red) 14%, transparent); color: var(--neon-red); }
+.assistant-mode button:disabled { opacity: .45; cursor: not-allowed; }
+
+.assistant-notice {
+    margin: 8px 14px 0;
+    padding: 8px 10px;
+    border-radius: 9px;
+    border: 1px solid color-mix(in srgb, var(--neon-cyan) 25%, transparent);
+    background: color-mix(in srgb, var(--neon-cyan) 8%, transparent);
+    font-size: 11.5px;
+    line-height: 1.45;
+    color: var(--text-primary);
+}
+.assistant-notice.assistant-hidden { display: none !important; }
+.assistant-notice.error { border-color: color-mix(in srgb, var(--neon-red) 40%, transparent); background: color-mix(in srgb, var(--neon-red) 9%, transparent); }
+.assistant-notice.warn { border-color: color-mix(in srgb, #eab308 40%, transparent); background: color-mix(in srgb, #eab308 10%, transparent); }
+.assistant-notice .assistant-unlock-row { display: flex; gap: 6px; margin-top: 6px; }
+.assistant-notice input[type="password"] {
+    flex: 1;
+    min-width: 0;
+    border-radius: 7px;
+    border: 1px solid color-mix(in srgb, var(--neon-cyan) 25%, transparent);
+    background: var(--bg-card);
+    color: var(--text-primary);
+    font-size: 12px;
+    padding: 5px 7px;
+}
+.assistant-btn {
+    border: 1px solid color-mix(in srgb, var(--neon-cyan) 30%, transparent);
+    background: color-mix(in srgb, var(--neon-cyan) 12%, transparent);
+    color: var(--neon-cyan);
+    border-radius: 7px;
+    padding: 5px 9px;
+    font-size: 11.5px;
+    font-weight: 600;
+    cursor: pointer;
+}
+.assistant-btn:hover { background: color-mix(in srgb, var(--neon-cyan) 22%, transparent); }
+.assistant-btn:disabled { opacity: .5; cursor: not-allowed; }
+.assistant-btn.danger { border-color: color-mix(in srgb, var(--neon-red) 35%, transparent); background: color-mix(in srgb, var(--neon-red) 12%, transparent); color: var(--neon-red); }
+.assistant-btn.danger:hover { background: color-mix(in srgb, var(--neon-red) 22%, transparent); }
+.assistant-btn.ghost { border-color: color-mix(in srgb, var(--text-secondary) 30%, transparent); background: transparent; color: var(--text-secondary); }
+
+.assistant-messages {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 12px 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    background: var(--bg-main);
+}
+.assistant-empty { color: var(--text-secondary); font-size: 12px; line-height: 1.5; padding: 10px 4px; }
+.assistant-empty ul { margin: 6px 0 0 16px; list-style: disc; }
+
+.assistant-msg { max-width: 94%; }
+.assistant-msg.user { align-self: flex-end; }
+.assistant-msg.assistant { align-self: flex-start; width: 94%; }
+.assistant-bubble {
+    border-radius: 12px;
+    padding: 8px 10px;
+    font-size: 12.5px;
+    line-height: 1.5;
+    overflow-wrap: anywhere;
+}
+.assistant-msg.user .assistant-bubble {
+    background: color-mix(in srgb, var(--neon-cyan) 15%, var(--bg-card));
+    border: 1px solid color-mix(in srgb, var(--neon-cyan) 25%, transparent);
+    border-bottom-right-radius: 4px;
+}
+.assistant-msg.assistant .assistant-bubble {
+    background: var(--bg-card);
+    border: 1px solid color-mix(in srgb, var(--neon-cyan) 12%, transparent);
+    border-bottom-left-radius: 4px;
+}
+.assistant-bubble .assistant-text { white-space: normal; }
+.assistant-bubble a { color: var(--neon-cyan); text-decoration: underline; }
+.assistant-bubble code { font-family: "Roboto Mono", monospace; font-size: 11.5px; background: color-mix(in srgb, var(--text-secondary) 14%, transparent); border-radius: 4px; padding: 1px 4px; }
+.assistant-bubble pre.assistant-code { margin: 6px 0; padding: 8px; overflow-x: auto; border-radius: 8px; background: color-mix(in srgb, #000 28%, var(--bg-surface)); border: 1px solid color-mix(in srgb, var(--neon-cyan) 14%, transparent); }
+.assistant-bubble pre.assistant-code code { background: transparent; padding: 0; white-space: pre; }
+.assistant-error-text { color: var(--neon-red); font-size: 12px; margin-top: 4px; }
+
+.assistant-tool-card {
+    margin-top: 6px;
+    border-radius: 9px;
+    border: 1px solid color-mix(in srgb, var(--neon-cyan) 16%, transparent);
+    background: color-mix(in srgb, var(--bg-surface) 70%, transparent);
+    font-size: 11px;
+    overflow: hidden;
+}
+.assistant-tool-head { display: flex; align-items: center; gap: 6px; padding: 6px 8px; }
+.assistant-tool-dot { width: 7px; height: 7px; border-radius: 999px; background: var(--text-secondary); flex: 0 0 auto; }
+.assistant-tool-dot.ok { background: var(--neon-green); }
+.assistant-tool-dot.err { background: var(--neon-red); }
+.assistant-tool-dot.pending { background: #eab308; }
+.assistant-tool-name { font-family: "Roboto Mono", monospace; color: var(--text-primary); }
+.assistant-tool-summary { color: var(--text-secondary); overflow-wrap: anywhere; }
+.assistant-approval { border-color: color-mix(in srgb, var(--neon-red) 30%, transparent); background: color-mix(in srgb, var(--neon-red) 4%, transparent); }
+.assistant-approval .assistant-tool-head { color: var(--text-primary); font-weight: 600; }
+.assistant-approval details { padding: 0 8px 6px; }
+.assistant-approval summary { cursor: pointer; color: var(--text-secondary); font-size: 10.5px; }
+.assistant-approval pre { margin: 5px 0 0; padding: 7px; border-radius: 6px; background: color-mix(in srgb, #000 20%, var(--bg-card)); color: var(--text-primary); white-space: pre-wrap; overflow-wrap: anywhere; font-family: "Roboto Mono", monospace; font-size: 10.5px; }
+.assistant-approval-actions { display: flex; gap: 6px; padding: 0 8px 8px; align-items: center; flex-wrap: wrap; }
+.assistant-approval-status { font-size: 10.5px; color: var(--text-secondary); }
+
+.assistant-composer {
+    display: flex;
+    gap: 6px;
+    padding: 10px 12px;
+    border-top: 1px solid color-mix(in srgb, var(--neon-cyan) 12%, transparent);
+    background: var(--bg-surface);
+    align-items: flex-end;
+}
+.assistant-composer textarea {
+    flex: 1;
+    resize: none;
+    min-height: 38px;
+    max-height: 110px;
+    border-radius: 10px;
+    border: 1px solid color-mix(in srgb, var(--neon-cyan) 22%, transparent);
+    background: var(--bg-card);
+    color: var(--text-primary);
+    font-family: inherit;
+    font-size: 12.5px;
+    line-height: 1.4;
+    padding: 8px 9px;
+    outline: none;
+}
+.assistant-composer textarea:focus { border-color: var(--neon-cyan); }
+.assistant-send {
+    border: 1px solid color-mix(in srgb, var(--neon-cyan) 35%, transparent);
+    background: color-mix(in srgb, var(--neon-cyan) 16%, transparent);
+    color: var(--neon-cyan);
+    border-radius: 10px;
+    padding: 9px 12px;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    flex: 0 0 auto;
+}
+.assistant-send:disabled { opacity: .45; cursor: not-allowed; }
+.assistant-send.assistant-hidden, .assistant-stop.assistant-hidden { display: none !important; }
+.assistant-stop { border-color: color-mix(in srgb, var(--neon-red) 35%, transparent); background: color-mix(in srgb, var(--neon-red) 12%, transparent); color: var(--neon-red); }
+.assistant-footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 5px 12px 7px;
+    background: var(--bg-surface);
+    font-size: 10.5px;
+    color: var(--text-secondary);
+}
+.assistant-footer button { border: 0; background: transparent; color: var(--text-secondary); cursor: pointer; font-size: 10.5px; text-decoration: underline; padding: 0; }
+.assistant-footer button:hover { color: var(--neon-cyan); }
+.assistant-footer span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+@media (max-width: 640px) {
+    .assistant-widget { right: 12px; bottom: 12px; }
+    .assistant-panel { position: fixed; right: 12px; left: 12px; bottom: 70px; width: auto; height: min(75vh, 620px); }
+    .assistant-fab { padding: 0; width: 48px; }
+    .assistant-fab span { display: none; }
+}

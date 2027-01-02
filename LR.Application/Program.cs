@@ -13,6 +13,7 @@ using LR.Core.Services;
 using LR.Core.Services.Development;
 using LR.Providers;
 using LR.Application.Services;
+using LR.Application.Services.Assistant;
 using LR.Application.Pages.Api;
 using LR.Application.Agents;
 
@@ -212,6 +213,20 @@ builder.Services.AddSingleton<IBackgroundResponseRegistry, BackgroundResponseReg
 
 // Supported server engines (llama.cpp, Strata, ...) and the provider factory that creates them
 builder.Services.AddBackendEngines();
+
+// --- In-page router assistant ---
+builder.Services.Configure<AssistantOptions>(builder.Configuration.GetSection("Assistant"));
+builder.Services.AddHttpClient("AssistantLocal", client => client.Timeout = Timeout.InfiniteTimeSpan);
+builder.Services.AddHttpClient("AssistantOpenCode", client => client.Timeout = Timeout.InfiniteTimeSpan);
+builder.Services.AddSingleton<AssistantAdminAuth>();
+builder.Services.AddSingleton<AssistantConversationStore>();
+builder.Services.AddSingleton<AssistantActionStore>();
+builder.Services.AddSingleton<AssistantToolRegistry>();
+builder.Services.AddSingleton<AssistantContextBuilder>();
+builder.Services.AddSingleton<AssistantAuditService>();
+builder.Services.AddSingleton<LocalGatewayAssistantModel>();
+builder.Services.AddSingleton<OpenCodeApiAssistantModel>();
+builder.Services.AddSingleton<RouterAssistantService>();
 
 // --- Gateway configuration ---
 var gatewaySettings = builder.Configuration.GetSection("Gateway").Get<GatewaySettings>() ?? new GatewaySettings();
@@ -431,6 +446,10 @@ app.UseDevelopmentBoundary();
 app.UseStaticFiles();
 app.UseWebSockets();
 app.MapRazorPages();
+
+// In-page router assistant (admin listener only; /api/assistant/* is intentionally NOT in
+// IsRoutingApiPath so the split routing port never exposes it).
+app.MapAssistantEndpoints();
 
 // Agent enrollment, WebSocket, packages, model copies and install scripts
 app.MapAgentEndpoints();

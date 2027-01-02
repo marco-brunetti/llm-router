@@ -25,6 +25,8 @@
 
     <!-- Self-hosted Tailwind build + theme (see Styles/site.css, built via `npm run build:css`) -->
     <link rel="stylesheet" href="~/css/site.css" />
+    <link rel="stylesheet" href="~/css/assistant.css" />
+    <script src="~/js/assistant.js" defer></script>
 
     <!-- Self-hosted htmx — boosts same-page <a>/<form> navigation into AJAX swaps of <body>,
          so switching pages no longer does a full browser reload (see hx-boost below). -->
@@ -153,6 +155,45 @@
                 @RenderBody()
             </div>
         </main>
+    </div>
+
+    <!-- In-page router assistant: fixed chat button + panel on every page. Kept outside htmx boosts. -->
+    <div id="assistantWidget" class="assistant-widget" hx-boost="false">
+        <form id="assistant-csrf" hidden>@Html.AntiForgeryToken()</form>
+        <section id="assistantPanel" class="assistant-panel assistant-hidden" aria-label="Router assistant">
+            <header class="assistant-header">
+                <div class="assistant-title">
+                    <strong>Router Assistant</strong>
+                    <small id="assistantStatus">Starting…</small>
+                </div>
+                <button type="button" id="assistantClose" class="assistant-icon-btn" aria-label="Close assistant">×</button>
+            </header>
+            <div class="assistant-controls">
+                <div class="assistant-model-wrap">
+                    <label for="assistantModel">Model</label>
+                    <select id="assistantModel" aria-label="Assistant model"></select>
+                </div>
+                <div class="assistant-mode" role="group" aria-label="Assistant access mode">
+                    <button type="button" id="assistantModeRead" data-mode="read" class="active">Read only</button>
+                    <button type="button" id="assistantModeWrite" data-mode="write">Read + write</button>
+                </div>
+            </div>
+            <div id="assistantNotice" class="assistant-notice assistant-hidden" role="status"></div>
+            <div id="assistantMessages" class="assistant-messages" aria-live="polite"></div>
+            <form id="assistantForm" class="assistant-composer" hx-boost="false">
+                <textarea id="assistantInput" rows="2" placeholder="Ask about servers, presets, settings…" maxlength="8000" aria-label="Message"></textarea>
+                <button type="submit" id="assistantSend" class="assistant-send">Send</button>
+                <button type="button" id="assistantStop" class="assistant-send assistant-stop assistant-hidden">Stop</button>
+            </form>
+            <div class="assistant-footer">
+                <span id="assistantContextLabel"></span>
+                <button type="button" id="assistantClear">Clear chat</button>
+            </div>
+        </section>
+        <button type="button" id="assistantFab" class="assistant-fab" title="Router assistant" aria-label="Open router assistant" aria-expanded="false">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M8 10.5h8M8 14h5m-9.5 5.5 2.6-2.6A8.5 8.5 0 1 1 12 20.5H5.5z" /></svg>
+            <span>Assistant</span>
+        </button>
     </div>
 
     @await RenderSectionAsync("Scripts", required: false)
