@@ -152,14 +152,14 @@ public static class DevelopmentUsageEndpoints
             return Results.Json(await svc.DeleteTeacherUsageAsync(id, principal, ct));
         });
 
-        // ---- codex teacher telemetry (project-scoped bridge credential) ----
+        // ---- teacher telemetry (project-scoped bridge credential) ----
         group.MapPost("/telemetry/teacher", async (HttpContext http, DevelopmentService svc, CancellationToken ct) =>
         {
             var principal = await DevelopmentEndpoints.AuthAsync(http, svc, ct);
             if (principal is null) return Unauthorized();
             var body = await DevelopmentEndpoints.ReadJsonObjectAsync(http);
             if (body is null) return DevelopmentEndpoints.Error(400, "invalid_json", "request body must be a JSON object");
-            return Results.Json(await svc.AddCodexTeacherUsageAsync(body, principal, ct));
+            return Results.Json(await svc.AddBridgeTeacherUsageAsync(body, principal, ct));
         });
 
         // ---- baselines ----

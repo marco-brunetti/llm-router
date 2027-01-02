@@ -123,7 +123,7 @@
             <div class="text-2xl font-bold mt-2">@Model.Num(teacher["total"]) <span class="text-xs font-normal text-text-secondary">tokens</span></div>
             <p class="text-xs text-text-secondary mt-1">input @Model.Num(teacher["input"]) · output @Model.Num(teacher["output"]) · reasoning @Model.Num(teacher["reasoning"]) · cache read @Model.Num(teacher["cacheRead"]) · cache write @Model.Num(teacher["cacheWrite"])</p>
             <p class="text-xs text-text-secondary mt-1">@Model.Num(teacher["sessionsWithUsage"]) sessions with usage · @Model.Num(teacher["incompleteSessions"]) incomplete · @Model.Num(teacher["sessionsMissing"]) missing · complete: @(Model.IsTrue(teacher["complete"]) ? "yes" : "no")</p>
-            <p class="text-xs text-text-secondary mt-1">Sources: @Model.Str(teacher["sources"]) · bridge: @Model.Num(teacher["bridgeSessions"]) sessions (codex-bridge, never complete savings) · manual/import: @Model.Num(teacher["manualSessions"]) sessions</p>
+            <p class="text-xs text-text-secondary mt-1">Sources: @Model.Str(teacher["sources"]) · bridge: @Model.Num(teacher["bridgeSessions"]) sessions (codex-bridge/opencode-bridge, never complete savings) · manual/import: @Model.Num(teacher["manualSessions"]) sessions</p>
             <p class="text-xs text-text-secondary mt-1">Partial counters included: @(Model.IsTrue(teacher["partialCountersIncluded"]) ? "yes" : "no") · missing-counter sessions: @Model.Num(teacher["missingCounterSessions"]) · coverage: @Model.Num((teacher["coverage"] as JsonObject)?["sessionsWithUsage"]) / @Model.Num((teacher["coverage"] as JsonObject)?["sessionsInScope"]) sessions with usage</p>
         </section>
         <section class="bg-cyber-card rounded-xl border border-gray-700/30 p-4">
@@ -395,7 +395,7 @@
     <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
         <section class="bg-cyber-card rounded-xl border border-gray-700/30 p-4 space-y-3">
             <h2 class="text-lg font-semibold text-neon-cyan">Teacher usage (operator: manual entry / validated import)</h2>
-            <p class="text-xs text-text-secondary">Session-level teacher totals only; counters, never conversation text. Manual/imported records are operator-entered; codex-bridge records come from the project-scoped telemetry bridge with exact guided tool-boundary counters, are always partial/incomplete, are included in totals as partial counters, and are never eligible for complete-session savings. Missing counters are reported separately. Bind project, guided session, teacher client/model, measurement window, source and import ID. Corrections supersede the original; repeated cumulative snapshots deduplicate.</p>
+            <p class="text-xs text-text-secondary">Session-level teacher totals only; counters, never conversation text. Manual/imported records are operator-entered; bridge records (codex-bridge/opencode-bridge) come from the project-scoped telemetry bridge with exact guided tool-boundary counters, are always partial/incomplete, are included in totals as partial counters, and are never eligible for complete-session savings. Missing counters are reported separately. Bind project, guided session, teacher client/model, measurement window, source and import ID. Corrections supersede the original; repeated cumulative snapshots deduplicate.</p>
             <form method="post" class="space-y-2 text-xs">
                 <h3 class="font-semibold text-neon-cyan">Manual entry</h3>
                 <div class="grid grid-cols-2 md:grid-cols-4 gap-2">
@@ -435,7 +435,7 @@
                             <tr class="border-t border-gray-700/20 align-top">
                                 <td class="font-mono">@rid</td>
                                 <td class="font-mono">@Model.Str(r["projectId"])<br />@Model.Str(r["sessionId"])</td>
-                                <td>@Model.Str(r["teacherClient"])/@Model.Str(r["teacherModel"]) @Model.Str(r["provider"])<br /><span class="text-text-secondary">source: @Model.Str(r["measurementSource"]) @(Model.Str(r["measurementSource"]) == "codex-bridge" ? "(bridge, partial counters only)" : "(manual/import)")</span></td>
+                                <td>@Model.Str(r["teacherClient"])/@Model.Str(r["teacherModel"]) @Model.Str(r["provider"])<br /><span class="text-text-secondary">source: @Model.Str(r["measurementSource"]) @(Model.Str(r["measurementSource"]).EndsWith("-bridge") ? "(bridge, partial counters only)" : "(manual/import)")</span></td>
                                 <td>@Model.Str(r["measurementKind"])/@Model.Num(r["sequence"]) @Model.Str(r["seriesId"])</td>
                                 <td class="font-mono">@Model.Str(r["windowStart"])<br />@Model.Str(r["windowEnd"])</td>
                                 <td>@Model.Str(r["completeness"]) @Model.Str(r["completenessReason"])</td>
