@@ -1513,6 +1513,111 @@ public sealed partial class DevelopmentService
         return (row, true, false);
     }
 
+    public async Task<JsonObject> AddCodexTeacherUsageAsync(JsonObject body, DevelopmentPrincipal auth, CancellationToken ct)
+    {
+        if (auth.CredentialId is null && !auth.IsAdmin)
+            throw new DevelopmentApiException(403, "bridge_credential_required", "codex teacher telemetry requires a project-scoped bridge credential");
+        var allowed = new HashSet<string>(StringComparer.Ordinal)
+        {
+            "projectId", "sessionId", "teacherClient", "teacherModel", "provider", "windowStart", "windowEnd",
+            "attribution", "measurementKind", "seriesId", "sequence", "completeness", "completenessReason",
+            "idempotencyKey", "input", "output", "reasoning", "cacheRead", "cacheWrite"
+        };
+        foreach (var kv in body)
+        {
+            if (ConversationKeys.Contains(kv.Key))
+                throw new DevelopmentApiException(400, "conversation_text_not_allowed", $"codex teacher telemetry contains disallowed field '{kv.Key}'");
+            if (!allowed.Contains(kv.Key))
+                throw new DevelopmentApiException(400, "unknown_field", $"unknown codex teacher telemetry field '{kv.Key}'");
+        }
+        string NeedString(string key, string code)
+        {
+            if (body[key] is not JsonValue v || !v.TryGetValue<string>(out var s))
+                throw new DevelopmentApiException(400, code, $"{key} must be a string");
+            return s;
+        }
+        var projectId = RequireProjectId(NeedString("projectId", "project_required"));
+        if (!auth.CanAccessProject(projectId))
+            throw new DevelopmentApiException(403, "project_scope_denied", "credential is not scoped to this project");
+        var sessionId = NeedString("sessionId", "session_required");
+        var teacherClient = NeedString("teacherClient", "invalid_teacher_client").Trim();
+        if (!string.Equals(teacherClient, "codex", StringComparison.OrdinalIgnoreCase))
+            throw new DevelopmentApiException(400, "invalid_teacher_client", "teacherClient must be codex for bridge telemetry");
+        string teacherModel;
+        if (!body.ContainsKey("teacherModel") || body["teacherModel"] is null)
+            teacherModel = "codex";
+        else
+            teacherModel = ParseSafeLabel(NeedString("teacherModel", "invalid_teacher"), "teacherModel", 256, "invalid_teacher");
+        string? provider = null;
+        if (body.TryGetPropertyValue("provider", out var provNode) && provNode is not null)
+        {
+            var p = ParseSafeLabel(NeedString("provider", "invalid_teacher"), "provider", 64, "invalid_teacher", required: false);
+            if (!string.IsNullOrWhiteSpace(p)) provider = p;
+        }
+        JsonObject normalized = new()
+        {
+            ["projectId"] = projectId,
+            ["sessionId"] = sessionId,
+            ["teacherClient"] = "codex",
+            ["teacherModel"] = teacherModel,
+            ["attribution"] = "session",
+            ["measurementKind"] = "manual_total"
+        };
+        if (provider is not null) normalized["provider"] = provider;
+        if (!string.Equals(NeedString("attribution", "invalid_attribution").Trim(), "session", StringComparison.OrdinalIgnoreCase))
+            throw new DevelopmentApiException(400, "invalid_attribution", "bridge telemetry attribution must be session");
+        if (!string.Equals(NeedString("measurementKind", "invalid_measurement_kind").Trim(), "manual_total", StringComparison.OrdinalIgnoreCase))
+            throw new DevelopmentApiException(400, "invalid_measurement_kind", "bridge telemetry measurementKind must be manual_total");
+        var seriesId = NeedString("seriesId", "invalid_series_id").Trim();
+        if (seriesId.Length > 128 || !seriesId.StartsWith("codex-", StringComparison.Ordinal) || !SafeTokenRx.IsMatch(seriesId))
+            throw new DevelopmentApiException(400, "invalid_series_id", "seriesId must be a safe codex-* identifier");
+        long sequence = 0;
+        if (body.TryGetPropertyValue("sequence", out var seqNode) && seqNode is not null)
+        {
+            if (seqNode is not JsonValue seqV || !seqV.TryGetValue<long>(out sequence) || sequence < 0)
+                throw new DevelopmentApiException(400, "invalid_sequence", "sequence must be an integer >= 0");
+        }
+        normalized["seriesId"] = seriesId;
+        normalized["sequence"] = sequence;
+        normalized["windowStart"] = NeedString("windowStart", "window_required");
+        normalized["windowEnd"] = NeedString("windowEnd", "window_required");
+        var completeness = body.ContainsKey("completeness") ? NeedString("completeness", "invalid_completeness").Trim().ToLowerInvariant() : "partial";
+        if (completeness is "" or "complete") completeness = "partial";
+        if (completeness is not ("partial" or "incomplete"))
+            throw new DevelopmentApiException(400, "invalid_completeness", "bridge telemetry completeness must be partial or incomplete");
+        normalized["completeness"] = completeness;
+        if (body.TryGetPropertyValue("completenessReason", out var reasonNode) && reasonNode is not null)
+            normalized["completenessReason"] = NeedString("completenessReason", "invalid_completeness_reason");
+        var requestKey = NeedString("idempotencyKey", "invalid_idempotency_key").Trim();
+        if (requestKey.Length == 0 || requestKey.Length > 128 || !SafeTokenRx.IsMatch(requestKey))
+            throw new DevelopmentApiException(400, "invalid_idempotency_key", "idempotencyKey must be a safe token");
+        foreach (var counter in new[] { "input", "output", "reasoning", "cacheRead", "cacheWrite" })
+            if (body.TryGetPropertyValue(counter, out var cNode) && cNode is not null)
+                normalized[counter] = cNode.DeepClone();
+        var input = await ValidateTeacherInputAsync(normalized, auth, "codex-bridge", null, requestKey, null, ct);
+        var settings = await GetSettingsAsync(ct);
+        await TaskGate.WaitAsync(ct);
+        try
+        {
+            var (row, created, conflict) = await CreateTeacherRowFromInputAsync(settings.RouterId, input, ct);
+            if (conflict)
+                throw new DevelopmentApiException(409, "duplicate_conflict", "a codex teacher usage record with the same identity exists with different values");
+            if (created) await _db.SaveChangesAsync(ct);
+            return new JsonObject
+            {
+                ["record"] = TeacherUsageToJson(row),
+                ["created"] = created,
+                ["deduplicated"] = !created,
+                ["source"] = "codex-bridge",
+                ["completeSavingsEligible"] = false
+            };
+        }
+        finally
+        {
+            TaskGate.Release();
+        }
+    }
+
     public async Task<JsonObject> AddTeacherUsageAsync(JsonObject body, DevelopmentPrincipal auth, CancellationToken ct)
     {
         if (!auth.IsAdmin)
@@ -1836,6 +1941,16 @@ public sealed partial class DevelopmentService
         public List<Guid> EffectiveIds = [];
         public int EffectiveCount;
         public string Attribution = "session";
+        public bool MissingCounters;
+        public bool Bridge;
+    }
+
+    private static string TeacherSourceLabel(TeacherUsageEval eval)
+    {
+        if (!eval.Available) return "missing";
+        if (eval.Bridge && eval.Sources.Any(s => s != "codex-bridge")) return "mixed";
+        if (eval.Bridge) return "codex-bridge";
+        return "manual";
     }
 
     private static TeacherUsageEval EvaluateTeacherRows(IEnumerable<DevelopmentTeacherUsage> rows)
@@ -1854,6 +1969,7 @@ public sealed partial class DevelopmentService
         eval.EffectiveCount = effective.Count;
         eval.EffectiveIds = effective.Select(r => r.Id).ToList();
         eval.Sources = effective.Select(r => r.MeasurementSource).Distinct().OrderBy(x => x).ToList();
+        eval.Bridge = eval.Sources.Any(s => string.Equals(s, "codex-bridge", StringComparison.Ordinal));
         eval.UserReported = effective.Any(r => r.UserReported);
         eval.Attribution = effective.All(r => r.Attribution == "task") ? "task" : "session";
         var bindings = effective.Select(r => (Client: r.TeacherClient, Model: r.TeacherModel, Provider: r.Provider ?? "")).Distinct().ToList();
@@ -1875,6 +1991,15 @@ public sealed partial class DevelopmentService
             eval.MappingVersionOk = false;
             eval.Complete = false;
             if (eval.Reason is null) { eval.Completeness = "incomplete"; eval.Reason = "counting_convention_mismatch"; }
+        }
+        if (effective.Any(r => string.Equals(r.MeasurementSource, "codex-bridge", StringComparison.Ordinal)))
+        {
+            eval.Complete = false;
+            if (eval.Reason is null)
+            {
+                eval.Completeness = "partial";
+                eval.Reason = "bridge_usage_partial";
+            }
         }
         // Cumulative snapshots: latest per series; manual totals: sum all effective rows.
         var selected = new List<DevelopmentTeacherUsage>();
@@ -1932,6 +2057,7 @@ public sealed partial class DevelopmentService
             if (!r.RawInput.HasValue || !r.RawOutput.HasValue)
             {
                 missingCounters = true;
+                eval.MissingCounters = true;
                 eval.Complete = false;
                 if (eval.Reason is null) { eval.Completeness = "incomplete"; eval.Reason = "missing_teacher_counters"; }
                 continue;
@@ -2635,6 +2761,10 @@ public sealed partial class DevelopmentService
             ["mappingVersion"] = UsageMappingVersion,
             ["mappingVersionOk"] = eval.MappingVersionOk,
             ["sources"] = DevelopmentJson.StringArray(eval.Sources),
+            ["sourceLabel"] = TeacherSourceLabel(eval),
+            ["bridge"] = eval.Bridge,
+            ["missingCounters"] = eval.MissingCounters,
+            ["partialCountersIncluded"] = true,
             ["effectiveRecordIds"] = new JsonArray(eval.EffectiveIds.Select(id => (JsonNode?)JsonValue.Create(id.ToString())).ToArray()),
             ["effectiveCount"] = eval.EffectiveCount,
             ["attribution"] = eval.Attribution
@@ -3003,7 +3133,8 @@ public sealed partial class DevelopmentService
         evals = [];
         var bySession = rows.GroupBy(r => r.SessionId).ToDictionary(g => g.Key, g => g.ToList());
         long input = 0, output = 0, reasoning = 0, cacheRead = 0, cacheWrite = 0, total = 0;
-        int withUsage = 0, missing = 0, incomplete = 0;
+        int withUsage = 0, missing = 0, incomplete = 0, bridgeSessions = 0, manualSessions = 0, missingCounterSessions = 0;
+        long bridgeInput = 0, bridgeOutput = 0, bridgeTotal = 0, manualInput = 0, manualOutput = 0, manualTotal = 0;
         var sources = new HashSet<string>(StringComparer.Ordinal);
         var byModel = new Dictionary<string, long[]>(StringComparer.Ordinal);
         bool anyUserReported = false;
@@ -3015,6 +3146,17 @@ public sealed partial class DevelopmentService
             if (!eval.Available) { missing++; continue; }
             withUsage++;
             if (!eval.Complete) incomplete++;
+            if (eval.MissingCounters) missingCounterSessions++;
+            if (eval.Bridge)
+            {
+                bridgeSessions++;
+                bridgeInput += eval.Input; bridgeOutput += eval.Output; bridgeTotal += eval.Total;
+            }
+            else
+            {
+                manualSessions++;
+                manualInput += eval.Input; manualOutput += eval.Output; manualTotal += eval.Total;
+            }
             if (eval.UserReported) anyUserReported = true;
             foreach (var s in eval.Sources) sources.Add(s);
             input += eval.Input; output += eval.Output; reasoning += eval.Reasoning;
@@ -3046,6 +3188,36 @@ public sealed partial class DevelopmentService
             ["sessionsWithUsage"] = withUsage,
             ["sessionsMissing"] = missing,
             ["incompleteSessions"] = incomplete,
+            ["missingCounterSessions"] = missingCounterSessions,
+            ["bridgeSessions"] = bridgeSessions,
+            ["manualSessions"] = manualSessions,
+            ["bridge"] = new JsonObject
+            {
+                ["sessions"] = bridgeSessions,
+                ["input"] = bridgeInput,
+                ["output"] = bridgeOutput,
+                ["total"] = bridgeTotal,
+                ["label"] = "codex-bridge (guided tool boundary counters)",
+                ["partialCountersIncluded"] = true,
+                ["completeSavingsEligible"] = false
+            },
+            ["manual"] = new JsonObject
+            {
+                ["sessions"] = manualSessions,
+                ["input"] = manualInput,
+                ["output"] = manualOutput,
+                ["total"] = manualTotal,
+                ["label"] = "manual / imported"
+            },
+            ["partialCountersIncluded"] = true,
+            ["coverage"] = new JsonObject
+            {
+                ["sessionsInScope"] = sessionsInScope.Count,
+                ["sessionsWithUsage"] = withUsage,
+                ["sessionsMissing"] = missing,
+                ["incompleteSessions"] = incomplete,
+                ["missingCounterSessions"] = missingCounterSessions
+            },
             ["userReported"] = true,
             ["anyUserReported"] = anyUserReported,
             ["label"] = "user-reported",
@@ -3602,7 +3774,11 @@ public sealed partial class DevelopmentService
                 ["teacherTotal"] = eval.Available ? eval.Total : null,
                 ["teacherComplete"] = eval.Available && eval.Complete,
                 ["teacherReason"] = eval.Reason,
-                ["teacherUserReported"] = true
+                ["teacherUserReported"] = true,
+                ["teacherSource"] = TeacherSourceLabel(eval),
+                ["teacherBridge"] = eval.Bridge,
+                ["teacherMissingCounters"] = eval.MissingCounters,
+                ["teacherPartialCountersIncluded"] = true
             });
         }
         return new JsonObject
