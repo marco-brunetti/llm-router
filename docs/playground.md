@@ -65,7 +65,11 @@ available presets.
 The audio run endpoint accepts JSON or multipart uploads. In audio.cpp `streaming` mode, generation
 tasks without an audio input use the backend `/v1/tasks/stream` endpoint and forward audio chunks
 as `audioChunk` SSE events for live playback. Results can include multiple named audio outputs and
-ABC/semantic/text artifacts (scores, transcripts), each saved as media and downloadable.
+ABC/semantic/text artifacts (scores, transcripts), each saved as media and downloadable. The SSE
+response emits `: keepalive` comment frames every 5 seconds while waiting for a slow backend (offline
+music/song generation can stay silent for minutes); this keeps Firefox/proxy streaming connections
+alive (`Error in input stream` is otherwise thrown after ~10–12 s without body bytes). Clients
+ignore comment frames.
 
 ## Media store
 

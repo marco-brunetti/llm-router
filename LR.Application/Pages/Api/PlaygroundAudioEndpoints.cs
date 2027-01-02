@@ -23,6 +23,9 @@ public static class PlaygroundAudioEndpoints
 {
     private static readonly JsonSerializerOptions EventJson = new(JsonSerializerDefaults.Web);
     private static readonly TimeSpan RouteRetryInterval = TimeSpan.FromSeconds(1);
+    // Firefox aborts a fetch/ReadableStream response after ~10–12 s with no body bytes
+    // ("Error in input stream"), and offline audio tasks can stay silent for minutes.
+    private static readonly TimeSpan SseKeepAliveInterval = TimeSpan.FromSeconds(5);
 
     public static RouteGroupBuilder MapPlaygroundAudioEndpoints(this RouteGroupBuilder group)
     {
@@ -237,10 +240,46 @@ public static class PlaygroundAudioEndpoints
         http.Response.ContentType = "text/event-stream";
         http.Response.Headers.CacheControl = "no-cache";
         http.Response.Headers["X-Accel-Buffering"] = "no";
+        // The keepalive loop and the request handler share the response body; serialize writes so
+        // comment frames can never split an event frame.
+        using var eventCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var eventToken = eventCts.Token;
+        using var sendLock = new SemaphoreSlim(1, 1);
+        async Task WriteRawAsync(string text)
+        {
+            await sendLock.WaitAsync(eventToken);
+            try
+            {
+                await http.Response.WriteAsync(text, eventToken);
+                await http.Response.Body.FlushAsync(eventToken);
+            }
+            finally
+            {
+                sendLock.Release();
+            }
+        }
         async Task Send(string evt, object data)
         {
-            await http.Response.WriteAsync($"event: {evt}\ndata: {JsonSerializer.Serialize(data, EventJson)}\n\n", ct);
-            await http.Response.Body.FlushAsync(ct);
+            var frame = $"event: {evt}\ndata: {JsonSerializer.Serialize(data, EventJson)}\n\n";
+            await WriteRawAsync(frame);
+        }
+        async Task KeepAliveAsync()
+        {
+            try
+            {
+                using var timer = new PeriodicTimer(SseKeepAliveInterval);
+                while (await timer.WaitForNextTickAsync(eventToken))
+                    await WriteRawAsync(": keepalive\n\n");
+            }
+            catch (OperationCanceledException) when (eventToken.IsCancellationRequested)
+            {
+            }
+            catch (Exception ex)
+            {
+                // A failed keepalive means the connection is gone; stop the backend work too.
+                logger.LogDebug(ex, "Playground audio SSE keepalive stopped for preset {Preset}", preset.Name);
+                try { eventCts.Cancel(); } catch (ObjectDisposedException) { }
+            }
         }
 
         var task = AudioPresetSettings.TaskOf(preset) ?? "gen";
@@ -251,11 +290,12 @@ public static class PlaygroundAudioEndpoints
         var coldStart = !(owner.Status == ServerStatus.Running && owner.ActivePresetId == preset.Id);
         var logId = Guid.Empty;
         double loadMs = 0;
+        var keepAliveTask = KeepAliveAsync();
 
         try
         {
             var scopeFactory = http.RequestServices.GetRequiredService<IServiceScopeFactory>();
-            using var decision = await AcquireServerAsync(preset, scopeFactory, serverManager, Send, ct);
+            using var decision = await AcquireServerAsync(preset, scopeFactory, serverManager, Send, eventToken);
             var server = decision.Server;
             loadMs = sw.Elapsed.TotalMilliseconds;
             if (serverManager.GetProvider(server.Id) is not AudioCppProvider provider)
@@ -296,7 +336,7 @@ public static class PlaygroundAudioEndpoints
             }
             catch { }
 
-            using var backendCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            using var backendCts = CancellationTokenSource.CreateLinkedTokenSource(eventToken);
             var timeout = BackendPolicyResolve(gatewaySettings, preset);
             if (timeout > 0) backendCts.CancelAfter(TimeSpan.FromSeconds(timeout));
 
@@ -349,7 +389,7 @@ public static class PlaygroundAudioEndpoints
                     using var reader = new StreamReader(stream);
                     var lastPartialText = "";
                     var sentStreamingStatus = false;
-                    while (!ct.IsCancellationRequested)
+                    while (!eventToken.IsCancellationRequested)
                     {
                         var line = await reader.ReadLineAsync(backendCts.Token);
                         if (line is null) break;
@@ -462,7 +502,7 @@ public static class PlaygroundAudioEndpoints
                 }
             }
 
-            var saved = await SaveResultMediaAsync(result, mediaStore, preset, task, input.FileNamesJson(), ct);
+            var saved = await SaveResultMediaAsync(result, mediaStore, preset, task, input.FileNamesJson(), eventToken);
             var resultEvent = BuildResultEvent(result, saved, taskKind, task, server.Name, coldStart, loadMs, sw.Elapsed.TotalMilliseconds);
             await Send("result", resultEvent);
             if (logId != Guid.Empty)
@@ -477,9 +517,12 @@ public static class PlaygroundAudioEndpoints
                 catch { }
             }
         }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        catch (OperationCanceledException) when (eventToken.IsCancellationRequested)
         {
-            // Client closed the request; backend request is cancelled with the same token.
+            // Client closed the request (or the keepalive write failed); backend work is cancelled.
+            logger.LogInformation(
+                "Playground audio run for preset {Preset} stopped after {Elapsed:F1}s: client disconnected.",
+                preset.Name, sw.Elapsed.TotalSeconds);
         }
         catch (Exception ex)
         {
@@ -487,6 +530,11 @@ public static class PlaygroundAudioEndpoints
             var message = ex is HttpRequestException or InvalidOperationException ? ex.Message : BackendErrorClassifier.ToClientMessage(ex);
             if (logId != Guid.Empty) { try { await requestLogger.LogErrorAsync(logId, message, 502); } catch { } }
             try { await Send("error", new { message }); } catch { }
+        }
+        finally
+        {
+            eventCts.Cancel();
+            try { await keepAliveTask; } catch { }
         }
     }
 
