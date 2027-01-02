@@ -1,9 +1,12 @@
+using System.Net;
+using System.Text;
 using System.Text.Json;
 
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Options;
 
 using LR.Application.Services.Assistant;
+using LR.Core.Models;
 using LR.Core.Services.Development;
 
 namespace LR.Core.Tests.Services;
@@ -236,5 +239,110 @@ public class AssistantTests
             try { if (File.Exists(tempDb + ".guided-admin.token")) File.Delete(tempDb + ".guided-admin.token"); } catch { }
             try { if (File.Exists(tempDb)) File.Delete(tempDb); } catch { }
         }
+    }
+
+    [Fact]
+    public void InternalRequest_RequiresHeaderAndLoopbackPeer()
+    {
+        var loopback = new DefaultHttpContext();
+        loopback.Connection.RemoteIpAddress = IPAddress.Loopback;
+        Assert.False(AssistantInternalRequest.IsInternal(loopback.Request));
+        loopback.Request.Headers[AssistantInternalRequest.HeaderName] = "0";
+        Assert.False(AssistantInternalRequest.IsInternal(loopback.Request));
+        loopback.Request.Headers[AssistantInternalRequest.HeaderName] = "1";
+        Assert.True(AssistantInternalRequest.IsInternal(loopback.Request));
+
+        var ipv6 = new DefaultHttpContext();
+        ipv6.Connection.RemoteIpAddress = IPAddress.IPv6Loopback;
+        ipv6.Request.Headers[AssistantInternalRequest.HeaderName] = "1";
+        Assert.True(AssistantInternalRequest.IsInternal(ipv6.Request));
+
+        var mapped = new DefaultHttpContext();
+        mapped.Connection.RemoteIpAddress = IPAddress.Parse("::ffff:127.0.0.1");
+        mapped.Request.Headers[AssistantInternalRequest.HeaderName] = "1";
+        Assert.True(AssistantInternalRequest.IsInternal(mapped.Request));
+
+        var remote = new DefaultHttpContext();
+        remote.Connection.RemoteIpAddress = IPAddress.Parse("192.168.50.10");
+        remote.Request.Headers[AssistantInternalRequest.HeaderName] = "1";
+        Assert.False(AssistantInternalRequest.IsInternal(remote.Request));
+
+        var noPeer = new DefaultHttpContext();
+        noPeer.Request.Headers[AssistantInternalRequest.HeaderName] = "1";
+        Assert.False(AssistantInternalRequest.IsInternal(noPeer.Request));
+        Assert.False(AssistantInternalRequest.IsInternal(null));
+    }
+
+    [Fact]
+    public async Task LocalGatewayAssistantModel_SendsInternalHeaderAndUserMarker()
+    {
+        var handler = new CaptureHandler();
+        var model = new LocalGatewayAssistantModel(
+            new StubHttpClientFactory(handler),
+            new TestOptionsMonitor(new AssistantOptions()),
+            new TestGatewayOptionsMonitor(new GatewaySettings { Port = 5054 }));
+
+        var turn = await model.StreamChatAsync(
+            "test-model",
+            [],
+            "system",
+            [],
+            _ => Task.CompletedTask,
+            CancellationToken.None);
+
+        Assert.Equal("ok", turn.Content);
+        Assert.NotNull(handler.Request);
+        Assert.Equal(AssistantInternalRequest.HeaderValue,
+            handler.Request!.Headers.GetValues(AssistantInternalRequest.HeaderName).Single());
+        Assert.Contains("/v1/chat/completions", handler.Request.RequestUri!.ToString());
+        using var doc = JsonDocument.Parse(handler.Body!);
+        Assert.Equal("router-assistant", doc.RootElement.GetProperty("user").GetString());
+        Assert.Equal("test-model", doc.RootElement.GetProperty("model").GetString());
+    }
+
+    [Fact]
+    public void SourceRootsSetting_ValidatesLengthAndControlCharacters()
+    {
+        Assert.True(AssistantSourceRootsSetting.TryNormalize("  a=/tmp/a; b=/tmp/b  ", out var normalized, out var error));
+        Assert.Equal("a=/tmp/a; b=/tmp/b", normalized);
+        Assert.Null(error);
+
+        Assert.True(AssistantSourceRootsSetting.TryNormalize("", out normalized, out error));
+        Assert.Equal(string.Empty, normalized);
+
+        Assert.False(AssistantSourceRootsSetting.TryNormalize(new string('x', AssistantSourceRootsSetting.MaxLength + 1), out _, out error));
+        Assert.Contains("characters or fewer", error);
+
+        Assert.False(AssistantSourceRootsSetting.TryNormalize("a=/tmp/a\nb=/tmp/b", out _, out error));
+        Assert.Contains("control characters", error);
+    }
+
+    private sealed class StubHttpClientFactory(HttpMessageHandler handler) : IHttpClientFactory
+    {
+        public HttpClient CreateClient(string name) => new(handler, disposeHandler: false);
+    }
+
+    private sealed class CaptureHandler : HttpMessageHandler
+    {
+        public HttpRequestMessage? Request { get; private set; }
+        public string? Body { get; private set; }
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            Request = request;
+            Body = request.Content is null ? null : await request.Content.ReadAsStringAsync(cancellationToken);
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent("{\"choices\":[{\"message\":{\"content\":\"ok\"}}]}", Encoding.UTF8, "application/json")
+            };
+        }
+    }
+
+    private sealed class TestGatewayOptionsMonitor : IOptionsMonitor<GatewaySettings>
+    {
+        public TestGatewayOptionsMonitor(GatewaySettings value) => CurrentValue = value;
+        public GatewaySettings CurrentValue { get; }
+        public GatewaySettings Get(string? name) => CurrentValue;
+        public IDisposable? OnChange(Action<GatewaySettings, string?> listener) => null;
     }
 }

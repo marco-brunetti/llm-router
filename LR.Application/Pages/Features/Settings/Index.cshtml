@@ -225,6 +225,21 @@ class="bg-cyber-surface text-text-primary border border-gray-600 rounded-lg px-3
             <p class="text-xs text-text-secondary mt-1">Scanned for model files not yet in the library. Files found here are added automatically.</p>
         </div>
 
+        <!-- Router Assistant -->
+        <div class="bg-cyber-card rounded-xl p-6 border border-gray-700/30 mb-6">
+            <h2 class="text-lg font-semibold text-neon-cyan mb-4"><span aria-hidden="true">🤖</span> Router Assistant</h2>
+            <label asp-for="SourceRoots" class="block text-sm font-medium text-text-secondary mb-1">Source roots</label>
+            <textarea asp-for="SourceRoots" rows="2" maxlength="@Model.MaxSourceRootsLength" placeholder="Auto-detect (leave blank)"
+class="w-full px-3 py-2 rounded-lg bg-cyber-bg-dark border border-gray-600/30 text-text-primary focus:border-neon-cyan outline-none text-sm"></textarea>
+            <p class="text-xs text-text-secondary mt-1">
+                Read-only source/docs search roots for the in-page assistant. Use semicolon-separated absolute or relative paths, optionally as <code>label=path</code> (for example
+                <code>llm-router=/path/to/llm-router;repo=/path/to/ai-balancer</code>). Leave blank to auto-detect the router and parent repository. Applies to new assistant requests without a restart.
+            </p>
+            <p class="text-xs text-text-secondary mt-2">
+                Optional OpenCode API adapter: bind the local OpenCode service to <code>127.0.0.1</code> (for example <code>opencode service set hostname 127.0.0.1</code>) so its API is not exposed to the LAN.
+            </p>
+        </div>
+
         <!-- Actions -->
         <div class="flex gap-3">
             <button type="submit" name="action" value="save"

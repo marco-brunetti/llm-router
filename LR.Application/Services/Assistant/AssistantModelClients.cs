@@ -95,6 +95,7 @@ public sealed class LocalGatewayAssistantModel
         using var request = new HttpRequestMessage(HttpMethod.Post, url);
         request.Content = new StringContent(JsonSerializer.Serialize(payload, AssistantJson.Compact), Encoding.UTF8, "application/json");
         request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("text/event-stream"));
+        request.Headers.TryAddWithoutValidation(AssistantInternalRequest.HeaderName, AssistantInternalRequest.HeaderValue);
         if (!string.IsNullOrWhiteSpace(opts.LocalGatewayApiKey))
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", opts.LocalGatewayApiKey.Trim());
 

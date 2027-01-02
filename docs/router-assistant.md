@@ -91,8 +91,11 @@ stored in the audit row. Conversation state is in-memory (4 h idle prune, max 20
   `RequireAdminForWrite` should remain true until dashboard auth (hardening WP01) lands.
 - The model snapshot and tool results are treated as untrusted data; secrets are allowlist-excluded
   from snapshot/tools/config responses; tool output is redacted with the shared redactor and
-  truncated. Internal gateway calls set `"user":"router-assistant"` (currently logged as normal
-  gateway requests; excluding them from usage stats is a future option).
+  truncated. Internal gateway calls set `"user":"router-assistant"` and
+  `X-LR-Assistant-Internal: 1`. OpenAiHandler trusts that header only from loopback peers and
+  excludes those requests from `ApiRequestLogs`, `ModelStatistics` and `ApiKeyUsageHourly` so
+  assistant traffic does not skew user usage stats; execution, routing, queueing and streaming
+  are unchanged, and non-loopback clients sending the header are logged/statted normally.
 - Read-only local chat works with the dashboard's existing LAN trust boundary; write mode requires
   the admin unlock.
 
@@ -124,7 +127,8 @@ stored in the audit row. Conversation state is in-memory (4 h idle prune, max 20
 
 - `SourceRoots` blank auto-detects `llm-router` and its parent `ai-balancer` repo; set e.g.
   `"llm-router=/mnt/nasdata/repositories/personal-projects/ai-balancer/llm-router;repo=/mnt/nasdata/repositories/personal-projects/ai-balancer"`
-  to explicitly control roots. Source tools are read-only and never write files.
+  to explicitly control roots (also editable on **Settings → Router Assistant**; changes reload
+  via `IOptionsMonitor` without restart). Source tools are read-only and never write files.
 
 - `LocalGatewayBaseUrl` blank derives `http://127.0.0.1:<Gateway:RoutingPort or Gateway:Port>`.
   If `Gateway:RequireApiKey` is enabled, set `Assistant:LocalGatewayApiKey` (or add loopback auth)

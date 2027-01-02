@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
 using Microsoft.Extensions.Options;
 
+using LR.Application.Services.Assistant;
 using LR.Core.Interfaces;
 using LR.Core.Models;
 
@@ -15,6 +16,7 @@ public class IndexModel : PageModel
     public long DeletedCount { get; set; }
 
     private readonly IOptionsSnapshot<GatewaySettings> _settings;
+    private readonly IOptionsSnapshot<AssistantOptions> _assistantSettings;
     private readonly IApiRequestLogger _requestLogger;
     private readonly IModelLibrarySettingsService _modelLibrarySettings;
 
@@ -52,6 +54,11 @@ public class IndexModel : PageModel
     [BindProperty]
     public string ModelRootFolder { get; set; } = string.Empty;
 
+    [BindProperty]
+    public string SourceRoots { get; set; } = string.Empty;
+
+    public int MaxSourceRootsLength => AssistantSourceRootsSetting.MaxLength;
+
     public int AdminPort { get; set; }
 
     // Path to appsettings.json for persisting changes
@@ -60,10 +67,12 @@ public class IndexModel : PageModel
 
     public IndexModel(
         IOptionsSnapshot<GatewaySettings> settings,
+        IOptionsSnapshot<AssistantOptions> assistantSettings,
         IApiRequestLogger requestLogger,
         IModelLibrarySettingsService modelLibrarySettings)
     {
         _settings = settings;
+        _assistantSettings = assistantSettings;
         _requestLogger = requestLogger;
         _modelLibrarySettings = modelLibrarySettings;
     }
@@ -72,6 +81,12 @@ public class IndexModel : PageModel
     {
         ModelRootFolder = (await _modelLibrarySettings.GetAsync()).RootFolder;
         LoadGatewayValues();
+        LoadAssistantValues();
+    }
+
+    private void LoadAssistantValues()
+    {
+        SourceRoots = _assistantSettings.Value.SourceRoots ?? string.Empty;
     }
 
     private void LoadGatewayValues()
@@ -92,6 +107,8 @@ public class IndexModel : PageModel
 
     public async Task<IActionResult> OnPostAsync([FromForm] string? action)
     {
+        string? savedSourceRoots = null;
+
         if (action == "cleanup")
         {
             try
@@ -110,7 +127,10 @@ public class IndexModel : PageModel
         {
             try
             {
-                // Read current config, update the Gateway section, write back
+                if (!AssistantSourceRootsSetting.TryNormalize(SourceRoots, out var normalizedSourceRoots, out var sourceRootsError))
+                    throw new InvalidOperationException(sourceRootsError);
+
+                // Read current config, update the Gateway and Assistant sections, write back
                 var json = System.IO.File.ReadAllText(ConfigPath);
                 using var doc = JsonDocument.Parse(json);
                 using var stream = new MemoryStream();
@@ -142,11 +162,32 @@ public class IndexModel : PageModel
                     }
                 }
 
+                if (config != null)
+                {
+                    Dictionary<string, object>? assistantDict = null;
+                    if (config.TryGetValue("Assistant", out var assistantObj))
+                    {
+                        try
+                        {
+                            var assistantRaw = System.Text.Json.JsonSerializer.Serialize(assistantObj);
+                            assistantDict = System.Text.Json.JsonSerializer.Deserialize<Dictionary<string, object>>(assistantRaw);
+                        }
+                        catch
+                        {
+                            assistantDict = null;
+                        }
+                    }
+                    assistantDict ??= new Dictionary<string, object>();
+                    assistantDict["SourceRoots"] = normalizedSourceRoots;
+                    config["Assistant"] = assistantDict;
+                }
+
                 var updatedJson = System.Text.Json.JsonSerializer.Serialize(config, new JsonSerializerOptions { WriteIndented = true });
                 System.IO.File.WriteAllText(ConfigPath, updatedJson);
 
                 var savedToken = (await _modelLibrarySettings.GetAsync()).HuggingFaceApiToken;
                 await _modelLibrarySettings.SaveAsync(ModelRootFolder ?? string.Empty, savedToken);
+                savedSourceRoots = normalizedSourceRoots;
                 StatusMessage = "Settings saved successfully.";
             }
             catch (Exception ex)
@@ -157,6 +198,10 @@ public class IndexModel : PageModel
 
         // Re-read values for display
         LoadGatewayValues();
+        if (savedSourceRoots is not null)
+            SourceRoots = savedSourceRoots;
+        else
+            LoadAssistantValues();
 
         if (action == "save" && !StatusMessage.Contains("failed", StringComparison.OrdinalIgnoreCase))
         {

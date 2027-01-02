@@ -5,6 +5,7 @@ using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Logging;
 
+using LR.Application.Services.Assistant;
 using LR.Core.Interfaces;
 using LR.Core.Models;
 using LR.Core.Models.OpenAI;
@@ -217,10 +218,19 @@ public class OpenAiHandler
         // Build internal RouteRequest from the OpenAI request
         var routeRequest = BuildRouteRequest(request);
 
+        // Internal in-page assistant calls (loopback + internal header) still execute normally
+        // but are excluded from user-facing request logs and usage statistics.
+        var isInternalAssistantCall = AssistantInternalRequest.IsInternal(httpRequest);
+        if (isInternalAssistantCall)
+            _logger.LogDebug("Handling internal assistant chat completion for model {Model} (excluded from request logs and usage statistics)", request.Model);
+
         // Log incoming request
         Guid logId = Guid.Empty;
-        try { logId = await _requestLogger.LogIncomingAsync(ApiProtocol.OpenAI, "/v1/chat/completions", body, request.Model); }
-        catch { /* Logging failure shouldn't block the request */ }
+        if (!isInternalAssistantCall)
+        {
+            try { logId = await _requestLogger.LogIncomingAsync(ApiProtocol.OpenAI, "/v1/chat/completions", body, request.Model); }
+            catch { /* Logging failure shouldn't block the request */ }
+        }
 
         // Log translated payload
         if (logId != Guid.Empty) { try { await _requestLogger.LogTranslatedPayloadAsync(logId, routeRequest.Payload); } catch { } }
@@ -362,13 +372,16 @@ public class OpenAiHandler
                             catch (OperationCanceledException) { }
 
                             // Record statistics from final response
-                            try
+                            if (!isInternalAssistantCall)
                             {
-                                var presetId = routeRequest.PresetId ?? server.ActivePresetId;
-                                var preset = presetId.HasValue ? _presetManager.GetById(presetId.Value) : null;
-                                await _statisticsService.RecordRequestAsync(server, preset, chunk.Response, routeRequest.ApiKeyId);
+                                try
+                                {
+                                    var presetId = routeRequest.PresetId ?? server.ActivePresetId;
+                                    var preset = presetId.HasValue ? _presetManager.GetById(presetId.Value) : null;
+                                    await _statisticsService.RecordRequestAsync(server, preset, chunk.Response, routeRequest.ApiKeyId);
+                                }
+                                catch { /* Stats recording failure shouldn't block the response */ }
                             }
-                            catch { /* Stats recording failure shouldn't block the response */ }
 
                             // Log request completion
                             if (logId != Guid.Empty)
@@ -492,7 +505,7 @@ public class OpenAiHandler
 
             try
             {
-                var result = await ProcessOnServer(server, request, routeRequest, logId, backendToken);
+                var result = await ProcessOnServer(server, request, routeRequest, logId, backendToken, isInternalAssistantCall);
                 return Microsoft.AspNetCore.Http.Results.Json(result);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
@@ -556,7 +569,8 @@ public class OpenAiHandler
         ChatCompletionRequest chatRequest,
         RouteRequest routeRequest,
         Guid logId,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool isInternalAssistantCall = false)
     {
         var provider = _serverManager.GetProvider(server.Id);
         if (provider is null)
@@ -567,14 +581,17 @@ public class OpenAiHandler
         if (response == null)
             throw new InvalidOperationException($"Backend returned no response from server {server.Name}");
 
-        // Record statistics
-        try
+        // Record statistics (skip internal assistant calls so user-facing usage reports stay clean)
+        if (!isInternalAssistantCall)
         {
-            var presetId = routeRequest.PresetId ?? server.ActivePresetId;
-            var preset = presetId.HasValue ? _presetManager.GetById(presetId.Value) : null;
-            await _statisticsService.RecordRequestAsync(server, preset, response, routeRequest.ApiKeyId);
+            try
+            {
+                var presetId = routeRequest.PresetId ?? server.ActivePresetId;
+                var preset = presetId.HasValue ? _presetManager.GetById(presetId.Value) : null;
+                await _statisticsService.RecordRequestAsync(server, preset, response, routeRequest.ApiKeyId);
+            }
+            catch { /* Stats recording failure shouldn't block the response */ }
         }
-        catch { /* Stats recording failure shouldn't block the response */ }
 
         // Log request completion
         if (logId != Guid.Empty)
