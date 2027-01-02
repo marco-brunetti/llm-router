@@ -204,6 +204,12 @@ public sealed class AgentSystemInfo
     public TimeSpan? Uptime { get; set; }
     public List<string> IpAddresses { get; set; } = new();
     public List<AgentGpuInfo> Gpus { get; set; } = new();
+
+    /// <summary>CPU package power in watts (RAPL, Linux root agent); null when unavailable.</summary>
+    public double? CpuPackageWatts { get; set; }
+
+    /// <summary>Per-server process-tree memory measurements reported by the agent.</summary>
+    public List<AgentServerMemoryInfo> Servers { get; set; } = new();
 }
 
 public sealed class AgentGpuInfo
@@ -212,10 +218,56 @@ public sealed class AgentGpuInfo
     public string? Vendor { get; set; }
     public long? MemoryTotalBytes { get; set; }
     public long? MemoryUsedBytes { get; set; }
+    public long? MemoryFreeBytes { get; set; }
     public int? UtilizationPercent { get; set; }
 
     /// <summary>GPU temperature in °C (null when unavailable).</summary>
     public double? TemperatureC { get; set; }
+
+    /// <summary>Instantaneous GPU power draw in watts; null when unavailable.</summary>
+    public double? PowerDrawWatts { get; set; }
+
+    /// <summary>Enforced GPU power limit in watts; null when unavailable.</summary>
+    public double? PowerLimitWatts { get; set; }
+
+    /// <summary>Maximum board power limit in watts; null when unavailable.</summary>
+    public double? PowerMaxLimitWatts { get; set; }
+
+    public double? SmClockMhz { get; set; }
+    public double? MemClockMhz { get; set; }
+    public double? GraphicsClockMhz { get; set; }
+    public string? PState { get; set; }
+    public double? FanPercent { get; set; }
+    public double? MemoryTemperatureC { get; set; }
+
+    /// <summary>Active non-idle throttle reasons, e.g. <c>sw_power_cap</c>.</summary>
+    public List<string> ThrottleReasons { get; set; } = new();
+
+    /// <summary>Per-process GPU memory (and RSS where readable) for compute processes.</summary>
+    public List<AgentGpuProcessInfo> Processes { get; set; } = new();
+}
+
+public sealed class AgentGpuProcessInfo
+{
+    public int Pid { get; set; }
+    public string Name { get; set; } = string.Empty;
+    public long? GpuMemoryBytes { get; set; }
+    public long? RssBytes { get; set; }
+}
+
+/// <summary>
+/// Memory footprint of one server's process tree (wrapper + server + descendants), aggregated
+/// on the agent. Null fields mean the value wasn't measurable from this sample.
+/// </summary>
+public sealed class AgentServerMemoryInfo
+{
+    public Guid ServerInstanceId { get; set; }
+    public int? WrapperPid { get; set; }
+    public int? ServerPid { get; set; }
+    public long? GpuMemoryBytes { get; set; }
+    public long? RssBytes { get; set; }
+    public int ProcessCount { get; set; }
+    public bool ServerRunning { get; set; }
 }
 
 /// <summary>A wrapper process alive on the agent's machine, as reported in <see cref="AgentHelloMessage"/>.</summary>

@@ -170,6 +170,8 @@ public class ResponsesHandler
         using var decision = await RouteDecisionResolver.ResolveAsync(
             _routingEngine, _queue, routeRequest, cancellationToken);
         var server = decision.Server;
+        var wasQueued = decision.Queued;
+        double? queueWaitMs = decision.Queued ? decision.QueueWaitMs : null;
 
         if (server is not null && request.Stream)
         {
@@ -177,7 +179,7 @@ public class ResponsesHandler
             // scope), but still registered for /cancel and persisted up front so GET works
             // concurrently and after the fact.
             if (request.Background) _registry.Register(responseId, backendCts);
-            return await HandleStreamingAsync(httpResponse, server, routeRequest, request, responseId, createdAt, preset, store, logId, backendToken, cancellationToken);
+            return await HandleStreamingAsync(httpResponse, server, routeRequest, request, responseId, createdAt, preset, store, logId, backendToken, cancellationToken, wasQueued, queueWaitMs);
         }
 
         if (server is not null)
@@ -185,7 +187,7 @@ public class ResponsesHandler
             RouteResponse routeResponse;
             try
             {
-                routeResponse = await ProcessOnServerAsync(server, routeRequest, preset, logId, backendToken);
+                routeResponse = await ProcessOnServerAsync(server, routeRequest, preset, logId, backendToken, wasQueued, queueWaitMs);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
@@ -205,7 +207,7 @@ public class ResponsesHandler
                     }
                     catch { }
                 }
-                if (logId != Guid.Empty) { try { await _requestLogger.LogErrorAsync(logId, clientMessage); } catch { } }
+                if (logId != Guid.Empty) { try { await _requestLogger.LogErrorAsync(logId, clientMessage, null, wasQueued, queueWaitMs); } catch { } }
 
                 var failedResponse = BuildResponseObject(responseId, createdAt, request, "failed", new List<ResponseOutputItem>(), null);
                 failedResponse.Error = new ResponseError
@@ -317,7 +319,7 @@ public class ResponsesHandler
     private async Task<IResult> HandleStreamingAsync(
         HttpResponse httpResponse, ServerInstance server, RouteRequest routeRequest, ResponseCreateRequest request,
         string responseId, DateTimeOffset createdAt, ModelPreset? preset, bool store, Guid logId,
-        CancellationToken backendToken, CancellationToken clientToken)
+        CancellationToken backendToken, CancellationToken clientToken, bool wasQueued, double? queueWaitMs)
     {
         var provider = _serverManager.GetProvider(server.Id);
         if (provider is null)
@@ -451,7 +453,7 @@ public class ResponsesHandler
             }
             catch (OperationCanceledException) { }
 
-            if (logId != Guid.Empty) { try { await _requestLogger.LogErrorAsync(logId, clientMessage); } catch { } }
+            if (logId != Guid.Empty) { try { await _requestLogger.LogErrorAsync(logId, clientMessage, null, wasQueued, queueWaitMs); } catch { } }
 
             return Results.Empty;
         }
@@ -507,13 +509,13 @@ public class ResponsesHandler
 
         if (logId != Guid.Empty)
         {
-            try { await _requestLogger.LogCompletionAsync(logId, server, preset, routeResponse, 200, $"Streamed (Responses API) {routeResponse.GeneratedTokenCount} tokens", true, false); } catch { }
+            try { await _requestLogger.LogCompletionAsync(logId, server, preset, routeResponse, 200, $"Streamed (Responses API) {routeResponse.GeneratedTokenCount} tokens", true, wasQueued, queueWaitMs); } catch { }
         }
 
         return Results.Empty;
     }
 
-    private async Task<RouteResponse> ProcessOnServerAsync(ServerInstance server, RouteRequest routeRequest, ModelPreset? preset, Guid logId, CancellationToken cancellationToken)
+    private async Task<RouteResponse> ProcessOnServerAsync(ServerInstance server, RouteRequest routeRequest, ModelPreset? preset, Guid logId, CancellationToken cancellationToken, bool wasQueued, double? queueWaitMs)
     {
         var provider = _serverManager.GetProvider(server.Id);
         if (provider is null)
@@ -527,7 +529,7 @@ public class ResponsesHandler
 
         if (logId != Guid.Empty)
         {
-            try { await _requestLogger.LogCompletionAsync(logId, server, preset, response, 200, $"Non-streaming (Responses API): {response.GeneratedTokenCount} tokens", false, false); } catch { }
+            try { await _requestLogger.LogCompletionAsync(logId, server, preset, response, 200, $"Non-streaming (Responses API): {response.GeneratedTokenCount} tokens", false, wasQueued, queueWaitMs); } catch { }
         }
 
         return response;

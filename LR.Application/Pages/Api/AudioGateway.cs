@@ -208,10 +208,14 @@ public class AudioGateway
         if (timeout > 0) backendCts.CancelAfter(TimeSpan.FromSeconds(timeout));
 
         ServerInstance? server = null;
+        var wasQueued = false;
+        double? queueWaitMs = null;
         try
         {
             using var decision = await RouteDecisionResolver.ResolveAsync(_routingEngine, _queue, routeRequest, cancellationToken);
             server = decision.Server;
+            wasQueued = decision.Queued;
+            queueWaitMs = decision.Queued ? decision.QueueWaitMs : null;
             if (_serverManager.GetProvider(server.Id) is not AudioCppProvider provider)
                 throw new InvalidOperationException($"{server.Name} is not an audio.cpp server.");
 
@@ -305,7 +309,7 @@ public class AudioGateway
 
                     if (logId != Guid.Empty)
                     {
-                        try { await _requestLogger.LogCompletionAsync(logId, server, preset, new RouteResponse { TotalLatencyMs = sw.Elapsed.TotalMilliseconds }, 200, "audio.cpp response", requestBodyMayBeStreaming, false); } catch { }
+                        try { await _requestLogger.LogCompletionAsync(logId, server, preset, new RouteResponse { TotalLatencyMs = sw.Elapsed.TotalMilliseconds }, 200, "audio.cpp response", requestBodyMayBeStreaming, wasQueued, queueWaitMs); } catch { }
                     }
                     try { await _usage.RecordAsync(routeRequest.ApiKeyId, preset.Name, preset.Id, 0, 0); } catch { }
 
@@ -325,7 +329,7 @@ public class AudioGateway
 
                 if (logId != Guid.Empty)
                 {
-                    try { await _requestLogger.LogCompletionAsync(logId, server, preset, new RouteResponse { TotalLatencyMs = sw.Elapsed.TotalMilliseconds }, 200, "audio.cpp response", requestBodyMayBeStreaming, false); } catch { }
+                    try { await _requestLogger.LogCompletionAsync(logId, server, preset, new RouteResponse { TotalLatencyMs = sw.Elapsed.TotalMilliseconds }, 200, "audio.cpp response", requestBodyMayBeStreaming, wasQueued, queueWaitMs); } catch { }
                 }
                 try { await _usage.RecordAsync(routeRequest.ApiKeyId, preset.Name, preset.Id, 0, 0); } catch { }
 
@@ -384,6 +388,8 @@ public class AudioGateway
         {
             using var decision = await RouteDecisionResolver.ResolveAsync(_routingEngine, _queue, routeRequest, cancellationToken);
             var server = decision.Server;
+            var wasQueued = decision.Queued;
+            double? queueWaitMs = decision.Queued ? decision.QueueWaitMs : null;
             if (_serverManager.GetProvider(server.Id) is not AudioCppProvider provider)
                 throw new InvalidOperationException($"{server.Name} is not an audio.cpp server.");
 
@@ -400,7 +406,7 @@ public class AudioGateway
 
             if (logId != Guid.Empty)
             {
-                try { await _requestLogger.LogCompletionAsync(logId, server, preset, new RouteResponse { TotalLatencyMs = sw.Elapsed.TotalMilliseconds }, 200, "audio.cpp transcription response", false, false); } catch { }
+                try { await _requestLogger.LogCompletionAsync(logId, server, preset, new RouteResponse { TotalLatencyMs = sw.Elapsed.TotalMilliseconds }, 200, "audio.cpp transcription response", false, wasQueued, queueWaitMs); } catch { }
             }
             try { await _usage.RecordAsync(routeRequest.ApiKeyId, preset.Name, preset.Id, 0, 0); } catch { }
 

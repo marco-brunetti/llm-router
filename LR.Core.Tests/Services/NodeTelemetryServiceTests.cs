@@ -400,6 +400,184 @@ public class NodeTelemetryServiceTests : IDisposable
             _service.RecordAsync(Guid.NewGuid(), new AgentSystemInfo(), At("2026-12-01T10:00:00Z")));
     }
 
+    [Fact]
+    public async Task RecordAsync_PersistsPowerClocksThrottleAndProcesses()
+    {
+        var agent = await AddAgentAsync();
+        var timestamp = At("2026-12-01T10:00:00Z");
+        var info = new AgentSystemInfo
+        {
+            CpuPackageWatts = 31.5,
+            Gpus =
+            [
+                new AgentGpuInfo
+                {
+                    Name = "RTX 4070 Laptop",
+                    MemoryTotalBytes = 8L * 1024 * 1024 * 1024,
+                    MemoryUsedBytes = 7L * 1024 * 1024 * 1024,
+                    MemoryFreeBytes = 1L * 1024 * 1024 * 1024,
+                    TemperatureC = 61,
+                    PowerDrawWatts = 42.5,
+                    PowerLimitWatts = 55.0,
+                    SmClockMhz = 2100,
+                    MemClockMhz = 8001,
+                    PState = "P2",
+                    ThrottleReasons = ["sw_power_cap"],
+                    Processes =
+                    [
+                        new AgentGpuProcessInfo { Pid = 100215, Name = "basalt", GpuMemoryBytes = 7154L * 1024 * 1024, RssBytes = 21L * 1024 * 1024 * 1024 },
+                    ],
+                },
+            ],
+        };
+
+        await _service.RecordAsync(agent.Id, info, timestamp);
+
+        var sample = await _context.NodeTelemetrySamples.AsNoTracking().SingleAsync();
+        Assert.Equal(31.5, sample.CpuPackageWatts!.Value);
+        Assert.Equal(42.5, sample.GpuPowerWatts!.Value);
+        Assert.Equal(55.0, sample.GpuPowerLimitWatts!.Value);
+        Assert.Equal(2100, sample.GpuSmClockMhz!.Value);
+        Assert.Equal(8001, sample.GpuMemClockMhz!.Value);
+        Assert.Equal("P2", sample.GpuPstate);
+        Assert.Equal("sw_power_cap", sample.GpuThrottleReasons);
+        Assert.Equal(1L * 1024 * 1024 * 1024, sample.GpuMemoryFreeBytes!.Value);
+        Assert.NotNull(sample.ProcessesJson);
+        var processes = JsonSerializer.Deserialize<List<AgentGpuProcessInfo>>(sample.ProcessesJson!, AgentProtocol.JsonOptions);
+        Assert.Single(processes!);
+        Assert.Equal(100215, processes![0].Pid);
+
+        var latest = await _service.GetLatestAsync(agent.Id);
+        Assert.NotNull(latest);
+        Assert.Equal(42.5, latest!.GpuPowerWatts!.Value);
+        Assert.Equal(55.0, latest.GpuPowerLimitWatts!.Value);
+        Assert.Equal("P2", latest.GpuPstate);
+        Assert.Equal("sw_power_cap", latest.GpuThrottleReasons);
+        Assert.Equal(31.5, latest.CpuPackageWatts!.Value);
+    }
+
+    [Fact]
+    public async Task GetSeriesAsync_AveragesNewPowerAndClockFields()
+    {
+        var agent = await AddAgentAsync();
+        var from = At("2026-12-01T10:00:00Z");
+        var to = from.AddSeconds(10);
+        await RecordRawAsync(agent.Id, from.AddSeconds(1), new NodeTelemetrySample
+        {
+            GpuPowerWatts = 20,
+            GpuPowerLimitWatts = 55,
+            GpuSmClockMhz = 1000,
+            GpuMemClockMhz = 4000,
+            GpuPstate = "P8",
+            GpuThrottleReasons = null,
+            CpuPackageWatts = 10,
+        });
+        await RecordRawAsync(agent.Id, from.AddSeconds(2), new NodeTelemetrySample
+        {
+            GpuPowerWatts = 40,
+            GpuPowerLimitWatts = 55,
+            GpuSmClockMhz = 2000,
+            GpuMemClockMhz = 8000,
+            GpuPstate = "P2",
+            GpuThrottleReasons = "sw_power_cap",
+            CpuPackageWatts = 20,
+        });
+        await RecordRawAsync(agent.Id, from.AddSeconds(7), new NodeTelemetrySample { GpuPowerWatts = 10 });
+
+        var series = await _service.GetSeriesAsync(agent.Id, from, to, maxPoints: 2);
+
+        Assert.Equal(2, series.Count);
+        Assert.Equal(30.0, series[0].GpuPowerWatts!.Value, 6);
+        Assert.Equal(55.0, series[0].GpuPowerLimitWatts!.Value, 6);
+        Assert.Equal(1500.0, series[0].GpuSmClockMhz!.Value, 6);
+        Assert.Equal(6000.0, series[0].GpuMemClockMhz!.Value, 6);
+        Assert.Equal("P2", series[0].GpuPstate);
+        Assert.Equal("sw_power_cap", series[0].GpuThrottleReasons);
+        Assert.Equal(15.0, series[0].CpuPackageWatts!.Value, 6);
+    }
+
+    [Fact]
+    public async Task RecordAsync_UpdatesServerMemoryStats_WithPeaksAndResetsOnPresetChange()
+    {
+        var agent = await AddAgentAsync();
+        var server = new ServerInstance { Name = "GPU-1", AgentId = agent.Id };
+        _context.ServerInstances.Add(server);
+        await _context.SaveChangesAsync();
+        var presetA = new ModelPreset { Name = "model-a", ServerInstanceId = server.Id, ModelPath = "/a.gguf" };
+        var presetB = new ModelPreset { Name = "model-b", ServerInstanceId = server.Id, ModelPath = "/b.gguf" };
+        _context.ModelPresets.AddRange(presetA, presetB);
+        await _context.SaveChangesAsync();
+        server.ActivePresetId = presetA.Id;
+        await _context.SaveChangesAsync();
+
+        var info = new AgentSystemInfo
+        {
+            Servers =
+            [
+                new AgentServerMemoryInfo
+                {
+                    ServerInstanceId = server.Id,
+                    ServerPid = 123,
+                    GpuMemoryBytes = 6000L * 1024 * 1024,
+                    RssBytes = 10L * 1024 * 1024 * 1024,
+                    ProcessCount = 2,
+                    ServerRunning = true,
+                },
+            ],
+        };
+
+        await _service.RecordAsync(agent.Id, info, At("2026-12-01T10:00:00Z"));
+        var row = await _context.ServerMemoryStats.AsNoTracking().SingleAsync();
+        Assert.Equal(agent.Id, row.AgentId);
+        Assert.Equal(presetA.Id, row.PresetId);
+        Assert.Equal(6000L * 1024 * 1024, row.MeasuredVramBytes);
+        Assert.Equal(6000L * 1024 * 1024, row.PeakVramBytes);
+        Assert.Equal(10L * 1024 * 1024 * 1024, row.MeasuredRssBytes);
+        Assert.Equal(10L * 1024 * 1024 * 1024, row.PeakRssBytes);
+        Assert.Equal(2, row.GpuProcessCount);
+        Assert.Equal("agent", row.Source);
+
+        info.Servers[0].GpuMemoryBytes = 5000L * 1024 * 1024;
+        info.Servers[0].RssBytes = 8L * 1024 * 1024 * 1024;
+        await _service.RecordAsync(agent.Id, info, At("2026-12-01T10:00:05Z"));
+        _context.ChangeTracker.Clear();
+        row = await _context.ServerMemoryStats.AsNoTracking().SingleAsync();
+        Assert.Equal(5000L * 1024 * 1024, row.MeasuredVramBytes);
+        Assert.Equal(6000L * 1024 * 1024, row.PeakVramBytes);
+        Assert.Equal(8L * 1024 * 1024 * 1024, row.MeasuredRssBytes);
+        Assert.Equal(10L * 1024 * 1024 * 1024, row.PeakRssBytes);
+
+        server = await _context.ServerInstances.FindAsync(server.Id);
+        server!.ActivePresetId = presetB.Id;
+        await _context.SaveChangesAsync();
+        info.Servers[0].GpuMemoryBytes = 2000L * 1024 * 1024;
+        info.Servers[0].RssBytes = 3L * 1024 * 1024 * 1024;
+        await _service.RecordAsync(agent.Id, info, At("2026-12-01T10:00:10Z"));
+        _context.ChangeTracker.Clear();
+        row = await _context.ServerMemoryStats.AsNoTracking().SingleAsync();
+        Assert.Equal(presetB.Id, row.PresetId);
+        Assert.Equal(2000L * 1024 * 1024, row.MeasuredVramBytes);
+        Assert.Equal(2000L * 1024 * 1024, row.PeakVramBytes);
+        Assert.Equal(3L * 1024 * 1024 * 1024, row.PeakRssBytes);
+    }
+
+    [Fact]
+    public async Task RecordAsync_IgnoresServerMemoryForUnknownOrOtherAgentsServer()
+    {
+        var agent = await AddAgentAsync();
+        var other = await AddAgentAsync("other");
+        var server = new ServerInstance { Name = "foreign", AgentId = other.Id };
+        _context.ServerInstances.Add(server);
+        await _context.SaveChangesAsync();
+
+        await _service.RecordAsync(agent.Id, new AgentSystemInfo
+        {
+            Servers = [new AgentServerMemoryInfo { ServerInstanceId = server.Id, GpuMemoryBytes = 100, RssBytes = 200 }],
+        }, At("2026-12-01T10:00:00Z"));
+
+        Assert.Equal(0, await _context.ServerMemoryStats.AsNoTracking().CountAsync());
+    }
+
     private async Task RecordRawAsync(Guid agentId, DateTimeOffset timestamp, NodeTelemetrySample sample)
     {
         sample.AgentId = agentId;

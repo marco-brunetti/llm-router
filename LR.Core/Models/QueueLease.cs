@@ -11,5 +11,8 @@ public sealed class QueueLease : IDisposable
     public Guid? PresetId { get; init; }
     public DateTimeOffset AdmittedAt { get; init; } = DateTimeOffset.UtcNow;
 
+    /// <summary>Time from enqueue to admission in milliseconds; set by the queue service.</summary>
+    public double QueueWaitMs { get; set; }
+
     public void Dispose() => SlotLease.Dispose();
 }

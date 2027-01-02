@@ -40,7 +40,8 @@ public interface IApiRequestLogger
         int statusCode,
         string? outgoingSummary,
         bool isStreaming,
-        bool wasQueued);
+        bool wasQueued,
+        double? queueWaitMs = null);
 
     /// <summary>
     /// Store the response ID (e.g. "chatcmpl-...") for future OpenAI response_id correlation.
@@ -50,7 +51,7 @@ public interface IApiRequestLogger
     /// <summary>
     /// Log an error that occurred during request processing.
     /// </summary>
-    Task LogErrorAsync(Guid logId, string errorMessage, int? statusCode = null);
+    Task LogErrorAsync(Guid logId, string errorMessage, int? statusCode = null, bool wasQueued = false, double? queueWaitMs = null);
 
     /// <summary>
     /// Get recent log entries for the overview page (most recent first).

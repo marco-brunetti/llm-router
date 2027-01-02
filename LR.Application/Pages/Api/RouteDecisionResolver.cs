@@ -31,6 +31,7 @@ public static class RouteDecisionResolver
             Server = lease.Server,
             Lease = lease.SlotLease,
             Queued = true,
+            QueueWaitMs = lease.QueueWaitMs,
         };
     }
 }

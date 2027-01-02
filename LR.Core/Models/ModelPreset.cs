@@ -40,10 +40,25 @@ public class ModelPreset
     public Guid? FallbackPresetId { get; set; }
 
     /// <summary>
-    /// Device memory this preset needs once loaded, in MB, overriding the estimate from
-    /// <see cref="LR.Core.Services.PresetMemoryEstimator"/>. Used for memory-group budgeting.
+    /// Legacy total-memory override in MB (host RAM + device VRAM combined). It is no longer
+    /// treated as a device-only budget: <see cref="LR.Core.Services.PresetMemoryEstimator"/>
+    /// derives the device and host parts separately and uses this value only as a floor for their
+    /// total (primarily for warning/UI estimates). Prefer <see cref="DeviceMemoryEstimateMb"/> and
+    /// <see cref="HostMemoryEstimateMb"/>.
     /// </summary>
     public int? MemoryEstimateMb { get; set; }
+
+    /// <summary>
+    /// Explicit device-VRAM footprint in MB, overriding the derived device estimate from
+    /// <see cref="LR.Core.Services.PresetMemoryEstimator"/>.
+    /// </summary>
+    public int? DeviceMemoryEstimateMb { get; set; }
+
+    /// <summary>
+    /// Explicit host-RAM footprint in MB, overriding the derived host estimate from
+    /// <see cref="LR.Core.Services.PresetMemoryEstimator"/>.
+    /// </summary>
+    public int? HostMemoryEstimateMb { get; set; }
 
     /// <summary>
     /// While this is a server's active preset, the server is never stopped automatically —

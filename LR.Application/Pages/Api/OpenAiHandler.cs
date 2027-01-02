@@ -259,6 +259,8 @@ public class OpenAiHandler
         using var decision = await RouteDecisionResolver.ResolveAsync(
             _routingEngine, _queue, routeRequest, cancellationToken);
         var server = decision.Server;
+        var wasQueued = decision.Queued;
+        double? queueWaitMs = decision.Queued ? decision.QueueWaitMs : null;
 
         // Backend token — cancels on client disconnect or the backend timeout, whichever is first
         var backendToken = backendCts?.Token ?? CancellationToken.None;
@@ -393,7 +395,7 @@ public class OpenAiHandler
                                 {
                                     var preset = routeRequest.PresetId.HasValue ? _presetManager.GetById(routeRequest.PresetId.Value) : null;
                                     await _requestLogger.LogCompletionAsync(logId, server, preset, chunk.Response, 200,
-                                        $"Streamed {chunk.Response.GeneratedTokenCount} tokens", true, false);
+                                        $"Streamed {chunk.Response.GeneratedTokenCount} tokens", true, wasQueued, queueWaitMs);
                                 }
                                 catch { /* Logging failure shouldn't block the response */ }
                             }
@@ -490,7 +492,7 @@ public class OpenAiHandler
                         }
                         catch (OperationCanceledException) { }
 
-                        if (logId != Guid.Empty) { try { await _requestLogger.LogErrorAsync(logId, clientMessage); } catch { } }
+                        if (logId != Guid.Empty) { try { await _requestLogger.LogErrorAsync(logId, clientMessage, null, wasQueued, queueWaitMs); } catch { } }
 
                         return Results.Empty;
                     }
@@ -508,14 +510,14 @@ public class OpenAiHandler
 
             try
             {
-                var result = await ProcessOnServer(server, request, routeRequest, logId, backendToken, isInternalAssistantCall);
+                var result = await ProcessOnServer(server, request, routeRequest, logId, backendToken, isInternalAssistantCall, wasQueued, queueWaitMs);
                 return Microsoft.AspNetCore.Http.Results.Json(result);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 var clientMessage = BackendErrorClassifier.ToClientMessage(ex);
                 _logger.LogWarning(ex, "Non-streaming chat completion failed for model {Model} on server {Server}", request.Model, server.Name);
-                if (logId != Guid.Empty) { try { await _requestLogger.LogErrorAsync(logId, clientMessage); } catch { } }
+                if (logId != Guid.Empty) { try { await _requestLogger.LogErrorAsync(logId, clientMessage, null, wasQueued, queueWaitMs); } catch { } }
 
                 return Microsoft.AspNetCore.Http.Results.Json(new
                 {
@@ -609,7 +611,9 @@ public class OpenAiHandler
         RouteRequest routeRequest,
         Guid logId,
         CancellationToken cancellationToken,
-        bool isInternalAssistantCall = false)
+        bool isInternalAssistantCall = false,
+        bool wasQueued = false,
+        double? queueWaitMs = null)
     {
         var provider = _serverManager.GetProvider(server.Id);
         if (provider is null)
@@ -639,7 +643,7 @@ public class OpenAiHandler
             {
                 var preset = routeRequest.PresetId.HasValue ? _presetManager.GetById(routeRequest.PresetId.Value) : null;
                 await _requestLogger.LogCompletionAsync(logId, server, preset, response, 200,
-                    $"Non-streaming: {response.GeneratedTokenCount} tokens", false, false);
+                    $"Non-streaming: {response.GeneratedTokenCount} tokens", false, wasQueued, queueWaitMs);
             }
             catch { /* Logging failure shouldn't block the response */ }
         }

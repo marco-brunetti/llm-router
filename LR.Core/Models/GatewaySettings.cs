@@ -81,6 +81,39 @@ public class GatewaySettings
     /// </summary>
     public int RequestLogRetentionDays { get; set; } = 7;
 
+    // ── Memory admission guard ───────────────────────────────────────
+
+    /// <summary>
+    /// How the router enforces memory-group device and node host-RAM budgets on a start/restart.
+    /// <list type="bullet">
+    /// <item><c>Off</c>: legacy eviction only; no budget warning/rejection and no reserve.</item>
+    /// <item><c>Warn</c> (default): evict least-recently-used idle servers, then log a warning when
+    /// the device/host budget is still exceeded and start anyway (unchanged live behavior).</item>
+    /// <item><c>Enforce</c>: same eviction, but refuse the start with
+    /// <see cref="LR.Core.Services.MemoryBudgetExceededException"/> when the device or host budget
+    /// would still be exceeded.</item>
+    /// </list>
+    /// </summary>
+    public MemoryGuardMode MemoryGuardMode { get; set; } = MemoryGuardMode.Warn;
+
+    /// <summary>
+    /// Device-memory headroom reserved inside each memory group's budget in Warn/Enforce mode
+    /// (MiB). Default: 512.
+    /// </summary>
+    public int MemoryGuardDeviceReserveMb { get; set; } = 512;
+
+    /// <summary>
+    /// Host-RAM headroom kept free on a node when checking its host budget (MiB). Default: 4096
+    /// (e.g. leave room for the OS, SSHFS and page cache on a 0-swap node).
+    /// </summary>
+    public int MemoryGuardHostReserveMb { get; set; } = 4096;
+
+    /// <summary>
+    /// Maximum age of node telemetry / per-server memory measurements used by the admission
+    /// guard; older readings are ignored and the guard falls back to estimates. Default: 30.
+    /// </summary>
+    public int MemoryGuardTelemetryMaxAgeSeconds { get; set; } = 30;
+
     // ── Node telemetry settings ──────────────────────────────────────
 
     /// <summary>

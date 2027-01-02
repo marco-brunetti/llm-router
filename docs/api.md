@@ -164,9 +164,11 @@ secret headers.
   lastSeenAt, latest, points }] }`. `latest` is null or the last sample; each sample/point carries
   `timestamp`, `cpuPercent`, `cpuTemperatureC`, `memoryUsedBytes`, `memoryTotalBytes`, `gpuCount`,
   `gpuName`, `gpuUtilizationPercent`, `gpuTemperatureC`, `gpuMemoryUsedBytes`,
-  `gpuMemoryTotalBytes` (missing readings are null). `points` are bucketed by `bucketSeconds` for
-  the requested range; optional `agentId` filters to one node. Telemetry is sampled every
-  `Gateway:NodeTelemetryIntervalSeconds` (default 5) and retained for
+  `gpuMemoryTotalBytes`, `gpuMemoryFreeBytes`, `gpuPowerWatts`, `gpuPowerLimitWatts`,
+  `gpuSmClockMhz`, `gpuMemClockMhz`, `gpuPstate`, `gpuThrottleReasons[]`, `cpuPackageWatts`
+  (missing readings are null; throttle reasons exclude the idle bit). `points` are bucketed by
+  `bucketSeconds` for the requested range; optional `agentId` filters to one node. Telemetry is
+  sampled every `Gateway:NodeTelemetryIntervalSeconds` (default 5) and retained for
   `Gateway:NodeTelemetryRetentionDays` (default 14). The Monitoring → Nodes page reads this
   endpoint.
 - **SignalR hubs**: `/serverHub` (server lifecycle updates), `/modelDownloadHub` (model download
@@ -210,10 +212,37 @@ secret headers.
   completed request for that server/preset (not live; series omitted when that request reported
   no draft counters)
 - `lr_process_working_set_bytes`, `lr_uptime_seconds`
+- Counters: `lr_requests_total{preset,server,protocol,endpoint,outcome}`,
+  `lr_request_errors_total{preset,server,error_type}`,
+  `lr_tokens_total{preset,server,direction}` (`prompt`/`completion`/`cached`),
+  `lr_queue_rejected_total{reason}`, `lr_memory_admission_rejected_total{server,preset,reason}`
+- Histograms: `lr_request_duration_seconds{preset,server}`,
+  `lr_time_to_first_token_seconds{preset,server}` (backend TTFT),
+  `lr_queue_wait_seconds{preset,outcome}`,
+  `lr_cold_start_seconds{server,preset,result}` (`ok`/`error`/`cancelled`)
+- Node gauges from the latest telemetry sample: `lr_node_online{node}`,
+  `lr_node_gpu_temperature_celsius{node}`, `lr_node_gpu_power_watts{node}`,
+  `lr_node_gpu_power_limit_watts{node}`, `lr_node_gpu_vram_used_bytes{node}`,
+  `lr_node_gpu_vram_total_bytes{node}`, `lr_node_gpu_vram_free_bytes{node}`,
+  `lr_node_cpu_temperature_celsius{node}`,
+  `lr_node_cpu_package_watts{node}`, `lr_node_memory_used_bytes{node}`,
+  `lr_node_memory_total_bytes{node}`, `lr_node_throttle_active{node,reason}`
+- Measured server memory: `lr_server_vram_bytes{server}`, `lr_server_rss_bytes{server}`,
+  `lr_server_vram_peak_bytes{server}`, `lr_server_rss_peak_bytes{server}`
 
-The server cards use the same live/last throughput values (`PP (current)`/`PP (last)`, `TG`) fed
-by `ILiveSpeedTracker` and provider runtime refresh (`/slots` progress for llama.cpp and Basalt,
-`/metrics` for PolyStrata, with llama.cpp `--metrics` optional fallback).
+All labels are bounded/truncated and each metric family has a series cap; raw model names,
+error messages, API keys and payloads are never used as labels. The server cards use the same
+live/last throughput values (`PP (current)`/`PP (last)`, `TG`) fed by `ILiveSpeedTracker` and
+provider runtime refresh (`/slots` progress for llama.cpp and Basalt, `/metrics` for PolyStrata,
+with llama.cpp `--metrics` optional fallback).
+
+The memory admission guard is controlled by `Gateway:MemoryGuardMode` (`Warn` default, `Off`,
+`Enforce`), `MemoryGuardDeviceReserveMb` (512), `MemoryGuardHostReserveMb` (4096) and
+`MemoryGuardTelemetryMaxAgeSeconds` (30). `Warn` evicts idle servers as before and logs when the
+device or host budget is still exceeded; `Enforce` refuses the start with HTTP 503
+`memory_group_insufficient` (`MemoryBudgetExceededException`). Legacies in
+`ModelPresets.MemoryEstimateMb` are treated as a combined host+device floor; use
+`DeviceMemoryEstimateMb`/`HostMemoryEstimateMb` for explicit splits.
 
 ## Examples
 

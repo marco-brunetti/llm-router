@@ -77,6 +77,18 @@ public sealed class NodeTelemetryRecorder
             gpuTemperatureC = MaxOrNull(gpus.Select(g => g.TemperatureC)),
             gpuMemoryUsedBytes = SumOrNull(gpus.Select(g => g.MemoryUsedBytes)),
             gpuMemoryTotalBytes = SumOrNull(gpus.Select(g => g.MemoryTotalBytes)),
+            gpuMemoryFreeBytes = SumOrNull(gpus.Select(g => g.MemoryFreeBytes)),
+            gpuPowerWatts = SumOrNull(gpus.Select(g => g.PowerDrawWatts)),
+            gpuPowerLimitWatts = SumOrNull(gpus.Select(g => g.PowerLimitWatts)),
+            gpuSmClockMhz = MaxOrNull(gpus.Select(g => g.SmClockMhz)),
+            gpuMemClockMhz = MaxOrNull(gpus.Select(g => g.MemClockMhz)),
+            gpuPstate = gpus.Select(g => g.PState).FirstOrDefault(p => !string.IsNullOrWhiteSpace(p)),
+            gpuThrottleReasons = gpus.SelectMany(g => g.ThrottleReasons ?? [])
+                .Where(r => !string.IsNullOrWhiteSpace(r))
+                .Distinct(StringComparer.Ordinal)
+                .OrderBy(r => r, StringComparer.Ordinal)
+                .ToArray(),
+            cpuPackageWatts = info.CpuPackageWatts,
         };
 
         var payload = new
@@ -116,6 +128,19 @@ public sealed class NodeTelemetryRecorder
         foreach (var value in values)
         {
             if (value is not { } v) continue;
+            sum += v;
+            any = true;
+        }
+        return any ? sum : null;
+    }
+
+    private static double? SumOrNull(IEnumerable<double?> values)
+    {
+        double sum = 0;
+        var any = false;
+        foreach (var value in values)
+        {
+            if (value is not { } v || !double.IsFinite(v)) continue;
             sum += v;
             any = true;
         }

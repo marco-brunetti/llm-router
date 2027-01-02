@@ -1,3 +1,5 @@
+using System.Diagnostics;
+
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -22,6 +24,8 @@ public class ServerManager : IServerManager
     private readonly IServerConcurrencyLimiter _limiter;
     private readonly ServerLifecycleGate _lifecycleGate;
     private readonly IRequestQueueService _requestQueue;
+    private readonly GatewaySettings _settings;
+    private readonly RouterMetrics? _metrics;
 
     public ServerManager(
         LRDbContext context,
@@ -31,7 +35,9 @@ public class ServerManager : IServerManager
         ISignalRProgressPublisher progressPublisher,
         IServerConcurrencyLimiter limiter,
         ServerLifecycleGate lifecycleGate,
-        IRequestQueueService requestQueue)
+        IRequestQueueService requestQueue,
+        GatewaySettings? settings = null,
+        RouterMetrics? metrics = null)
     {
         _context = context;
         _providerFactory = providerFactory;
@@ -41,6 +47,8 @@ public class ServerManager : IServerManager
         _limiter = limiter;
         _lifecycleGate = lifecycleGate;
         _requestQueue = requestQueue;
+        _settings = settings ?? new GatewaySettings();
+        _metrics = metrics;
     }
 
     public async Task<ServerInstance> CreateInstanceAsync(string name, ServerEngine engine, BackendConfigData configData, int? port = null, int priority = 0)
@@ -193,17 +201,42 @@ public class ServerManager : IServerManager
         }
 
         // Memory group: stop least-recently-used idle servers sharing this one's device until
-        // the new model fits the group's budget. The lock is held until this server is
-        // persisted as Starting, so a concurrent start in the same group counts it as loaded.
-        using (var room = await new MemoryGroupScheduler(_context, _limiter).MakeRoomAsync(instance, preset, StopAsync, cancellationToken))
+        // the new model fits the group's device budget and the target node's host-RAM budget.
+        // The lock is held until this server is persisted as Starting, so a concurrent start in
+        // the same group counts it as loaded.
+        using (var room = await new MemoryGroupScheduler(_context, _limiter, settings: _settings)
+            .MakeRoomAsync(instance, preset, StopAsync, cancellationToken))
         {
             foreach (var evicted in room.Evicted)
                 await LogLifecycleEvent(evicted, ServerLogLevel.Info,
                     $"Unloaded server '{evicted.Name}' to make room in memory group '{instance.MemoryGroup}' for '{instance.Name}'.");
+
             if (!room.Fits)
-                await LogLifecycleEvent(instance, ServerLogLevel.Warning,
-                    $"Memory group '{instance.MemoryGroup}' is over budget: '{preset.Name}' needs ~{room.NeededBytes / (1024 * 1024)} MB, " +
-                    $"{room.UsedBytes / (1024 * 1024)} of {room.BudgetBytes / (1024 * 1024)} MB is still held by busy or starting servers after unloading idle ones. Starting anyway.");
+            {
+                var details = new List<string>();
+                if (!room.DeviceFits)
+                    details.Add($"device VRAM: '{preset.Name}' needs ~{ToMb(room.DeviceNeededBytes)} MB, " +
+                                $"{ToMb(room.DeviceUsedBytes)} of {ToMb(room.DeviceBudgetBytes)} MB is held by busy/starting servers after unloading idle ones");
+                if (!room.HostFits)
+                    details.Add($"host RAM: '{preset.Name}' needs ~{ToMb(room.HostNeededBytes)} MB, " +
+                                $"projected {ToMb(room.HostUsedBytes + room.HostNeededBytes)} of {ToMb(room.HostBudgetBytes)} MB " +
+                                $"after unloading idle ones");
+                var summary = $"Memory budget exceeded in group '{instance.MemoryGroup}': {string.Join("; ", details)}.";
+
+                if (_settings.MemoryGuardMode == MemoryGuardMode.Enforce)
+                {
+                    var rejectReason = !room.DeviceFits ? "device" : "host";
+                    _metrics?.RecordMemoryAdmissionRejected(instance.Name, preset.Name, rejectReason);
+                    await LogLifecycleEvent(instance, ServerLogLevel.Error,
+                        $"{summary} Start refused (MemoryGuardMode=Enforce).");
+                    throw new MemoryBudgetExceededException(
+                        $"{summary} Start refused by memory admission guard (MemoryGuardMode=Enforce).");
+                }
+
+                if (_settings.MemoryGuardMode != MemoryGuardMode.Off)
+                    await LogLifecycleEvent(instance, ServerLogLevel.Warning,
+                        $"{summary} Starting anyway (MemoryGuardMode=Warn).");
+            }
 
             // Set status to Starting and persist immediately — then offload to background task
             instance.Status = ServerStatus.Starting;
@@ -231,8 +264,10 @@ public class ServerManager : IServerManager
         // A cold start must outlive the triggering HTTP request: clients time out while a model is
         // loading, but the server should still become ready for the queue. The provider's own
         // startup timeout bounds this work.
+        var coldStart = Stopwatch.StartNew();
         _ = Task.Run(async () =>
         {
+            var coldStartResult = "error";
             try
             {
                 using var scope = scopeFactory.CreateScope();
@@ -312,6 +347,31 @@ public class ServerManager : IServerManager
                     await NotifyStartupFailureAsync(instance.Id, preset!.Id,
                         $"Server '{instance.Name}' failed to start.");
                 }
+                else
+                {
+                    coldStartResult = "ok";
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                coldStartResult = "cancelled";
+                // Same rationale as above — an exception during startup can still leave a
+                // wrapper process connected and running; tear it down rather than orphan it.
+                try { await provider.StopProcessAsync(CancellationToken.None); } catch { /* best effort */ }
+
+                using var scope2 = scopeFactory.CreateScope();
+                var context2 = scope2.ServiceProvider.GetRequiredService<LRDbContext>();
+                var inst = await context2.ServerInstances.FindAsync(instance.Id);
+                if (inst != null)
+                {
+                    inst.Status = ServerStatus.Error;
+                    inst.IsHealthy = false;
+                    await LogLifecycleEvent(inst, ServerLogLevel.Error,
+                        $"Server '{inst.Name}' startup was cancelled.");
+                }
+                await context2.SaveChangesAsync();
+                await NotifyStartupFailureAsync(instance.Id, preset!.Id,
+                    $"Server '{instance.Name}' startup was cancelled.");
             }
             catch (Exception ex)
             {
@@ -341,6 +401,10 @@ public class ServerManager : IServerManager
 
                 await NotifyStartupFailureAsync(instance.Id, preset!.Id,
                     $"Server '{instance.Name}' crashed during startup: {ex.Message}");
+            }
+            finally
+            {
+                _metrics?.RecordColdStart(instance.Name, preset?.Name, coldStart.Elapsed.TotalSeconds, coldStartResult);
             }
         }, cancellationToken);
 
@@ -434,6 +498,12 @@ public class ServerManager : IServerManager
         try
         {
             return await StartAsync(instanceId, cancellationToken);
+        }
+        catch (MemoryBudgetExceededException)
+        {
+            // The admission guard refused the start; surface the clear 503 instead of
+            // swallowing it and leaving the request to hang in the queue.
+            throw;
         }
         catch
         {
@@ -744,6 +814,8 @@ public class ServerManager : IServerManager
                 return p;
         }
     }
+
+    private static long ToMb(long bytes) => bytes / (1024 * 1024);
 
     /// <summary>
     /// Logs a lifecycle event to the database via scoped resolution of IServerLogService.

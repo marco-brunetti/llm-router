@@ -115,6 +115,12 @@ public class ApiRequestLog
     /// <summary> Whether the request had to be queued (no server immediately available). </summary>
     public bool WasQueued { get; set; }
 
+    /// <summary>
+    /// How long the request waited in the queue before a server slot was reserved, in
+    /// milliseconds. Null for requests that were not queued or predate queue-wait measurement.
+    /// </summary>
+    public double? QueueWaitMs { get; set; }
+
     /// <summary> Total latency from receive to final response in milliseconds. </summary>
     public double? TotalLatencyMs { get; set; }
 

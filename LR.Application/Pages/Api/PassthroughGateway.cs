@@ -114,12 +114,14 @@ public abstract class PassthroughGateway
 
         ServerInstance? server = null;
         bool wasQueued = false;
+        double? queueWaitMs = null;
         try
         {
             using var decision = await RouteDecisionResolver.ResolveAsync(
                 _routingEngine, _queue, routeRequest, cancellationToken);
             server = decision.Server;
             wasQueued = decision.Queued;
+            queueWaitMs = decision.Queued ? decision.QueueWaitMs : null;
             var provider = _serverManager.GetProvider(server.Id)
                 ?? throw new InvalidOperationException($"No backend provider registered for instance {server.Name}");
             var response = await provider.SendRawRequestAsync(backendEndpoint, backendPayload, backendCts.Token);
@@ -132,7 +134,7 @@ public abstract class PassthroughGateway
                 try
                 {
                     await _requestLogger.LogBackendResponseAsync(logId, response.Payload);
-                    await _requestLogger.LogCompletionAsync(logId, server, preset, response, 200, summary(response), false, wasQueued);
+                    await _requestLogger.LogCompletionAsync(logId, server, preset, response, 200, summary(response), false, wasQueued, queueWaitMs);
                 }
                 catch { /* Logging failure shouldn't block the response */ }
             }
@@ -161,7 +163,7 @@ public abstract class PassthroughGateway
                 ? ex.Message
                 : BackendErrorClassifier.ToClientMessage(ex);
             _logger.LogWarning(ex, "{Endpoint} request failed for model {Model}", endpointPath, preset.Name);
-            if (logId != Guid.Empty) { try { await _requestLogger.LogErrorAsync(logId, message, status); } catch { } }
+            if (logId != Guid.Empty) { try { await _requestLogger.LogErrorAsync(logId, message, status, wasQueued, queueWaitMs); } catch { } }
 
             return new PassthroughResult(null, status, message);
         }

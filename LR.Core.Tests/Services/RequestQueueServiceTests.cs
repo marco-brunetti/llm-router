@@ -164,6 +164,31 @@ public class RequestQueueServiceTests
     }
 
     [Fact]
+    public async Task EnqueueAsync_MeasuresQueueWait_AndTimeoutRecordsMetrics()
+    {
+        var metrics = new RouterMetrics();
+        using var queue = new RequestQueueService(Settings(timeoutSeconds: 1), metrics);
+        var pending = queue.EnqueueAsync(new RouteRequest { ModelName = "a" }, CancellationToken.None);
+        Assert.True(queue.TryDequeueMatching(null, out var item));
+
+        var lease = new QueueLease
+        {
+            Server = new ServerInstance { Name = "server" },
+            SlotLease = ServerConcurrencyLimiter.NoopLease,
+        };
+        item.Tcs.SetResult(lease);
+        var granted = await pending;
+        Assert.True(granted.QueueWaitMs >= 0);
+
+        await Assert.ThrowsAsync<QueueTimeoutException>(() =>
+            queue.EnqueueAsync(new RouteRequest { ModelName = "b" }, CancellationToken.None));
+
+        var text = metrics.Render();
+        Assert.Contains("lr_queue_rejected_total{reason=\"timeout\"} 1", text);
+        Assert.Contains("lr_queue_wait_seconds_count{preset=\"unresolved\",outcome=\"timeout\"} 1", text);
+    }
+
+    [Fact]
     public async Task FailPendingForPresets_FailsEachRequestOnce_AndIsIdempotent()
     {
         using var queue = new RequestQueueService(Settings());

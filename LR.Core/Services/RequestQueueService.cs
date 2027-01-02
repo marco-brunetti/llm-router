@@ -1,3 +1,5 @@
+using System.Diagnostics;
+
 using LR.Core.Interfaces;
 using LR.Core.Models;
 
@@ -12,35 +14,43 @@ public sealed class RequestQueueService : IRequestQueueService, IDisposable
     private sealed class Pending(
         RouteRequest request,
         TaskCompletionSource<QueueLease> tcs,
-        DateTimeOffset? deadline)
+        DateTimeOffset? deadline,
+        DateTimeOffset enqueuedAt)
     {
         public RouteRequest Request { get; } = request;
         public TaskCompletionSource<QueueLease> Tcs { get; } = tcs;
         public DateTimeOffset? Deadline { get; } = deadline;
+        public DateTimeOffset EnqueuedAt { get; } = enqueuedAt;
     }
 
     private readonly GatewaySettings _settings;
+    private readonly RouterMetrics? _metrics;
     private readonly object _gate = new();
     private readonly List<Pending> _queue = [];
     private readonly SemaphoreSlim _wake = new(0);
 
-    public RequestQueueService(GatewaySettings settings)
+    public RequestQueueService(GatewaySettings settings, RouterMetrics? metrics = null)
     {
         _settings = settings;
+        _metrics = metrics;
     }
 
     public async Task<QueueLease> EnqueueAsync(RouteRequest request, CancellationToken cancellationToken)
     {
+        var elapsed = Stopwatch.StartNew();
         var tcs = new TaskCompletionSource<QueueLease>(TaskCreationOptions.RunContinuationsAsynchronously);
         var deadline = _settings.QueueTimeoutSeconds > 0
             ? DateTimeOffset.UtcNow.AddSeconds(_settings.QueueTimeoutSeconds)
             : (DateTimeOffset?)null;
-        var pending = new Pending(request, tcs, deadline);
+        var pending = new Pending(request, tcs, deadline, DateTimeOffset.UtcNow);
 
         lock (_gate)
         {
             if (_settings.MaxQueueSize > 0 && _queue.Count >= _settings.MaxQueueSize)
+            {
+                _metrics?.RecordQueueFailure("full", 0);
                 throw new QueueFullException();
+            }
             _queue.Add(pending);
         }
         _wake.Release();
@@ -57,13 +67,21 @@ public sealed class RequestQueueService : IRequestQueueService, IDisposable
 
         try
         {
-            return await tcs.Task;
+            var lease = await tcs.Task;
+            // Measure the actual enqueue -> admission wait (dispatcher admission, not the caller's
+            // later backend call). AdmittedAt is stamped by the dispatcher.
+            lease.QueueWaitMs = Math.Max(0, (lease.AdmittedAt - pending.EnqueuedAt).TotalMilliseconds);
+            return lease;
         }
         catch (OperationCanceledException)
         {
             lock (_gate) _queue.Remove(pending);
             if (cancellationToken.IsCancellationRequested)
+            {
+                _metrics?.RecordQueueFailure("canceled", elapsed.Elapsed.TotalSeconds);
                 throw;
+            }
+            _metrics?.RecordQueueFailure("timeout", elapsed.Elapsed.TotalSeconds);
             throw new QueueTimeoutException();
         }
     }

@@ -18,6 +18,7 @@ public class ApiRequestLogger : IApiRequestLogger
     private readonly ILogger<ApiRequestLogger> _logger;
     private readonly GatewaySettings _settings;
     private readonly IApiKeyRequestContext _apiKeyContext;
+    private readonly RouterMetrics? _metrics;
 
     public bool IsEnabled => _settings.EnableRequestLogging;
 
@@ -25,12 +26,14 @@ public class ApiRequestLogger : IApiRequestLogger
         LRDbContext context,
         ILogger<ApiRequestLogger> logger,
         IOptions<GatewaySettings> settings,
-        IApiKeyRequestContext apiKeyContext)
+        IApiKeyRequestContext apiKeyContext,
+        RouterMetrics? metrics = null)
     {
         _context = context;
         _logger = logger;
         _settings = settings.Value;
         _apiKeyContext = apiKeyContext;
+        _metrics = metrics;
     }
 
     /// <inheritdoc />
@@ -88,7 +91,8 @@ public class ApiRequestLogger : IApiRequestLogger
         int statusCode,
         string? outgoingSummary,
         bool isStreaming,
-        bool wasQueued)
+        bool wasQueued,
+        double? queueWaitMs = null)
     {
         if (!_settings.EnableRequestLogging || logId == Guid.Empty) return;
 
@@ -100,6 +104,8 @@ public class ApiRequestLogger : IApiRequestLogger
         log.StatusCode = statusCode;
         log.IsStreaming = isStreaming;
         log.WasQueued = wasQueued;
+        if (wasQueued && queueWaitMs is { } waitMs)
+            log.QueueWaitMs = Math.Max(0, waitMs);
 
         if (routeResponse is not null)
         {
@@ -113,6 +119,17 @@ public class ApiRequestLogger : IApiRequestLogger
         {
             log.OutgoingPayloadSummary = TruncateForStorage(outgoingSummary);
         }
+
+        _metrics?.RecordRequestCompletion(
+            log.Protocol,
+            log.EndpointPath,
+            preset?.Name,
+            server?.Name,
+            statusCode,
+            routeResponse is { TotalLatencyMs: > 0 } ? routeResponse.TotalLatencyMs / 1000.0 : null,
+            routeResponse is { FirstTokenLatencyMs: > 0 } ? routeResponse.FirstTokenLatencyMs / 1000.0 : null,
+            wasQueued && queueWaitMs is { } metricWait ? Math.Max(0, metricWait) / 1000.0 : null,
+            wasQueued);
 
         await _context.SaveChangesAsync();
     }
@@ -130,7 +147,7 @@ public class ApiRequestLogger : IApiRequestLogger
     }
 
     /// <inheritdoc />
-    public async Task LogErrorAsync(Guid logId, string errorMessage, int? statusCode = null)
+    public async Task LogErrorAsync(Guid logId, string errorMessage, int? statusCode = null, bool wasQueued = false, double? queueWaitMs = null)
     {
         if (!_settings.EnableRequestLogging || logId == Guid.Empty) return;
 
@@ -140,6 +157,19 @@ public class ApiRequestLogger : IApiRequestLogger
         log.ErrorMessage = errorMessage.Length > 4096 ? errorMessage[..4096] : errorMessage;
         if (statusCode.HasValue)
             log.StatusCode = statusCode.Value;
+        if (wasQueued && queueWaitMs is { } waitMs)
+            log.QueueWaitMs = Math.Max(0, waitMs);
+
+        var effectiveStatus = statusCode ?? log.StatusCode;
+        _metrics?.RecordRequestError(
+            log.Protocol,
+            log.EndpointPath,
+            preset: null,
+            server: null,
+            effectiveStatus,
+            RouterMetrics.ErrorTypeLabel(effectiveStatus, errorMessage),
+            wasQueued && queueWaitMs is { } metricWait ? Math.Max(0, metricWait) / 1000.0 : null,
+            wasQueued);
 
         await _context.SaveChangesAsync();
     }
@@ -182,6 +212,7 @@ public class ApiRequestLogger : IApiRequestLogger
                 StatusCode = l.StatusCode,
                 IsStreaming = l.IsStreaming,
                 WasQueued = l.WasQueued,
+                QueueWaitMs = l.QueueWaitMs,
                 ErrorMessage = l.ErrorMessage,
             })
             .ToListAsync();

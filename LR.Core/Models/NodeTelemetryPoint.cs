@@ -16,4 +16,12 @@ public sealed class NodeTelemetryPoint
     public double? GpuTemperatureC { get; set; }
     public long? GpuMemoryUsedBytes { get; set; }
     public long? GpuMemoryTotalBytes { get; set; }
+    public long? GpuMemoryFreeBytes { get; set; }
+    public double? GpuPowerWatts { get; set; }
+    public double? GpuPowerLimitWatts { get; set; }
+    public double? GpuSmClockMhz { get; set; }
+    public double? GpuMemClockMhz { get; set; }
+    public string? GpuPstate { get; set; }
+    public string? GpuThrottleReasons { get; set; }
+    public double? CpuPackageWatts { get; set; }
 }

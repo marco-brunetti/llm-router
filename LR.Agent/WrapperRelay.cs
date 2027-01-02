@@ -59,6 +59,12 @@ public sealed class WrapperRelay
         .Select(l => new AgentWrapperInfo { InstanceId = l.InstanceId, ServerRunning = l.ServerRunning })
         .ToList();
 
+    /// <summary>Wrapper/server PIDs of connected wrappers, for per-server memory collection.</summary>
+    public List<SystemInfoCollector.AgentServerProcessHint> GetProcessHints() => _links.Values
+        .Select(l => new SystemInfoCollector.AgentServerProcessHint(
+            l.InstanceId, l.LastHello?.WrapperPid, l.LastHello?.ServerPid, l.ServerRunning))
+        .ToList();
+
     public async Task AttachAsync(Guid instanceId, bool launch, CancellationToken ct)
     {
         var gate = _attachLocks.GetOrAdd(instanceId, _ => new SemaphoreSlim(1, 1));

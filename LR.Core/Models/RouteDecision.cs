@@ -20,5 +20,8 @@ public sealed class RouteDecision : IDisposable
     /// <summary>True when this decision came from the queue rather than an immediate routing pick.</summary>
     public bool Queued { get; init; }
 
+    /// <summary>How long the request waited in the queue before admission (0 for immediate picks).</summary>
+    public double QueueWaitMs { get; init; }
+
     public void Dispose() => Lease.Dispose();
 }

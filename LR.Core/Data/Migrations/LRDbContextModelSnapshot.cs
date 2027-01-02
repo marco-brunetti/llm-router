@@ -220,6 +220,9 @@ namespace LR.Core.Migrations
                     b.Property<int>("Protocol")
                         .HasColumnType("INTEGER");
 
+                    b.Property<double?>("QueueWaitMs")
+                        .HasColumnType("REAL");
+
                     b.Property<string>("ResponseId")
                         .HasMaxLength(128)
                         .HasColumnType("TEXT");
@@ -2244,6 +2247,9 @@ namespace LR.Core.Migrations
                         .HasMaxLength(512)
                         .HasColumnType("TEXT");
 
+                    b.Property<int?>("DeviceMemoryEstimateMb")
+                        .HasColumnType("INTEGER");
+
                     b.Property<int?>("DryAllowedLength")
                         .HasColumnType("INTEGER");
 
@@ -2340,6 +2346,9 @@ namespace LR.Core.Migrations
                     b.Property<string>("Host")
                         .HasMaxLength(64)
                         .HasColumnType("TEXT");
+
+                    b.Property<int?>("HostMemoryEstimateMb")
+                        .HasColumnType("INTEGER");
 
                     b.Property<int?>("IdleUnloadMinutes")
                         .HasColumnType("INTEGER");
@@ -2867,6 +2876,9 @@ namespace LR.Core.Migrations
                     b.Property<Guid>("AgentId")
                         .HasColumnType("TEXT");
 
+                    b.Property<double?>("CpuPackageWatts")
+                        .HasColumnType("REAL");
+
                     b.Property<double?>("CpuPercent")
                         .HasColumnType("REAL");
 
@@ -2874,6 +2886,12 @@ namespace LR.Core.Migrations
                         .HasColumnType("REAL");
 
                     b.Property<int>("GpuCount")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<double?>("GpuMemClockMhz")
+                        .HasColumnType("REAL");
+
+                    b.Property<long?>("GpuMemoryFreeBytes")
                         .HasColumnType("INTEGER");
 
                     b.Property<long?>("GpuMemoryTotalBytes")
@@ -2886,8 +2904,25 @@ namespace LR.Core.Migrations
                         .HasMaxLength(256)
                         .HasColumnType("TEXT");
 
+                    b.Property<double?>("GpuPowerLimitWatts")
+                        .HasColumnType("REAL");
+
+                    b.Property<double?>("GpuPowerWatts")
+                        .HasColumnType("REAL");
+
+                    b.Property<string>("GpuPstate")
+                        .HasMaxLength(16)
+                        .HasColumnType("TEXT");
+
+                    b.Property<double?>("GpuSmClockMhz")
+                        .HasColumnType("REAL");
+
                     b.Property<double?>("GpuTemperatureC")
                         .HasColumnType("REAL");
+
+                    b.Property<string>("GpuThrottleReasons")
+                        .HasMaxLength(256)
+                        .HasColumnType("TEXT");
 
                     b.Property<double?>("GpuUtilizationPercent")
                         .HasColumnType("REAL");
@@ -2900,6 +2935,9 @@ namespace LR.Core.Migrations
 
                     b.Property<long?>("MemoryUsedBytes")
                         .HasColumnType("INTEGER");
+
+                    b.Property<string>("ProcessesJson")
+                        .HasColumnType("TEXT");
 
                     b.Property<string>("Timestamp")
                         .IsRequired()
@@ -3413,6 +3451,46 @@ namespace LR.Core.Migrations
                     b.ToTable("ServerLogs", (string)null);
                 });
 
+            modelBuilder.Entity("LR.Core.Models.ServerMemoryStats", b =>
+                {
+                    b.Property<Guid>("ServerInstanceId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid?>("AgentId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("GpuProcessCount")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateTimeOffset>("MeasuredAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<long?>("MeasuredRssBytes")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long?>("MeasuredVramBytes")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long?>("PeakRssBytes")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long?>("PeakVramBytes")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<Guid?>("PresetId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Source")
+                        .HasMaxLength(32)
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("ServerInstanceId");
+
+                    b.HasIndex("AgentId");
+
+                    b.ToTable("ServerMemoryStats", (string)null);
+                });
+
             modelBuilder.Entity("LR.Core.Models.StoredResponse", b =>
                 {
                     b.Property<string>("Id")
@@ -3871,6 +3949,17 @@ namespace LR.Core.Migrations
                 {
                     b.HasOne("LR.Core.Models.ServerInstance", "ServerInstance")
                         .WithMany("Logs")
+                        .HasForeignKey("ServerInstanceId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("ServerInstance");
+                });
+
+            modelBuilder.Entity("LR.Core.Models.ServerMemoryStats", b =>
+                {
+                    b.HasOne("LR.Core.Models.ServerInstance", "ServerInstance")
+                        .WithMany()
                         .HasForeignKey("ServerInstanceId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();

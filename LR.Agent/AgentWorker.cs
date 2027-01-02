@@ -209,7 +209,7 @@ public sealed class AgentWorker : BackgroundService
             Hostname = Environment.MachineName,
             OsDescription = System.Runtime.InteropServices.RuntimeInformation.OSDescription,
             DataDirectory = _config.ResolvedDataDirectory,
-            SystemInfo = SystemInfoCollector.Collect(_config.ResolvedDataDirectory),
+            SystemInfo = SystemInfoCollector.Collect(_config.ResolvedDataDirectory, _relay.GetProcessHints()),
             Wrappers = _relay.Snapshot(),
             ActiveJobs = _jobs.ActiveJobIds(),
             SupportsHandoff = true,
@@ -793,7 +793,7 @@ public sealed class AgentWorker : BackgroundService
         {
             await _session.SendAsync(new AgentStatusMessage
             {
-                SystemInfo = SystemInfoCollector.Collect(_config.ResolvedDataDirectory),
+                SystemInfo = SystemInfoCollector.Collect(_config.ResolvedDataDirectory, _relay.GetProcessHints()),
             }, ct);
         }
     }

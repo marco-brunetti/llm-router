@@ -50,6 +50,15 @@ public class NodeTelemetryService : INodeTelemetryService
             gpuName = joined.Length <= 256 ? joined : Truncate(names[0], 256);
         }
 
+        var throttleReasons = gpus
+            .SelectMany(g => g.ThrottleReasons ?? [])
+            .Where(r => !string.IsNullOrWhiteSpace(r))
+            .Select(r => r.Trim())
+            .Distinct(StringComparer.Ordinal)
+            .OrderBy(r => r, StringComparer.Ordinal)
+            .ToList();
+        var processes = gpus.SelectMany(g => g.Processes ?? []).ToList();
+
         var sample = new NodeTelemetrySample
         {
             AgentId = agentId,
@@ -64,11 +73,90 @@ public class NodeTelemetryService : INodeTelemetryService
             GpuTemperatureC = MaxOrNull(gpus.Select(g => g.TemperatureC)),
             GpuMemoryUsedBytes = SumOrNull(gpus.Select(g => g.MemoryUsedBytes)),
             GpuMemoryTotalBytes = SumOrNull(gpus.Select(g => g.MemoryTotalBytes)),
+            GpuMemoryFreeBytes = SumOrNull(gpus.Select(g => g.MemoryFreeBytes)),
+            GpuPowerWatts = SumOrNull(gpus.Select(g => g.PowerDrawWatts)),
+            GpuPowerLimitWatts = SumOrNull(gpus.Select(g => g.PowerLimitWatts)),
+            GpuSmClockMhz = MaxOrNull(gpus.Select(g => g.SmClockMhz)),
+            GpuMemClockMhz = MaxOrNull(gpus.Select(g => g.MemClockMhz)),
+            GpuPstate = gpus.Select(g => g.PState).FirstOrDefault(p => !string.IsNullOrWhiteSpace(p)),
+            GpuThrottleReasons = throttleReasons.Count > 0 ? Truncate(string.Join(",", throttleReasons), 256) : null,
+            CpuPackageWatts = info.CpuPackageWatts,
             GpusJson = JsonSerializer.Serialize(gpus, AgentProtocol.JsonOptions),
+            ProcessesJson = processes.Count > 0 ? JsonSerializer.Serialize(processes, AgentProtocol.JsonOptions) : null,
         };
 
         _context.NodeTelemetrySamples.Add(sample);
+        await UpdateServerMemoryAsync(agentId, info.Servers, timestamp, ct);
         await _context.SaveChangesAsync(ct);
+    }
+
+    /// <summary>
+    /// Persists the latest per-server process-tree VRAM/RSS measurements reported by the agent
+    /// into <see cref="ServerMemoryStats"/> (peaks reset when the server's active preset changes).
+    /// </summary>
+    private async Task UpdateServerMemoryAsync(
+        Guid agentId, List<AgentServerMemoryInfo>? servers, DateTimeOffset timestamp, CancellationToken ct)
+    {
+        if (servers is not { Count: > 0 })
+            return;
+
+        var ids = servers.Select(s => s.ServerInstanceId).Distinct().ToList();
+        var instances = await _context.ServerInstances
+            .AsNoTracking()
+            .Where(s => ids.Contains(s.Id) && s.AgentId == agentId)
+            .Select(s => new { s.Id, s.ActivePresetId })
+            .ToListAsync(ct);
+        if (instances.Count == 0)
+            return;
+
+        var existing = await _context.ServerMemoryStats
+            .Where(m => ids.Contains(m.ServerInstanceId))
+            .ToDictionaryAsync(m => m.ServerInstanceId, ct);
+
+        foreach (var report in servers)
+        {
+            var instance = instances.FirstOrDefault(i => i.Id == report.ServerInstanceId);
+            if (instance is null)
+                continue;
+
+            if (!existing.TryGetValue(report.ServerInstanceId, out var row))
+            {
+                row = new ServerMemoryStats { ServerInstanceId = report.ServerInstanceId };
+                _context.ServerMemoryStats.Add(row);
+                existing[report.ServerInstanceId] = row;
+            }
+
+            if (row.PresetId != instance.ActivePresetId)
+            {
+                row.PresetId = instance.ActivePresetId;
+                row.PeakVramBytes = null;
+                row.PeakRssBytes = null;
+            }
+
+            row.AgentId = agentId;
+            row.MeasuredAt = timestamp;
+            row.Source = "agent";
+            row.GpuProcessCount = report.ProcessCount;
+            if (report.GpuMemoryBytes is { } vram)
+            {
+                row.MeasuredVramBytes = vram;
+                row.PeakVramBytes = Math.Max(row.PeakVramBytes ?? 0, vram);
+            }
+            else
+            {
+                row.MeasuredVramBytes = null;
+            }
+
+            if (report.RssBytes is { } rss)
+            {
+                row.MeasuredRssBytes = rss;
+                row.PeakRssBytes = Math.Max(row.PeakRssBytes ?? 0, rss);
+            }
+            else
+            {
+                row.MeasuredRssBytes = null;
+            }
+        }
     }
 
     /// <inheritdoc />
@@ -92,6 +180,14 @@ public class NodeTelemetryService : INodeTelemetryService
                 GpuTemperatureC = s.GpuTemperatureC,
                 GpuMemoryUsedBytes = s.GpuMemoryUsedBytes,
                 GpuMemoryTotalBytes = s.GpuMemoryTotalBytes,
+                GpuMemoryFreeBytes = s.GpuMemoryFreeBytes,
+                GpuPowerWatts = s.GpuPowerWatts,
+                GpuPowerLimitWatts = s.GpuPowerLimitWatts,
+                GpuSmClockMhz = s.GpuSmClockMhz,
+                GpuMemClockMhz = s.GpuMemClockMhz,
+                GpuPstate = s.GpuPstate,
+                GpuThrottleReasons = s.GpuThrottleReasons,
+                CpuPackageWatts = s.CpuPackageWatts,
             })
             .FirstOrDefaultAsync(ct);
     }
@@ -178,6 +274,14 @@ public class NodeTelemetryService : INodeTelemetryService
         GpuTemperatureC = s.GpuTemperatureC,
         GpuMemoryUsedBytes = s.GpuMemoryUsedBytes,
         GpuMemoryTotalBytes = s.GpuMemoryTotalBytes,
+        GpuMemoryFreeBytes = s.GpuMemoryFreeBytes,
+        GpuPowerWatts = s.GpuPowerWatts,
+        GpuPowerLimitWatts = s.GpuPowerLimitWatts,
+        GpuSmClockMhz = s.GpuSmClockMhz,
+        GpuMemClockMhz = s.GpuMemClockMhz,
+        GpuPstate = s.GpuPstate,
+        GpuThrottleReasons = s.GpuThrottleReasons,
+        CpuPackageWatts = s.CpuPackageWatts,
     };
 
     private static double? MaxOrNull(IEnumerable<double?> values)
@@ -204,6 +308,19 @@ public class NodeTelemetryService : INodeTelemetryService
         return any ? sum : null;
     }
 
+    private static double? SumOrNull(IEnumerable<double?> values)
+    {
+        double sum = 0;
+        var any = false;
+        foreach (var value in values)
+        {
+            if (value is not { } v || !double.IsFinite(v)) continue;
+            sum += v;
+            any = true;
+        }
+        return any ? sum : null;
+    }
+
     private static string Truncate(string value, int maxLength) =>
         value.Length <= maxLength ? value : value[..maxLength];
 
@@ -214,6 +331,8 @@ public class NodeTelemetryService : INodeTelemetryService
 
         private int _gpuCount;
         private string? _gpuName;
+        private string? _pstate;
+        private readonly SortedSet<string> _throttleReasons = new(StringComparer.Ordinal);
 
         private double _cpuPercentSum;
         private int _cpuPercentCount;
@@ -231,6 +350,18 @@ public class NodeTelemetryService : INodeTelemetryService
         private int _gpuMemUsedCount;
         private long _gpuMemTotalSum;
         private int _gpuMemTotalCount;
+        private long _gpuMemFreeSum;
+        private int _gpuMemFreeCount;
+        private double _gpuPowerSum;
+        private int _gpuPowerCount;
+        private double _gpuPowerLimitSum;
+        private int _gpuPowerLimitCount;
+        private double _gpuSmClockSum;
+        private int _gpuSmClockCount;
+        private double _gpuMemClockSum;
+        private int _gpuMemClockCount;
+        private double _cpuPackageWattsSum;
+        private int _cpuPackageWattsCount;
 
         public void Add(NodeTelemetrySample s)
         {
@@ -242,6 +373,18 @@ public class NodeTelemetryService : INodeTelemetryService
             if (s.GpuTemperatureC is { } gpuTemp) { _gpuTempSum += gpuTemp; _gpuTempCount++; }
             if (s.GpuMemoryUsedBytes is { } gpuMemUsed) { _gpuMemUsedSum += gpuMemUsed; _gpuMemUsedCount++; }
             if (s.GpuMemoryTotalBytes is { } gpuMemTotal) { _gpuMemTotalSum += gpuMemTotal; _gpuMemTotalCount++; }
+            if (s.GpuMemoryFreeBytes is { } gpuMemFree) { _gpuMemFreeSum += gpuMemFree; _gpuMemFreeCount++; }
+            if (s.GpuPowerWatts is { } gpuPower) { _gpuPowerSum += gpuPower; _gpuPowerCount++; }
+            if (s.GpuPowerLimitWatts is { } gpuPowerLimit) { _gpuPowerLimitSum += gpuPowerLimit; _gpuPowerLimitCount++; }
+            if (s.GpuSmClockMhz is { } smClock) { _gpuSmClockSum += smClock; _gpuSmClockCount++; }
+            if (s.GpuMemClockMhz is { } memClock) { _gpuMemClockSum += memClock; _gpuMemClockCount++; }
+            if (s.CpuPackageWatts is { } cpuWatts) { _cpuPackageWattsSum += cpuWatts; _cpuPackageWattsCount++; }
+            if (!string.IsNullOrWhiteSpace(s.GpuPstate)) _pstate = s.GpuPstate;
+            if (!string.IsNullOrWhiteSpace(s.GpuThrottleReasons))
+            {
+                foreach (var reason in s.GpuThrottleReasons.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+                    _throttleReasons.Add(reason);
+            }
 
             if (s.GpuCount > _gpuCount)
                 _gpuCount = s.GpuCount;
@@ -270,6 +413,16 @@ public class NodeTelemetryService : INodeTelemetryService
             GpuMemoryTotalBytes = _gpuMemTotalCount > 0
                 ? (long)Math.Round(_gpuMemTotalSum / (double)_gpuMemTotalCount, MidpointRounding.AwayFromZero)
                 : null,
+            GpuMemoryFreeBytes = _gpuMemFreeCount > 0
+                ? (long)Math.Round(_gpuMemFreeSum / (double)_gpuMemFreeCount, MidpointRounding.AwayFromZero)
+                : null,
+            GpuPowerWatts = _gpuPowerCount > 0 ? _gpuPowerSum / _gpuPowerCount : null,
+            GpuPowerLimitWatts = _gpuPowerLimitCount > 0 ? _gpuPowerLimitSum / _gpuPowerLimitCount : null,
+            GpuSmClockMhz = _gpuSmClockCount > 0 ? _gpuSmClockSum / _gpuSmClockCount : null,
+            GpuMemClockMhz = _gpuMemClockCount > 0 ? _gpuMemClockSum / _gpuMemClockCount : null,
+            GpuPstate = _pstate,
+            GpuThrottleReasons = _throttleReasons.Count > 0 ? string.Join(",", _throttleReasons) : null,
+            CpuPackageWatts = _cpuPackageWattsCount > 0 ? _cpuPackageWattsSum / _cpuPackageWattsCount : null,
         };
     }
 }

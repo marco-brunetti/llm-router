@@ -111,6 +111,48 @@ public class ApiRequestLoggerQueryTests : IDisposable
         Assert.Equal(200d, stats.AvgLatencyMs);
     }
 
+    [Fact]
+    public async Task LogCompletionAsync_PersistsWasQueuedAndQueueWait_AndRecordsMetrics()
+    {
+        var metrics = new RouterMetrics();
+        var logger = new ApiRequestLogger(
+            _context,
+            NullLogger<ApiRequestLogger>.Instance,
+            Options.Create(new GatewaySettings { EnableRequestLogging = true }),
+            new StubKeyContext(),
+            metrics);
+
+        var server = new ServerInstance { Name = "GPU-1" };
+        _context.ServerInstances.Add(server);
+        await _context.SaveChangesAsync();
+        var preset = new ModelPreset { Name = "model-a", ServerInstanceId = server.Id, ModelPath = "/m.gguf" };
+        _context.ModelPresets.Add(preset);
+        await _context.SaveChangesAsync();
+
+        var logId = await logger.LogIncomingAsync(ApiProtocol.OpenAI, "/v1/chat/completions", "{}", preset.Name);
+        await logger.LogCompletionAsync(
+            logId, server, preset,
+            new RouteResponse
+            {
+                TotalLatencyMs = 1500,
+                FirstTokenLatencyMs = 250,
+                PromptTokensProcessed = 10,
+                GeneratedTokenCount = 5,
+            },
+            200, "ok", isStreaming: true, wasQueued: true, queueWaitMs: 500);
+
+        var log = await _context.ApiRequestLogs.AsNoTracking().SingleAsync(l => l.Id == logId);
+        Assert.True(log.WasQueued);
+        Assert.Equal(500, log.QueueWaitMs);
+
+        var text = metrics.Render();
+        Assert.Contains("lr_requests_total{preset=\"model-a\",server=\"GPU-1\",protocol=\"openai\",endpoint=\"chat_completions\",outcome=\"ok\"} 1", text);
+        Assert.Contains("lr_request_duration_seconds_count{preset=\"model-a\",server=\"GPU-1\"} 1", text);
+        Assert.Contains("lr_time_to_first_token_seconds_count{preset=\"model-a\",server=\"GPU-1\"} 1", text);
+        Assert.Contains("lr_queue_wait_seconds_count{preset=\"model-a\",outcome=\"served\"} 1", text);
+        Assert.Contains("lr_queue_wait_seconds_sum{preset=\"model-a\",outcome=\"served\"} 0.5", text);
+    }
+
     public void Dispose()
     {
         _context.Dispose();

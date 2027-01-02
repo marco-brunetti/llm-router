@@ -55,4 +55,36 @@ public class NodeTelemetrySample
     /// <summary>Full <c>Gpus</c> list from the agent's status message, serialized as JSON.</summary>
     [Column(TypeName = "TEXT")]
     public string? GpusJson { get; set; }
+
+    // ── Power / clocks / throttle telemetry (all nullable; agent sensors vary) ──
+
+    /// <summary>Sum of GPU power draw in watts across GPUs; null when unavailable.</summary>
+    public double? GpuPowerWatts { get; set; }
+
+    /// <summary>Sum of enforced GPU power limits in watts; null when unavailable.</summary>
+    public double? GpuPowerLimitWatts { get; set; }
+
+    /// <summary>Maximum SM clock in MHz across GPUs; null when unavailable.</summary>
+    public double? GpuSmClockMhz { get; set; }
+
+    /// <summary>Maximum memory clock in MHz across GPUs; null when unavailable.</summary>
+    public double? GpuMemClockMhz { get; set; }
+
+    /// <summary>Sum of free GPU memory in bytes; null when unavailable.</summary>
+    public long? GpuMemoryFreeBytes { get; set; }
+
+    /// <summary>First reported GPU performance state (e.g. P8); null when unavailable.</summary>
+    [MaxLength(16)]
+    public string? GpuPstate { get; set; }
+
+    /// <summary>Comma-separated active non-idle throttle reasons (e.g. sw_power_cap).</summary>
+    [MaxLength(256)]
+    public string? GpuThrottleReasons { get; set; }
+
+    /// <summary>CPU package power in watts (RAPL on Linux, root agent); null when unavailable.</summary>
+    public double? CpuPackageWatts { get; set; }
+
+    /// <summary>Per-process GPU/RSS snapshot from the agent, serialized as JSON.</summary>
+    [Column(TypeName = "TEXT")]
+    public string? ProcessesJson { get; set; }
 }

@@ -28,6 +28,7 @@ public class LRDbContext : DbContext
     public DbSet<Models.MemoryGroup> MemoryGroups => Set<Models.MemoryGroup>();
     public DbSet<Models.RemoteAgent> RemoteAgents => Set<Models.RemoteAgent>();
     public DbSet<Models.NodeTelemetrySample> NodeTelemetrySamples => Set<Models.NodeTelemetrySample>();
+    public DbSet<Models.ServerMemoryStats> ServerMemoryStats => Set<Models.ServerMemoryStats>();
     public DbSet<Models.AgentSettings> AgentSettings => Set<Models.AgentSettings>();
     public DbSet<Models.PendingAgentClaim> PendingAgentClaims => Set<Models.PendingAgentClaim>();
     public DbSet<Models.AgentHandoffCode> AgentHandoffCodes => Set<Models.AgentHandoffCode>();
@@ -130,6 +131,20 @@ public class LRDbContext : DbContext
 
             // Retention cleanup deletes by timestamp across all nodes.
             entity.HasIndex(s => s.Timestamp);
+        });
+
+        // Latest measured per-server memory (VRAM/RSS) report from its agent.
+        modelBuilder.Entity<Models.ServerMemoryStats>(entity =>
+        {
+            entity.ToTable("ServerMemoryStats");
+            entity.HasKey(s => s.ServerInstanceId);
+
+            entity.HasOne(s => s.ServerInstance)
+                .WithMany()
+                .HasForeignKey(s => s.ServerInstanceId)
+                .OnDelete(DeleteBehavior.Cascade);
+
+            entity.HasIndex(s => s.AgentId);
         });
 
         // ServerInstance configurations

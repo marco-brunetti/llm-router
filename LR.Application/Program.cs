@@ -92,6 +92,9 @@ builder.Services.AddSingleton<ProviderRegistry>();
 // state so parallel streams on one engine are aggregated; no database access).
 builder.Services.AddSingleton<LR.Core.Interfaces.ILiveSpeedTracker, LR.Core.Services.LiveSpeedTracker>();
 
+// Bounded Prometheus counters/histograms recorded on request/queue/cold-start/admission paths.
+builder.Services.AddSingleton<LR.Core.Services.RouterMetrics>();
+
 // Core services (Scoped — need DbContext access per request)
 builder.Services.AddScoped<IServerManager, ServerManager>();
 builder.Services.AddScoped<IPresetManager, PresetManager>();
@@ -412,6 +415,14 @@ app.Use(async (context, next) =>
         context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
         await context.Response.WriteAsJsonAsync(new { error = new { message = ex.Message, type = "service_unavailable", code = "model_unavailable" } });
     }
+    catch (MemoryBudgetExceededException ex) when (!context.Response.HasStarted)
+    {
+        context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
+        await context.Response.WriteAsJsonAsync(new
+        {
+            error = new { message = ex.Message, type = "service_unavailable", code = MemoryBudgetExceededException.Code }
+        });
+    }
     catch (QueueFullException ex) when (!context.Response.HasStarted)
     {
         context.Response.StatusCode = StatusCodes.Status429TooManyRequests;
@@ -568,7 +579,15 @@ app.MapGet("/health", async (IServerManager serverManager, ModelAvailabilityServ
 
 // Minimal Prometheus text endpoint for the home-lab healthcheck. Keep it on the dashboard
 // listener; the hardening reverse proxy is expected to protect it with the UI.
-app.MapGet("/metrics", async (IServerManager serverManager, IRequestQueueService queue, LRDbContext db, ILiveSpeedTracker liveSpeed, IStatisticsService statistics) =>
+app.MapGet("/metrics", async (
+    IServerManager serverManager,
+    IRequestQueueService queue,
+    LRDbContext db,
+    ILiveSpeedTracker liveSpeed,
+    IStatisticsService statistics,
+    RouterMetrics metrics,
+    INodeTelemetryService telemetry,
+    AgentConnectionManager connections) =>
 {
     var instances = await serverManager.GetAllInstancesAsync();
     var presetCount = await db.ModelPresets.CountAsync();
@@ -648,6 +667,104 @@ app.MapGet("/metrics", async (IServerManager serverManager, IRequestQueueService
     text.AppendLine("# HELP lr_uptime_seconds Router process uptime.");
     text.AppendLine("# TYPE lr_uptime_seconds gauge");
     text.AppendLine($"lr_uptime_seconds {Environment.TickCount64 / 1000}");
+
+    // Bounded request/queue/cold-start/token counters and histograms.
+    text.Append(metrics.Render());
+
+    // Node power/thermal/RAM gauges from the latest telemetry sample per node.
+    text.AppendLine("# HELP lr_node_online Remote node online state (1 online, 0 otherwise).");
+    text.AppendLine("# TYPE lr_node_online gauge");
+    text.AppendLine("# HELP lr_node_gpu_temperature_celsius Maximum GPU temperature in °C.");
+    text.AppendLine("# TYPE lr_node_gpu_temperature_celsius gauge");
+    text.AppendLine("# HELP lr_node_gpu_power_watts GPU power draw in watts.");
+    text.AppendLine("# TYPE lr_node_gpu_power_watts gauge");
+    text.AppendLine("# HELP lr_node_gpu_power_limit_watts Enforced GPU power limit in watts.");
+    text.AppendLine("# TYPE lr_node_gpu_power_limit_watts gauge");
+    text.AppendLine("# HELP lr_node_gpu_vram_used_bytes GPU memory used in bytes.");
+    text.AppendLine("# TYPE lr_node_gpu_vram_used_bytes gauge");
+    text.AppendLine("# HELP lr_node_gpu_vram_total_bytes GPU memory total in bytes.");
+    text.AppendLine("# TYPE lr_node_gpu_vram_total_bytes gauge");
+    text.AppendLine("# HELP lr_node_gpu_vram_free_bytes GPU memory free in bytes.");
+    text.AppendLine("# TYPE lr_node_gpu_vram_free_bytes gauge");
+    text.AppendLine("# HELP lr_node_cpu_temperature_celsius CPU temperature in °C.");
+    text.AppendLine("# TYPE lr_node_cpu_temperature_celsius gauge");
+    text.AppendLine("# HELP lr_node_cpu_package_watts CPU package power in watts.");
+    text.AppendLine("# TYPE lr_node_cpu_package_watts gauge");
+    text.AppendLine("# HELP lr_node_memory_used_bytes Host memory used in bytes.");
+    text.AppendLine("# TYPE lr_node_memory_used_bytes gauge");
+    text.AppendLine("# HELP lr_node_memory_total_bytes Host memory total in bytes.");
+    text.AppendLine("# TYPE lr_node_memory_total_bytes gauge");
+    text.AppendLine("# HELP lr_node_throttle_active GPU throttle reason active (1 active, 0 inactive).");
+    text.AppendLine("# TYPE lr_node_throttle_active gauge");
+    var knownThrottleReasons = new[]
+    {
+        "sw_power_cap", "sw_thermal_slowdown", "hw_thermal_slowdown", "hw_power_brake_slowdown",
+    };
+    var remoteAgents = await db.RemoteAgents.AsNoTracking().OrderBy(a => a.Name).ToListAsync();
+    foreach (var agent in remoteAgents)
+    {
+        var node = EscapeMetricLabel(agent.Name);
+        text.AppendLine($"lr_node_online{{node=\"{node}\"}} {(connections.IsAgentOnline(agent.Id) ? 1 : 0)}");
+        var latest = await telemetry.GetLatestAsync(agent.Id);
+        if (latest is null)
+            continue;
+
+        void AppendGauge(string name, double? value)
+        {
+            if (value is { } v && double.IsFinite(v))
+                text.AppendLine($"{name}{{node=\"{node}\"}} {v.ToString("0.###", CultureInfo.InvariantCulture)}");
+        }
+
+        AppendGauge("lr_node_gpu_temperature_celsius", latest.GpuTemperatureC);
+        AppendGauge("lr_node_gpu_power_watts", latest.GpuPowerWatts);
+        AppendGauge("lr_node_gpu_power_limit_watts", latest.GpuPowerLimitWatts);
+        AppendGauge("lr_node_gpu_vram_used_bytes", latest.GpuMemoryUsedBytes);
+        AppendGauge("lr_node_gpu_vram_total_bytes", latest.GpuMemoryTotalBytes);
+        AppendGauge("lr_node_gpu_vram_free_bytes", latest.GpuMemoryFreeBytes);
+        AppendGauge("lr_node_cpu_temperature_celsius", latest.CpuTemperatureC);
+        AppendGauge("lr_node_cpu_package_watts", latest.CpuPackageWatts);
+        AppendGauge("lr_node_memory_used_bytes", latest.MemoryUsedBytes);
+        AppendGauge("lr_node_memory_total_bytes", latest.MemoryTotalBytes);
+
+        var activeReasons = latest.GpuThrottleReasons?
+            .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .ToHashSet(StringComparer.Ordinal) ?? [];
+        foreach (var reason in knownThrottleReasons)
+            text.AppendLine($"lr_node_throttle_active{{node=\"{node}\",reason=\"{reason}\"}} {(activeReasons.Contains(reason) ? 1 : 0)}");
+    }
+
+    // Measured/peak per-server VRAM and RSS reported by agents.
+    text.AppendLine("# HELP lr_server_vram_bytes Measured per-server VRAM in bytes.");
+    text.AppendLine("# TYPE lr_server_vram_bytes gauge");
+    text.AppendLine("# HELP lr_server_rss_bytes Measured per-server host RSS in bytes.");
+    text.AppendLine("# TYPE lr_server_rss_bytes gauge");
+    text.AppendLine("# HELP lr_server_vram_peak_bytes Peak measured per-server VRAM in bytes.");
+    text.AppendLine("# TYPE lr_server_vram_peak_bytes gauge");
+    text.AppendLine("# HELP lr_server_rss_peak_bytes Peak measured per-server host RSS in bytes.");
+    text.AppendLine("# TYPE lr_server_rss_peak_bytes gauge");
+    var memoryRows = await db.ServerMemoryStats.AsNoTracking()
+        .Join(db.ServerInstances.AsNoTracking(), m => m.ServerInstanceId, s => s.Id, (m, s) => new
+        {
+            s.Name,
+            m.MeasuredVramBytes,
+            m.PeakVramBytes,
+            m.MeasuredRssBytes,
+            m.PeakRssBytes,
+        })
+        .ToListAsync();
+    foreach (var row in memoryRows)
+    {
+        var server = EscapeMetricLabel(row.Name);
+        if (row.MeasuredVramBytes is { } vram)
+            text.AppendLine($"lr_server_vram_bytes{{server=\"{server}\"}} {vram}");
+        if (row.MeasuredRssBytes is { } rss)
+            text.AppendLine($"lr_server_rss_bytes{{server=\"{server}\"}} {rss}");
+        if (row.PeakVramBytes is { } peakVram)
+            text.AppendLine($"lr_server_vram_peak_bytes{{server=\"{server}\"}} {peakVram}");
+        if (row.PeakRssBytes is { } peakRss)
+            text.AppendLine($"lr_server_rss_peak_bytes{{server=\"{server}\"}} {peakRss}");
+    }
+
     return Results.Text(text.ToString(), "text/plain; version=0.0.4");
 });
 
@@ -702,6 +819,9 @@ static string EscapePrometheusLabel(string value) =>
 // Matches the protocol-compatible routing endpoints mapped in LR.Application.Pages.Api
 // (OpenAI/Claude/Responses under /v1/*, Ollama under /api/*) — everything else (Razor pages,
 // SignalR hubs, static assets, the /api/stats/* dashboard data endpoints) is "admin" traffic.
+static string EscapeMetricLabel(string value) =>
+    value.Replace("\\", "\\\\").Replace("\"", "\\\"").Replace("\n", "\\n");
+
 static bool IsRoutingApiPath(PathString path) =>
     path.StartsWithSegments("/v1") ||
     path.StartsWithSegments("/api/version") ||

@@ -121,12 +121,14 @@ public class ImagesGateway
 
         ServerInstance? server = null;
         bool wasQueued = false;
+        double? queueWaitMs = null;
         try
         {
             using var decision = await RouteDecisionResolver.ResolveAsync(
                 _routingEngine, _queue, routeRequest, cancellationToken);
             server = decision.Server;
             wasQueued = decision.Queued;
+            queueWaitMs = decision.Queued ? decision.QueueWaitMs : null;
             var provider = _serverManager.GetProvider(server.Id)
                 ?? throw new InvalidOperationException($"No backend provider registered for instance {server.Name}");
             var response = await provider.SendRawRequestAsync(GenerationsPath, body, backendCts.Token);
@@ -141,7 +143,7 @@ public class ImagesGateway
                     var (logged, count) = RedactImages(response.Payload);
                     await _requestLogger.LogBackendResponseAsync(logId, logged);
                     await _requestLogger.LogCompletionAsync(logId, server, preset, response, 200,
-                        $"Images: {count} generated in {response.TotalLatencyMs / 1000:F1}s", false, wasQueued);
+                        $"Images: {count} generated in {response.TotalLatencyMs / 1000:F1}s", false, wasQueued, queueWaitMs);
                 }
                 catch { /* Logging failure shouldn't block the response */ }
             }
@@ -170,7 +172,7 @@ public class ImagesGateway
                 ? ex.Message
                 : BackendErrorClassifier.ToClientMessage(ex);
             _logger.LogWarning(ex, "Image generation failed for model {Model}", model);
-            if (logId != Guid.Empty) { try { await _requestLogger.LogErrorAsync(logId, message, status); } catch { } }
+            if (logId != Guid.Empty) { try { await _requestLogger.LogErrorAsync(logId, message, status, wasQueued, queueWaitMs); } catch { } }
 
             return Error(status, message);
         }

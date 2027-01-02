@@ -14,12 +14,14 @@ public class StatisticsService : IStatisticsService
     private readonly LRDbContext _context;
     private readonly IStatHubPublisher _hubPublisher;
     private readonly IApiKeyUsageService _usage;
+    private readonly RouterMetrics? _metrics;
 
-    public StatisticsService(LRDbContext context, IStatHubPublisher hubPublisher, IApiKeyUsageService usage)
+    public StatisticsService(LRDbContext context, IStatHubPublisher hubPublisher, IApiKeyUsageService usage, RouterMetrics? metrics = null)
     {
         _context = context;
         _hubPublisher = hubPublisher;
         _usage = usage;
+        _metrics = metrics;
     }
 
     /// <inheritdoc />
@@ -49,6 +51,20 @@ public class StatisticsService : IStatisticsService
 
         _context.ModelStatistics.Add(stat);
         await _context.SaveChangesAsync();
+
+        // Labelled Prometheus series (best-effort; bounded labels, never payloads/keys).
+        try
+        {
+            _metrics?.RecordTokens(preset?.Name, server.Name,
+                response.PromptTokensProcessed, response.GeneratedTokenCount, response.CachedPromptTokens);
+            _metrics?.RecordRequestLatency(preset?.Name, server.Name,
+                response.TotalLatencyMs > 0 ? response.TotalLatencyMs / 1000.0 : null,
+                response.FirstTokenLatencyMs > 0 ? response.FirstTokenLatencyMs / 1000.0 : null);
+        }
+        catch
+        {
+            // Metrics must never break stats recording.
+        }
 
         await _hubPublisher.PublishAsync(stat);
 

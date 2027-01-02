@@ -126,5 +126,15 @@ public class NodeTelemetryModel : PageModel
         gpuTemperatureC = p.GpuTemperatureC,
         gpuMemoryUsedBytes = p.GpuMemoryUsedBytes,
         gpuMemoryTotalBytes = p.GpuMemoryTotalBytes,
+        gpuMemoryFreeBytes = p.GpuMemoryFreeBytes,
+        gpuPowerWatts = p.GpuPowerWatts,
+        gpuPowerLimitWatts = p.GpuPowerLimitWatts,
+        gpuSmClockMhz = p.GpuSmClockMhz,
+        gpuMemClockMhz = p.GpuMemClockMhz,
+        gpuPstate = p.GpuPstate,
+        gpuThrottleReasons = string.IsNullOrWhiteSpace(p.GpuThrottleReasons)
+            ? Array.Empty<string>()
+            : p.GpuThrottleReasons.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries),
+        cpuPackageWatts = p.CpuPackageWatts,
     };
 }

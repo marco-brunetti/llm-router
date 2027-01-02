@@ -170,8 +170,9 @@
                 <label asp-for="ViewModel.MemoryEstimateMb" class="block text-sm font-medium text-text-secondary mb-1">Memory estimate (MB)</label>
                 <input asp-for="ViewModel.MemoryEstimateMb" type="number" min="0" placeholder="Estimated automatically" class="@inpCls" />
                 <p class="text-xs text-text-secondary mt-1">
-                    Device memory this preset uses once loaded, for the server's memory-group budget. Leave empty to estimate it from the model files and KV cache.
-                    The server's edit page shows the current estimate.
+                    Legacy total memory estimate (host RAM + VRAM) used as a safety floor. Leave empty to derive separate device and host estimates from the model files,
+                    KV cache and CPU offload flags; the server's edit page shows the derived device estimate. Explicit per-part overrides
+                    (<code>DeviceMemoryEstimateMb</code>/<code>HostMemoryEstimateMb</code>) take precedence over this field.
                 </p>
                 <span asp-validation-for="ViewModel.MemoryEstimateMb" class="text-xs text-red-400"></span>
             </div>
