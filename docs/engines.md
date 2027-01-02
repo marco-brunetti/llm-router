@@ -44,6 +44,17 @@ only to matching endpoints and are excluded from chat-only listings such as Olla
 - Supports context-aware queuing (`Gateway:ContextAwareQueuing`) and embeddings
   (`/v1/embeddings`, `/api/embed`, `/api/embeddings`), image inputs, and System One decision
   models (`/v1/systemone`).
+- Realtime voice: `GET /v1/realtime` (WebSocket) reverse-proxies llama.cpp's native OpenAI
+  Realtime-style endpoint to audio/omni presets (e.g. LFM3-Omni). The gateway resolves `?model=`
+  (or `X-Model`), applies API-key scoping and normal routing/cold-start/queue/lease semantics,
+  then pumps text and binary frames both ways. Only metadata is logged (message/byte counts,
+  durations, close status — never frames). A running model with `modalities.audio` in `/props`
+  qualifies automatically; a preset can opt in/out with `EngineSettings["llamacpp.realtime"]`
+  (`true`/`false`, form field "Realtime voice") to allow cold start without a live `/props` read.
+  Session limits live in `Gateway:RealtimeMaxSessionSeconds` (default 3600),
+  `Gateway:RealtimeIdleTimeoutSeconds` (default 300) and `Gateway:RealtimeConnectTimeoutSeconds`
+  (default 30). Browser origins are restricted to same-host/loopback unless listed in
+  `Gateway:RealtimeAllowedOrigins`; native clients without an `Origin` header are allowed.
 
 ## Strata (`ServerEngine.Strata`)
 
@@ -186,9 +197,11 @@ only to matching endpoints and are excluded from chat-only listings such as Olla
 
 - [stable-diffusion.cpp](https://github.com/leejet/stable-diffusion.cpp) runs `sd-server` for
   images and video. Install folder is an unpacked release (`sd-server(.exe)`); official releases
-  cover CPU/CUDA/Vulkan/ROCm on Windows, CPU/Vulkan/ROCm on Linux, Metal on macOS; recipes cover
-  other backends (e.g. SYCL). It serves `/v1/images/generations`, plus `/sdapi/v1/*` and native
-  `/sdcpp/v1/*` job APIs.
+  cover CPU/CUDA/Vulkan/ROCm on Windows, CPU/CUDA/Vulkan/ROCm on Linux, Metal on macOS; recipes
+  cover other backends (e.g. SYCL). The Linux x64 CUDA archive
+  (`sd-…-bin-Linux-Ubuntu-<ver>-x86_64-cuda<N>.zip`) bundles its CUDA runtime and `libgomp` with
+  an `$ORIGIN` RPATH, so it needs no companion archive or local CUDA toolkit. It serves
+  `/v1/images/generations`, plus `/sdapi/v1/*` and native `/sdcpp/v1/*` job APIs.
 - Model path is the main model: a full checkpoint (`-m`, SD 1.x/2.x/SDXL) or a standalone
   diffusion model (`--diffusion-model`, Flux/SD3/Qwen-Image/Z-Image/…) paired with components.
   `EngineSettings`: `sd.modelRole` (`auto`/`checkpoint`/`diffusion`), `sd.vae`, `sd.clipL`,
@@ -196,7 +209,8 @@ only to matching endpoints and are excluded from chat-only listings such as Olla
   `sd.height`, `sd.steps`, `sd.cfgScale`, `sd.guidance`, `sd.samplingMethod`, `sd.scheduler`,
   `sd.seed`, `sd.clipSkip`, `sd.flowShift`, `sd.negativePrompt`; performance `sd.type`,
   `sd.threads`, `sd.flashAttn`, `sd.offloadToCpu`, `sd.clipOnCpu`, `sd.vaeOnCpu`, `sd.vaeTiling`,
-  `sd.mmap`, `sd.extraArgs`.
+  `sd.mmap`, `sd.eagerLoad` (default true; passes `--eager-load` so the model is loaded before
+  sd-server logs "listening on" — set `false` only for a build without the flag), `sd.extraArgs`.
 - `POST /v1/images/generations` returns OpenAI `{"created":...,"data":[{"b64_json":...}]}` (no
   `response_format: "url"`); common extras (`negative_prompt`, `seed`, `steps`, `cfg_scale`,
   `guidance`, `sampler`/`sample_method`, `scheduler`) are passed in `<sd_cpp_extra_args>` unless

@@ -105,6 +105,33 @@ public class GatewaySettings
     /// </summary>
     public int BackendTimeoutSeconds { get; set; } = 300;
 
+    // ── Realtime WebSocket (/v1/realtime) ────────────────────────────
+
+    /// <summary>
+    /// Maximum lifetime of one <c>/v1/realtime</c> WebSocket session in seconds. When reached the
+    /// proxy closes both sides cleanly. Default: 3600 (1 hour). 0 or below disables the cap.
+    /// </summary>
+    public int RealtimeMaxSessionSeconds { get; set; } = 3600;
+
+    /// <summary>
+    /// Close a <c>/v1/realtime</c> session after this many seconds without any client or backend
+    /// frame. Default: 300 (5 minutes). 0 or below disables the idle timeout.
+    /// </summary>
+    public int RealtimeIdleTimeoutSeconds { get; set; } = 300;
+
+    /// <summary>
+    /// How long the router waits for the backend's <c>/v1/realtime</c> WebSocket handshake.
+    /// Default: 30 seconds. 0 or below waits indefinitely.
+    /// </summary>
+    public int RealtimeConnectTimeoutSeconds { get; set; } = 30;
+
+    /// <summary>
+    /// Extra browser origins allowed to open <c>/v1/realtime</c> WebSockets (e.g.
+    /// <c>http://192.168.50.20:3000</c>). Same-host and loopback origins are always allowed;
+    /// requests without an <c>Origin</c> header (native clients) are not restricted.
+    /// </summary>
+    public string[] RealtimeAllowedOrigins { get; set; } = Array.Empty<string>();
+
     // ── API key authentication ───────────────────────────────────────
 
     /// <summary>

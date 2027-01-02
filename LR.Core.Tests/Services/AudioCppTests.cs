@@ -150,7 +150,13 @@ public class AudioCppTests
         Assert.Equal(AudioTaskKind.Music, AudioPresetSettings.KindOfTask("gen"));
         Assert.Equal(AudioTaskKind.Speech, AudioPresetSettings.KindOfTask("tts"));
         Assert.Equal(AudioTaskKind.Speech, AudioPresetSettings.KindOfTask("clon"));
+        Assert.Equal(AudioTaskKind.Speech, AudioPresetSettings.KindOfTask("vdes"));
         Assert.Equal(AudioTaskKind.Transcription, AudioPresetSettings.KindOfTask("asr"));
+        Assert.Equal(AudioTaskKind.Transcription, AudioPresetSettings.KindOfTask("wake"));
+        Assert.Equal(AudioTaskKind.AudioTransform, AudioPresetSettings.KindOfTask("spk"));
+        Assert.Equal(AudioTaskKind.AudioTransform, AudioPresetSettings.KindOfTask("turn"));
+        foreach (var task in new[] { "vdes", "wake", "spk", "turn" })
+            Assert.Contains(task, AudioPresetSettings.TaskValues);
         Assert.Equal(AudioTaskKind.AudioTransform, AudioPresetSettings.KindOfTask("vc"));
     }
 

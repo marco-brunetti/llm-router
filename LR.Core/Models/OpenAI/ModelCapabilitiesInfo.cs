@@ -39,6 +39,13 @@ public class ModelCapabilitiesInfo
     [JsonPropertyName("audio")]
     public bool Audio { get; set; }
 
+    /// <summary>
+    /// Whether the preset can serve a voice session on the gateway's <c>GET /v1/realtime</c>
+    /// WebSocket (llama.cpp audio models, or a llama.cpp preset that opted in explicitly).
+    /// </summary>
+    [JsonPropertyName("realtime")]
+    public bool Realtime { get; set; }
+
     /// <summary>Whether this preset is expected to support OpenAI-style tool/function calling.</summary>
     [JsonPropertyName("tool_calling")]
     public bool ToolCalling { get; set; }

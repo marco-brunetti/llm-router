@@ -77,8 +77,9 @@ public partial class StableDiffusionCppProvider : ManagedServerProviderBase, IGe
         return new ServerLaunchSpec(executablePath, args, InstallFolderPath);
     }
 
-    // sd-server loads the command-line model synchronously and only then logs
-    // "listening on: http://<ip>:<port>" — so that one line means both "loaded" and "listening".
+    // With --eager-load (StableDiffusionPresetSettings adds it by default) sd-server loads the
+    // command-line model before opening the HTTP listener, so its "listening on: ..." line means
+    // both "loaded" and "listening". Without it newer builds listen first and load on demand.
     protected override bool IsModelLoadedLine(string line) => ListeningOnRegex().IsMatch(line);
 
     protected override int? TryParseListeningPort(string line)

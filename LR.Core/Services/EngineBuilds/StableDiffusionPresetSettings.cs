@@ -47,6 +47,13 @@ public static class StableDiffusionPresetSettings
     public const string VaeOnCpu = "sd.vaeOnCpu";
     public const string VaeTiling = "sd.vaeTiling";
     public const string Mmap = "sd.mmap";
+    /// <summary>
+    /// Load the command-line model before opening the HTTP listener (<c>--eager-load</c>).
+    /// Defaults to true because sd-server otherwise logs its "listening on" line before weights
+    /// are loaded, which the provider would mistake for ready. Set to <c>false</c> only for an
+    /// older build that doesn't accept the flag.
+    /// </summary>
+    public const string EagerLoad = "sd.eagerLoad";
     public const string ExtraArgs = "sd.extraArgs";
 
     /// <summary>How <see cref="ModelPreset.ModelPath"/> is passed: decided from the other files, or forced.</summary>
@@ -137,9 +144,23 @@ public static class StableDiffusionPresetSettings
         if (Flag(s, VaeOnCpu)) args.Add("--vae-on-cpu");
         if (Flag(s, VaeTiling)) args.Add("--vae-tiling");
         if (Flag(s, Mmap)) args.Add("--mmap");
+        if (IsEagerLoadEnabled(s)) args.Add("--eager-load");
 
         if (Text(s, ExtraArgs) is { } extra) args.AddRange(SplitArgs(extra));
         return args;
+    }
+
+    /// <summary>
+    /// Whether the preset asks sd-server to load its model before listening. Unset means yes
+    /// (the provider's readiness marker assumes the model is loaded when "listening on" appears).
+    /// </summary>
+    public static bool IsEagerLoadEnabled(IReadOnlyDictionary<string, string> settings)
+    {
+        if (!settings.TryGetValue(EagerLoad, out var raw) || string.IsNullOrWhiteSpace(raw))
+            return true;
+        if (!bool.TryParse(raw.Trim(), out var value))
+            throw new InvalidOperationException($"stable-diffusion.cpp setting {EagerLoad} must be true or false, not '{raw}'.");
+        return value;
     }
 
     /// <summary>Splits a command-line fragment on whitespace, keeping double-quoted runs together.</summary>

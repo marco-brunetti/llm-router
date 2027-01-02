@@ -276,6 +276,7 @@ builder.Services.AddScoped<LR.Application.Pages.Api.EmbeddingsGateway>();
 builder.Services.AddScoped<LR.Application.Pages.Api.RerankGateway>();
 builder.Services.AddScoped<LR.Application.Pages.Api.ImagesGateway>();
 builder.Services.AddScoped<LR.Application.Pages.Api.AudioGateway>();
+builder.Services.AddScoped<LR.Application.Pages.Api.RealtimeGateway>();
 builder.Services.AddScoped<LR.Application.Pages.Api.SystemOneGateway>();
 builder.Services.AddScoped<LR.Application.Pages.Api.OpenAiHandler>();
 builder.Services.AddScoped<LR.Application.Pages.Api.ClaudeHandler>();

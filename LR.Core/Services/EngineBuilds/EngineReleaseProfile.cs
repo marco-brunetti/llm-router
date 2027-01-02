@@ -125,15 +125,16 @@ public sealed class LlamaCppReleaseProfile : EngineReleaseProfile
 }
 
 /// <summary>
-/// stable-diffusion.cpp's <c>master-&lt;n&gt;-&lt;sha&gt;</c> releases. Asset naming (as of master-999):
+/// stable-diffusion.cpp's <c>master-&lt;n&gt;-&lt;sha&gt;</c> releases. Asset naming (as of master-1352):
 /// <list type="bullet">
 /// <item>Windows: <c>sd-master-&lt;sha&gt;-bin-win-cpu-x64.zip</c> (older: <c>-win-avx2-x64</c>),
 ///   <c>-win-cuda12-x64.zip</c>, <c>-win-vulkan-x64.zip</c>, <c>-win-rocm-&lt;ver&gt;-x64.zip</c></item>
 /// <item>Linux: <c>sd-master-&lt;sha&gt;-bin-Linux-Ubuntu-24.04-x86_64.zip</c> (CPU), <c>…-x86_64-vulkan.zip</c>,
-///   <c>…-x86_64-rocm-&lt;ver&gt;.zip</c></item>
+///   <c>…-x86_64-cuda&lt;major&gt;.zip</c>, <c>…-x86_64-rocm-&lt;ver&gt;.zip</c>. The Linux CUDA archive
+///   bundles the CUDA runtime libraries (<c>libcudart</c>/<c>libcublas</c>) and <c>libgomp</c> with an
+///   <c>$ORIGIN</c> RPATH, so it needs no companion archive and runs without a local CUDA toolkit.</item>
 /// <item>macOS: <c>sd-master-&lt;sha&gt;-bin-Darwin-macOS-&lt;ver&gt;-arm64.zip</c> (CPU + Metal)</item>
 /// </list>
-/// Windows CUDA additionally needs <c>cudart-sd-bin-win-cu&lt;major&gt;-x64.zip</c>.
 /// </summary>
 public sealed class SdCppReleaseProfile : EngineReleaseProfile
 {
@@ -163,6 +164,7 @@ public sealed class SdCppReleaseProfile : EngineReleaseProfile
         ("win", "x64", BackendType.Hip) => Rx(@"^sd-.*-bin-win-rocm-[\d.]+-x64\.zip$"),
 
         ("ubuntu", "x64", BackendType.Cpu) => Rx(@"^sd-.*-bin-Linux-Ubuntu-[\d.]+-x86_64\.zip$"),
+        ("ubuntu", "x64", BackendType.Cuda) => Rx(@"^sd-.*-bin-Linux-Ubuntu-[\d.]+-x86_64-cuda[\d.]+\.zip$"),
         ("ubuntu", "x64", BackendType.Vulkan) => Rx(@"^sd-.*-bin-Linux-Ubuntu-[\d.]+-x86_64-vulkan\.zip$"),
         ("ubuntu", "x64", BackendType.Hip) => Rx(@"^sd-.*-bin-Linux-Ubuntu-[\d.]+-x86_64-rocm-[\d.]+\.zip$"),
 

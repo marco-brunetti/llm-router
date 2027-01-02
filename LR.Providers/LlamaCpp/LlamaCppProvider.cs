@@ -1,3 +1,4 @@
+using System.Net.WebSockets;
 using System.Text.RegularExpressions;
 
 using Microsoft.Extensions.DependencyInjection;
@@ -20,7 +21,7 @@ namespace LR.Providers.LlamaCpp;
 /// rate like PolyStrata does. When a build lacks that field, the Prometheus counters are read
 /// instead, but only if the preset enables <c>--metrics</c> (<see cref="ModelPreset.MetricsEndpoint"/>).
 /// </summary>
-public partial class LlamaCppProvider : ManagedServerProviderBase
+public partial class LlamaCppProvider : ManagedServerProviderBase, IRealtimeBackendProvider
 {
     public override ServerEngine Engine => ServerEngine.LlamaCpp;
 
@@ -225,6 +226,83 @@ public partial class LlamaCppProvider : ManagedServerProviderBase
     // llama.cpp's OpenAI-compatible endpoint has historically been driven by ?stream=true;
     // its Anthropic endpoint takes "stream" as a body field only (like the real Claude API).
     protected override string OpenAiStreamingEndpoint => "/v1/chat/completions?stream=true";
+
+    /// <summary>
+    /// Opens a WebSocket from the router directly to the running llama.cpp server's native
+    /// <c>/v1/realtime</c> endpoint (remote backends over LAN, local over loopback, exactly like
+    /// HTTP requests). The router's client API key is never forwarded; only the preset's own
+    /// backend <c>--api-key</c>, when configured, is sent as a bearer token.
+    /// </summary>
+    public async Task<WebSocket> ConnectRealtimeAsync(
+        ModelPreset preset,
+        string? queryString,
+        IReadOnlyList<string>? subProtocols,
+        CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrEmpty(ServerUrl))
+            throw new InvalidOperationException("The llama.cpp server is not running.");
+
+        var uri = BuildRealtimeWebSocketUri(ServerUrl, queryString);
+        var socket = new ClientWebSocket();
+        socket.Options.KeepAliveInterval = TimeSpan.FromSeconds(20);
+        socket.Options.CollectHttpResponseDetails = true;
+        if (!string.IsNullOrWhiteSpace(preset.ApiKey))
+            socket.Options.SetRequestHeader("Authorization", $"Bearer {preset.ApiKey}");
+        if (subProtocols is not null)
+        {
+            foreach (var protocol in subProtocols)
+            {
+                try
+                {
+                    socket.Options.AddSubProtocol(protocol);
+                }
+                catch (ArgumentException ex)
+                {
+                    socket.Dispose();
+                    throw new ArgumentException($"Invalid WebSocket subprotocol '{protocol}'.", nameof(subProtocols), ex);
+                }
+            }
+        }
+
+        try
+        {
+            await socket.ConnectAsync(uri, cancellationToken);
+            return socket;
+        }
+        catch (WebSocketException ex)
+        {
+            var status = socket.HttpStatusCode;
+            socket.Dispose();
+            var message = status is { } code
+                ? $"llama.cpp realtime WebSocket handshake failed with HTTP {(int)code}."
+                : $"llama.cpp realtime WebSocket handshake failed: {ex.Message}";
+            throw new HttpRequestException(message, ex, status);
+        }
+        catch
+        {
+            socket.Dispose();
+            throw;
+        }
+    }
+
+    /// <summary>
+    /// Converts the backend's HTTP base URL into the <c>ws(s)://host:port/v1/realtime</c> URI,
+    /// carrying the query through unchanged (with an optional leading <c>?</c>).
+    /// </summary>
+    public static Uri BuildRealtimeWebSocketUri(string serverUrl, string? queryString)
+    {
+        if (!Uri.TryCreate(serverUrl, UriKind.Absolute, out var baseUri)
+            || (baseUri.Scheme != Uri.UriSchemeHttp && baseUri.Scheme != Uri.UriSchemeHttps))
+            throw new ArgumentException($"Invalid server URL '{serverUrl}'.", nameof(serverUrl));
+
+        var builder = new UriBuilder(baseUri)
+        {
+            Scheme = baseUri.Scheme == Uri.UriSchemeHttps ? "wss" : "ws",
+            Path = "/v1/realtime",
+            Query = queryString?.TrimStart('?') ?? string.Empty,
+        };
+        return builder.Uri;
+    }
 
     [GeneratedRegex(@"\w+:\s+listening\s+on\s+https?://[^\s]*:(\d+)")]
     private static partial Regex ListeningOnRegex();

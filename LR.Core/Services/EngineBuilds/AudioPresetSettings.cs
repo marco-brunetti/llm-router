@@ -35,7 +35,8 @@ public static partial class AudioPresetSettings
 
     public static readonly IReadOnlyList<string> TaskValues =
     [
-        "gen", "tts", "clon", "vc", "svc", "s2s", "asr", "align", "diar", "sep", "cls", "vad", "midi", "svs",
+        "gen", "tts", "clon", "vdes", "vc", "svc", "s2s", "asr", "align", "diar", "sep", "cls", "vad",
+        "midi", "wake", "spk", "turn", "svs",
     ];
 
     public static readonly IReadOnlyList<string> ModeValues = ["offline", "streaming"];
@@ -202,9 +203,9 @@ public static partial class AudioPresetSettings
     /// <summary>The task's normalized playback/view kind used by the Playground.</summary>
     public static AudioTaskKind KindOfTask(string? task) => task?.ToLowerInvariant() switch
     {
-        "tts" or "clon" => AudioTaskKind.Speech,
+        "tts" or "clon" or "vdes" => AudioTaskKind.Speech,
         "gen" => AudioTaskKind.Music,
-        "asr" or "align" or "diar" => AudioTaskKind.Transcription,
+        "asr" or "align" or "diar" or "wake" => AudioTaskKind.Transcription,
         null or "" => AudioTaskKind.Task,
         _ => AudioTaskKind.AudioTransform,
     };

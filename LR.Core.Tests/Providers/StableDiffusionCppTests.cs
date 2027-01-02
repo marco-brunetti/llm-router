@@ -23,7 +23,7 @@ public class StableDiffusionCppTests
     {
         var args = StableDiffusionPresetSettings.ServerArgs(Preset(@"C:\m\sdxl.safetensors"));
 
-        Assert.Equal(["-m", @"C:\m\sdxl.safetensors"], args);
+        Assert.Equal(["-m", @"C:\m\sdxl.safetensors", "--eager-load"], args);
     }
 
     [Fact]
@@ -35,7 +35,7 @@ public class StableDiffusionCppTests
             (StableDiffusionPresetSettings.T5xxl, "t5xxl.gguf")));
 
         Assert.Equal(
-            ["--diffusion-model", "flux.gguf", "--vae", "ae.safetensors", "--clip_l", "clip_l.safetensors", "--t5xxl", "t5xxl.gguf"],
+            ["--diffusion-model", "flux.gguf", "--vae", "ae.safetensors", "--clip_l", "clip_l.safetensors", "--t5xxl", "t5xxl.gguf", "--eager-load"],
             args);
     }
 
@@ -63,6 +63,7 @@ public class StableDiffusionCppTests
             (StableDiffusionPresetSettings.FlashAttention, "ON"),
             (StableDiffusionPresetSettings.OffloadToCpu, "true"),
             (StableDiffusionPresetSettings.VaeTiling, "false"),
+            (StableDiffusionPresetSettings.EagerLoad, "false"),
             (StableDiffusionPresetSettings.ExtraArgs, "--max-vram 10 --backend \"te=cpu\"")));
 
         Assert.Equal(
@@ -70,6 +71,22 @@ public class StableDiffusionCppTests
             "-m", "m.gguf", "-W", "1024", "-H", "768", "--steps", "8", "--cfg-scale", "1.5", "--sampling-method", "euler",
             "-s", "-1", "-n", "blurry, bad", "--flash-attn", "on", "--offload-to-cpu", "--max-vram", "10", "--backend", "te=cpu",
         ], args);
+    }
+
+    [Fact]
+    public void ServerArgs_EagerLoadDefaultsOn_AndCanBeDisabled()
+    {
+        Assert.Contains("--eager-load", StableDiffusionPresetSettings.ServerArgs(Preset("m.gguf")));
+
+        var off = StableDiffusionPresetSettings.ServerArgs(Preset("m.gguf", (StableDiffusionPresetSettings.EagerLoad, "false")));
+        Assert.DoesNotContain("--eager-load", off);
+    }
+
+    [Fact]
+    public void ServerArgs_InvalidEagerLoad_Throws()
+    {
+        Assert.Throws<InvalidOperationException>(() =>
+            StableDiffusionPresetSettings.ServerArgs(Preset("m.gguf", (StableDiffusionPresetSettings.EagerLoad, "sometimes"))));
     }
 
     [Theory]
@@ -110,6 +127,7 @@ public class StableDiffusionCppTests
     {
         "cudart-sd-bin-win-cu12-x64.zip",
         "sd-master-e0ed724-bin-Darwin-macOS-26.6.2-arm64.zip",
+        "sd-master-400a530-bin-Linux-Ubuntu-24.04-x86_64-cuda12.zip",
         "sd-master-e0ed724-bin-Linux-Ubuntu-24.04-x86_64-rocm-10.1.0.zip",
         "sd-master-e0ed724-bin-Linux-Ubuntu-24.04-x86_64-vulkan.zip",
         "sd-master-e0ed724-bin-Linux-Ubuntu-24.04-x86_64.zip",
@@ -124,6 +142,7 @@ public class StableDiffusionCppTests
     [InlineData(BackendType.Vulkan, "win", "x64", "sd-master-e0ed724-bin-win-vulkan-x64.zip")]
     [InlineData(BackendType.Hip, "win", "x64", "sd-master-e0ed724-bin-win-rocm-10.1.0-x64.zip")]
     [InlineData(BackendType.Cpu, "ubuntu", "x64", "sd-master-e0ed724-bin-Linux-Ubuntu-24.04-x86_64.zip")]
+    [InlineData(BackendType.Cuda, "ubuntu", "x64", "sd-master-400a530-bin-Linux-Ubuntu-24.04-x86_64-cuda12.zip")]
     [InlineData(BackendType.Vulkan, "ubuntu", "x64", "sd-master-e0ed724-bin-Linux-Ubuntu-24.04-x86_64-vulkan.zip")]
     [InlineData(BackendType.Hip, "ubuntu", "x64", "sd-master-e0ed724-bin-Linux-Ubuntu-24.04-x86_64-rocm-10.1.0.zip")]
     [InlineData(BackendType.Metal, "macos", "arm64", "sd-master-e0ed724-bin-Darwin-macOS-26.6.2-arm64.zip")]
@@ -143,12 +162,20 @@ public class StableDiffusionCppTests
     }
 
     [Fact]
+    public void ReleaseProfile_LinuxCuda_BundlesItsRuntime_NoCompanion()
+    {
+        var picked = SdCppReleaseProfile.Instance.Resolve(Assets, BackendType.Cuda, "ubuntu", "x64");
+
+        Assert.Equal(["sd-master-400a530-bin-Linux-Ubuntu-24.04-x86_64-cuda12.zip"], picked.Select(a => a.Name));
+    }
+
+    [Fact]
     public void ReleaseProfile_UnpublishedTargets_AreUnavailable()
     {
-        Assert.False(SdCppReleaseProfile.Instance.IsAvailable(Assets, BackendType.Cuda, "ubuntu", "x64"));
+        Assert.False(SdCppReleaseProfile.Instance.IsAvailable(Assets, BackendType.Sycl, "ubuntu", "x64"));
         Assert.False(SdCppReleaseProfile.Instance.IsAvailable(Assets, BackendType.Sycl, "win", "x64"));
         Assert.False(SdCppReleaseProfile.Instance.IsAvailable(Assets, BackendType.Cpu, "win", "arm64"));
-        Assert.Throws<InvalidOperationException>(() => SdCppReleaseProfile.Instance.Resolve(Assets, BackendType.Cuda, "ubuntu", "x64"));
+        Assert.Throws<InvalidOperationException>(() => SdCppReleaseProfile.Instance.Resolve(Assets, BackendType.Sycl, "win", "x64"));
     }
 
     [Theory]

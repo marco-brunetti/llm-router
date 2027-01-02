@@ -14,6 +14,7 @@ public static class OpenAiEndpoints
     /// - POST /v1/embeddings
     /// - POST /v1/rerank
     /// - POST /v1/images/generations
+    /// - GET  /v1/realtime (WebSocket)
     /// - POST /v1/systemone (decision models)
     /// - GET  /v1/models[?task=...]
     /// - GET  /v1/models/capabilities
@@ -104,6 +105,12 @@ public static class OpenAiEndpoints
                 HttpRequest httpRequest,
                 CancellationToken ct) =>
                 await audio.HandleVoicesAsync(httpRequest, ct));
+
+        group.MapGet(RealtimeGateway.Path, (
+                RealtimeGateway realtime,
+                HttpContext http,
+                CancellationToken ct) =>
+            realtime.HandleAsync(http, ct));
 
         group.MapGet("/v1/models", async (
                 OpenAiHandler handler,

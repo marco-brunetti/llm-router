@@ -165,6 +165,7 @@ public class OpenAiHandler
             // MmprojAuto alone doesn't guarantee one exists for the model.
             Vision = modality != EngineModality.Image && (props?.Vision ?? (!string.IsNullOrEmpty(preset.Mmproj) || !string.IsNullOrEmpty(preset.MmprojUrl))),
             Audio = modality == EngineModality.Audio || (props?.Audio ?? false),
+            Realtime = isText && instance is not null && RealtimeCapability.CanServe(preset, instance, props),
             // Tool calling relies on llama.cpp's jinja template rendering; only an explicit
             // Jinja=false rules it out, since null means "use llama.cpp's default".
             ToolCalling = isChat && preset.Jinja != false,

@@ -1458,6 +1458,15 @@
                     }
                 </div>
                 <div>
+                    <label for="sd-eager-load" class="block text-sm font-medium text-text-secondary mb-1">Model loading</label>
+                    <select id="sd-eager-load" name="ViewModel.EngineSettings[@StableDiffusionPresetSettings.EagerLoad]" class="@selCls">
+                        <option value="">Load before listening (default)</option>
+                        <option value="true" selected="@(Sd(StableDiffusionPresetSettings.EagerLoad) == "true")">On — pass --eager-load</option>
+                        <option value="false" selected="@(Sd(StableDiffusionPresetSettings.EagerLoad) == "false")">Off — load on first request</option>
+                    </select>
+                    <p class="text-xs text-text-secondary mt-1">Keeps the server not ready until the model is loaded. Turn off only for an older sd-server build that doesn't accept <span class="font-mono">--eager-load</span>.</p>
+                </div>
+                <div>
                     <label for="sd-extra" class="block text-sm font-medium text-text-secondary mb-1">Extra arguments</label>
                     <input id="sd-extra" name="ViewModel.EngineSettings[@StableDiffusionPresetSettings.ExtraArgs]" value="@Sd(StableDiffusionPresetSettings.ExtraArgs)"
                            placeholder="--backend te=cpu --max-vram 10" class="@inpCls font-mono text-sm" />
@@ -2381,6 +2390,21 @@
                             <option value="False">disabled</option>
                         </select>
                     </div>
+                </div>
+                <div>
+                    <label for="llamacpp-realtime" class="block text-sm font-medium text-text-secondary mb-1">Realtime voice (<span class="font-mono">GET /v1/realtime</span>)</label>
+                    @{
+                        var realtimeSetting = Model.ViewModel.EngineSettings.GetValueOrDefault(LR.Core.Services.RealtimeCapability.PresetSetting) ?? "";
+                    }
+                    <select id="llamacpp-realtime" name="ViewModel.EngineSettings[@LR.Core.Services.RealtimeCapability.PresetSetting]" class="@selCls">
+                        <option value="">Auto — detect from the loaded model's audio modality</option>
+                        <option value="true" selected="@(realtimeSetting == "true")">Enabled — serve OpenAI Realtime WebSocket sessions (also allows cold start)</option>
+                        <option value="false" selected="@(realtimeSetting == "false")">Disabled</option>
+                    </select>
+                    <p class="text-xs text-text-secondary mt-1">
+                        llama.cpp only. Enable for an audio/omni model (e.g. LFM3-Omni) so the gateway can cold-start it for
+                        <span class="font-mono">ws://&lt;router&gt;:&lt;routing-port&gt;/v1/realtime?model=&lt;preset&gt;</span>.
+                    </p>
                 </div>
                 <h3 class="text-sm font-semibold text-text-secondary mt-2">Video</h3>
                 <div class="grid grid-cols-3 gap-4">

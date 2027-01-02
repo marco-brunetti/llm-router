@@ -10,7 +10,7 @@ paths return 404 on the admin port and admin paths return 404 on the routing por
 allowed on both).
 
 `Gateway:EnabledProtocols` selects `OpenAI`, `Claude`, `Ollama` (empty enables all three; OpenAI
-also maps the Responses API, images, audio and `/v1/systemone`).
+also maps the Responses API, images, audio, realtime voice and `/v1/systemone`).
 
 ## Protocol routes
 
@@ -21,11 +21,40 @@ also maps the Responses API, images, audio and `/v1/systemone`).
 | POST | `/v1/chat/completions` | Streaming/non-streaming chat and vision; OpenAI `tools`/`tool_calls` (`function` tools only) |
 | POST | `/v1/embeddings` | Embedding presets |
 | POST | `/v1/images/generations` | stable-diffusion.cpp image presets; base64 `b64_json` response |
+| GET | `/v1/realtime?model=<preset>` | WebSocket proxy to a llama.cpp audio/omni preset's native `/v1/realtime` (see below) |
 | GET | `/v1/models` | Enabled, available presets by name (preferred replica per preset name; filtered by API-key model access) |
-| GET | `/v1/models/capabilities` | Per-preset context/budget, modality, tool/vision/reasoning support, loaded/load state (includes audio/image modalities; excludes decision-only text models) |
+| GET | `/v1/models/capabilities` | Per-preset context/budget, modality, tool/vision/reasoning/realtime support, loaded/load state (includes audio/image modalities; excludes decision-only text models) |
 | POST | `/v1/systemone` | TypeSafe/Jev decision API (non-streaming; decision models) |
 
 `/v1/completions` is **not mapped** (404).
+
+### Realtime voice (llama.cpp WebSocket)
+
+`GET /v1/realtime` upgrades to a WebSocket and reverse-proxies llama.cpp's native
+`/v1/realtime` endpoint (OpenAI Realtime-style events) for a llama.cpp audio/omni preset (for
+example LFM3-Omni). The client names the model with `?model=<preset>` (or the `X-Model` header)
+and uses the same `Authorization: Bearer` / `x-api-key` auth as other routes. The gateway
+resolves and scopes the preset, routes/cold-starts/queues it like any request, and holds its
+concurrency slot for the whole session. Rejections before the upgrade are standard HTTP JSON
+errors (400 missing/unsupported model, 401/403 auth/origin, 404 unknown model, 429 queue full,
+503 unavailable, 504 queue/connect timeout); the backend WebSocket is opened before the client is
+upgraded.
+
+- A llama.cpp preset qualifies when its loaded server reports `modalities.audio` in `/props`, or
+  when it opts in with `EngineSettings["llamacpp.realtime"] = "true"` (the preset form's
+  "Realtime voice" select; `false` disables). The opt-in permits cold start when no live `/props`
+  is available.
+- Text and binary frames (including fragments) are forwarded in both directions, unchanged.
+  Messages over 16 MiB, sessions idle for `Gateway:RealtimeIdleTimeoutSeconds` (default 300), or
+  sessions longer than `Gateway:RealtimeMaxSessionSeconds` (default 3600) are closed cleanly.
+- Client disconnects cancel the backend socket and release the slot. Only metadata is logged:
+  model, server, message/binary counts, byte counts, duration and close state — never audio,
+  transcripts or frame payloads.
+- Browser `Origin` headers are accepted for loopback and same-host origins plus
+  `Gateway:RealtimeAllowedOrigins`; other origins get 403. Native clients that send no `Origin`
+  header are allowed. The router's API key is never forwarded; a preset's own backend
+  `--api-key` (if configured) is sent as a bearer token to llama.cpp. Backends are reached
+  directly over the LAN/loopback WebSocket, same trust boundary as the plain HTTP backend APIs.
 
 ### OpenAI Responses API
 

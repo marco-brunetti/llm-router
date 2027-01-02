@@ -120,7 +120,7 @@ authentication, health and metrics are in [`docs/api.md`](docs/api.md); highligh
 
 | Protocol | Endpoints |
 |---|---|
-| OpenAI | `POST /v1/chat/completions`, `POST /v1/embeddings`, `POST /v1/images/generations`, `GET /v1/models`, `GET /v1/models/capabilities` |
+| OpenAI | `POST /v1/chat/completions`, `POST /v1/embeddings`, `POST /v1/images/generations`, `GET /v1/realtime` (WebSocket), `GET /v1/models`, `GET /v1/models/capabilities` |
 | OpenAI Responses | `POST /v1/responses`, `GET /v1/responses/{id}`, `DELETE /v1/responses/{id}`, `POST /v1/responses/{id}/cancel` |
 | Anthropic | `POST /v1/messages` |
 | System One | `POST /v1/systemone` (decision models, non-streaming) |
