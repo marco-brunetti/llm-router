@@ -229,13 +229,13 @@ public class RerankGatewayTests : IDisposable
         public Task<Guid> LogIncomingAsync(ApiProtocol protocol, string endpointPath, string incomingPayload, string? modelName) => Task.FromResult(Guid.NewGuid());
         public Task LogTranslatedPayloadAsync(Guid logId, string translatedPayload) => Task.CompletedTask;
         public Task LogBackendResponseAsync(Guid logId, string? backendPayload) => Task.CompletedTask;
-        public Task LogCompletionAsync(Guid logId, ServerInstance? server, ModelPreset? preset, RouteResponse? routeResponse, int statusCode, string? outgoingSummary, bool isStreaming, bool wasQueued)
+        public Task LogCompletionAsync(Guid logId, ServerInstance? server, ModelPreset? preset, RouteResponse? routeResponse, int statusCode, string? outgoingSummary, bool isStreaming, bool wasQueued, double? queueWaitMs = null)
         {
             LastSummary = outgoingSummary;
             return Task.CompletedTask;
         }
         public Task LogResponseIdAsync(Guid logId, string responseId) => Task.CompletedTask;
-        public Task LogErrorAsync(Guid logId, string errorMessage, int? statusCode = null) => Task.CompletedTask;
+        public Task LogErrorAsync(Guid logId, string errorMessage, int? statusCode = null, bool wasQueued = false, double? queueWaitMs = null) => Task.CompletedTask;
         public Task<(List<ApiRequestLog> Logs, long TotalCount)> GetRecentLogsAsync(int count, ApiProtocol? protocolFilter = null, DateTimeOffset? from = null) => throw new NotImplementedException();
         public Task<ApiRequestLog?> GetByIdAsync(Guid id) => throw new NotImplementedException();
         public Task<long> DeleteOlderThanAsync(DateTimeOffset cutoff) => throw new NotImplementedException();
