@@ -1099,6 +1099,7 @@
         $('pgSummary').classList.toggle('hidden', m !== 'chat');
         $('pgAudioPanel').classList.toggle('hidden', m === 'chat' || m === 'image');
         $('pgImagePanel').classList.toggle('hidden', m !== 'image');
+        $('pgImageSettings')?.classList.toggle('hidden', m !== 'image');
         $('pgChatSettings').classList.toggle('hidden', m !== 'chat');
         $('pgModeSettings').classList.toggle('hidden', m === 'chat');
         $('pgModeSession').classList.toggle('hidden', m === 'chat' || !state.selected || modeOfPreset(state.selected) === 'chat');
@@ -2896,8 +2897,10 @@
         $('pgImageRerun')?.addEventListener('click', () => { if (state.lastImage) runImage(state.lastImage); });
         $('pgImageRandomSeed')?.addEventListener('click', () => { const el = $('pgImageSeed'); if (el) el.value = '-1'; saveDraftFor(state.selected); });
         $('pgImageKind')?.addEventListener('change', () => { syncImageKind(); saveDraftFor(state.selected); updateImagePanel(); });
-        $('pgImagePanel')?.addEventListener('input', () => { if (!state.imageBusy) saveDraftFor(state.selected); });
-        $('pgImagePanel')?.addEventListener('change', () => { if (!state.imageBusy) saveDraftFor(state.selected); });
+        for (const panelId of ['pgImagePanel', 'pgImageSettings']) {
+            $(panelId)?.addEventListener('input', () => { if (!state.imageBusy) saveDraftFor(state.selected); });
+            $(panelId)?.addEventListener('change', () => { if (!state.imageBusy) saveDraftFor(state.selected); });
+        }
         window.addEventListener('pagehide', () => {
             if (!document.body.contains(transcript)) return;
             persistCurrentConversation();

@@ -282,50 +282,17 @@
             </div>
         </form>
 
-        <!-- Image / video composer -->
-        <form id="pgImagePanel" hx-boost="false" novalidate class="hidden p-4 border-t border-gray-700/30 flex flex-col gap-3 max-h-[56vh] min-h-0">
-            <div class="space-y-3 overflow-y-auto pr-1 min-h-0">
-            <div id="pgImageCapabilityHint" class="text-xs text-text-secondary"></div>
+        <!-- Image / video composer: prompt only, generation settings live in the sidebar -->
+        <form id="pgImagePanel" hx-boost="false" novalidate class="hidden p-3 border-t border-gray-700/30 flex flex-col gap-2">
             <div>
                 <label for="pgImagePrompt" class="@labelClass">Prompt</label>
-                <textarea id="pgImagePrompt" rows="3" class="w-full bg-cyber-surface text-text-primary border border-gray-600 rounded-lg px-3 py-2 text-sm" placeholder="Describe the image or video…"></textarea>
+                <textarea id="pgImagePrompt" rows="2" class="w-full bg-cyber-surface text-text-primary border border-gray-600 rounded-lg px-3 py-2 text-sm resize-y max-h-40" placeholder="Describe the image or video…"></textarea>
             </div>
             <div>
                 <label for="pgImageNegative" class="@labelClass">Negative prompt</label>
                 <input id="pgImageNegative" class="w-full bg-cyber-surface text-text-primary border border-gray-600 rounded-lg px-3 py-1.5 text-sm" />
             </div>
-            <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                <div><label for="pgImageWidth" class="@labelClass">Width</label><input id="pgImageWidth" type="number" min="64" max="16384" step="8" class="w-full bg-cyber-surface text-text-primary border border-gray-600 rounded-lg px-3 py-1.5 text-sm" /></div>
-                <div><label for="pgImageHeight" class="@labelClass">Height</label><input id="pgImageHeight" type="number" min="64" max="16384" step="8" class="w-full bg-cyber-surface text-text-primary border border-gray-600 rounded-lg px-3 py-1.5 text-sm" /></div>
-                <div><label for="pgImageSteps" class="@labelClass">Steps</label><input id="pgImageSteps" type="number" min="1" max="1000" class="w-full bg-cyber-surface text-text-primary border border-gray-600 rounded-lg px-3 py-1.5 text-sm" /></div>
-                <div><label for="pgImageCfg" class="@labelClass">Guidance (txt_cfg)</label><input id="pgImageCfg" type="number" step="0.1" class="w-full bg-cyber-surface text-text-primary border border-gray-600 rounded-lg px-3 py-1.5 text-sm" /></div>
-                <div><label for="pgImageSampler" class="@labelClass">Sampler</label><input id="pgImageSampler" list="pgImageSamplers" class="w-full bg-cyber-surface text-text-primary border border-gray-600 rounded-lg px-3 py-1.5 text-sm" /><datalist id="pgImageSamplers"></datalist></div>
-                <div><label for="pgImageScheduler" class="@labelClass">Scheduler</label><input id="pgImageScheduler" list="pgImageSchedulers" class="w-full bg-cyber-surface text-text-primary border border-gray-600 rounded-lg px-3 py-1.5 text-sm" /><datalist id="pgImageSchedulers"></datalist></div>
-                <div><label for="pgImageSeed" class="@labelClass">Seed</label><div class="flex gap-1.5"><input id="pgImageSeed" type="number" step="1" class="w-full bg-cyber-surface text-text-primary border border-gray-600 rounded-lg px-3 py-1.5 text-sm" /><button type="button" id="pgImageRandomSeed" class="@ghostBtn !px-2" title="Random seed (-1)">🎲</button></div></div>
-                <div><label for="pgImageKind" class="@labelClass">Kind</label><select id="pgImageKind" class="w-full bg-cyber-surface text-text-primary border border-gray-600 rounded-lg px-3 py-1.5 text-sm"><option value="image">Image</option><option value="video">Video</option></select></div>
-                <div id="pgImageBatchWrap"><label for="pgImageBatch" class="@labelClass">Images</label><input id="pgImageBatch" type="number" min="1" max="8" value="1" class="w-full bg-cyber-surface text-text-primary border border-gray-600 rounded-lg px-3 py-1.5 text-sm" /></div>
-                <div id="pgImageFramesWrap" class="hidden"><label for="pgImageFrames" class="@labelClass">Video frames</label><input id="pgImageFrames" type="number" min="1" max="512" class="w-full bg-cyber-surface text-text-primary border border-gray-600 rounded-lg px-3 py-1.5 text-sm" /></div>
-                <div id="pgImageFpsWrap" class="hidden"><label for="pgImageFps" class="@labelClass">FPS</label><input id="pgImageFps" type="number" min="1" max="120" class="w-full bg-cyber-surface text-text-primary border border-gray-600 rounded-lg px-3 py-1.5 text-sm" /></div>
-            </div>
-            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                    <label for="pgImageInit" class="@labelClass">Init image / first frame (optional)</label>
-                    <input id="pgImageInit" type="file" accept="image/*" class="block w-full text-xs text-text-secondary file:mr-3 file:px-3 file:py-1.5 file:rounded-lg file:border-0 file:tint-cyan file:text-neon-cyan" />
-                    <p id="pgImageInitPreview" class="mt-2"></p>
-                </div>
-                <div id="pgImageEndWrap" class="hidden">
-                    <label for="pgImageEnd" class="@labelClass">End frame (optional, video)</label>
-                    <input id="pgImageEnd" type="file" accept="image/*" class="block w-full text-xs text-text-secondary file:mr-3 file:px-3 file:py-1.5 file:rounded-lg file:border-0 file:tint-cyan file:text-neon-cyan" />
-                    <p id="pgImageEndPreview" class="mt-2"></p>
-                </div>
-            </div>
-            <details class="text-xs">
-                <summary class="cursor-pointer text-text-secondary hover:text-neon-cyan">Advanced request JSON</summary>
-                <textarea id="pgImageAdvanced" rows="3" class="mt-2 w-full bg-cyber-surface text-text-primary border border-gray-600 rounded-lg px-3 py-2 font-mono text-xs" placeholder='{"sample_params": {"eta": 1.0}}'></textarea>
-                <p class="text-[11px] text-text-secondary mt-1">Merged into the native sd.cpp request object.</p>
-            </details>
-            </div>
-            <div class="flex flex-wrap items-center gap-2 pt-2 border-t border-gray-700/30">
+            <div class="flex flex-wrap items-center gap-2">
                 <button type="submit" id="pgImageRun" class="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg text-sm font-medium tint-cyan-20 text-neon-cyan border border-neon-cyan hover:tint-cyan-30 transition-colors disabled:opacity-40 disabled:cursor-not-allowed">Generate</button>
                 <button type="button" id="pgImageStop" class="hidden px-4 py-1.5 rounded-lg text-sm font-medium text-neon-red border border-neon-red">Stop</button>
                 <button type="button" id="pgImageRerun" class="@ghostBtn" disabled title="Re-run the last generation">Re-run</button>
@@ -337,6 +304,41 @@
 
     <!-- Settings column -->
     <aside class="w-full lg:w-80 shrink-0 flex flex-col gap-4 lg:overflow-y-auto" aria-label="Playground settings">
+        <div id="pgImageSettings" class="hidden bg-cyber-card rounded-xl border border-gray-700/30 p-4 space-y-3">
+            <div>
+                <h2 class="text-sm font-semibold text-neon-cyan uppercase tracking-wider">Generation settings</h2>
+                <p id="pgImageCapabilityHint" class="text-[11px] text-text-secondary mt-1 leading-snug"></p>
+            </div>
+            <div class="grid grid-cols-2 gap-2">
+                <div><label for="pgImageWidth" class="block text-[11px] font-medium text-text-secondary mb-1">Width</label><input id="pgImageWidth" type="number" min="64" max="16384" step="8" class="w-full bg-cyber-surface text-text-primary border border-gray-600 rounded-lg px-2 py-1 text-sm" /></div>
+                <div><label for="pgImageHeight" class="block text-[11px] font-medium text-text-secondary mb-1">Height</label><input id="pgImageHeight" type="number" min="64" max="16384" step="8" class="w-full bg-cyber-surface text-text-primary border border-gray-600 rounded-lg px-2 py-1 text-sm" /></div>
+                <div><label for="pgImageSteps" class="block text-[11px] font-medium text-text-secondary mb-1">Steps</label><input id="pgImageSteps" type="number" min="1" max="1000" class="w-full bg-cyber-surface text-text-primary border border-gray-600 rounded-lg px-2 py-1 text-sm" /></div>
+                <div><label for="pgImageCfg" class="block text-[11px] font-medium text-text-secondary mb-1">Guidance (txt_cfg)</label><input id="pgImageCfg" type="number" step="0.1" class="w-full bg-cyber-surface text-text-primary border border-gray-600 rounded-lg px-2 py-1 text-sm" /></div>
+                <div><label for="pgImageSampler" class="block text-[11px] font-medium text-text-secondary mb-1">Sampler</label><input id="pgImageSampler" list="pgImageSamplers" class="w-full bg-cyber-surface text-text-primary border border-gray-600 rounded-lg px-2 py-1 text-sm" /><datalist id="pgImageSamplers"></datalist></div>
+                <div><label for="pgImageScheduler" class="block text-[11px] font-medium text-text-secondary mb-1">Scheduler</label><input id="pgImageScheduler" list="pgImageSchedulers" class="w-full bg-cyber-surface text-text-primary border border-gray-600 rounded-lg px-2 py-1 text-sm" /><datalist id="pgImageSchedulers"></datalist></div>
+                <div class="col-span-2"><label for="pgImageSeed" class="block text-[11px] font-medium text-text-secondary mb-1">Seed</label><div class="flex gap-1.5"><input id="pgImageSeed" type="number" step="1" class="w-full bg-cyber-surface text-text-primary border border-gray-600 rounded-lg px-2 py-1 text-sm" /><button type="button" id="pgImageRandomSeed" class="@ghostBtn !px-2" title="Random seed (-1)">🎲</button></div></div>
+                <div><label for="pgImageKind" class="block text-[11px] font-medium text-text-secondary mb-1">Kind</label><select id="pgImageKind" class="w-full bg-cyber-surface text-text-primary border border-gray-600 rounded-lg px-2 py-1 text-sm"><option value="image">Image</option><option value="video">Video</option></select></div>
+                <div id="pgImageBatchWrap"><label for="pgImageBatch" class="block text-[11px] font-medium text-text-secondary mb-1">Images</label><input id="pgImageBatch" type="number" min="1" max="8" value="1" class="w-full bg-cyber-surface text-text-primary border border-gray-600 rounded-lg px-2 py-1 text-sm" /></div>
+                <div id="pgImageFramesWrap" class="hidden"><label for="pgImageFrames" class="block text-[11px] font-medium text-text-secondary mb-1">Video frames</label><input id="pgImageFrames" type="number" min="1" max="512" class="w-full bg-cyber-surface text-text-primary border border-gray-600 rounded-lg px-2 py-1 text-sm" /></div>
+                <div id="pgImageFpsWrap" class="hidden"><label for="pgImageFps" class="block text-[11px] font-medium text-text-secondary mb-1">FPS</label><input id="pgImageFps" type="number" min="1" max="120" class="w-full bg-cyber-surface text-text-primary border border-gray-600 rounded-lg px-2 py-1 text-sm" /></div>
+            </div>
+            <div>
+                <label for="pgImageInit" class="block text-[11px] font-medium text-text-secondary mb-1">Init image / first frame (optional)</label>
+                <input id="pgImageInit" type="file" accept="image/*" class="block w-full text-xs text-text-secondary file:mr-2 file:px-2 file:py-1.5 file:rounded-lg file:border-0 file:tint-cyan file:text-neon-cyan" />
+                <p id="pgImageInitPreview" class="mt-2"></p>
+            </div>
+            <div id="pgImageEndWrap" class="hidden">
+                <label for="pgImageEnd" class="block text-[11px] font-medium text-text-secondary mb-1">End frame (optional, video)</label>
+                <input id="pgImageEnd" type="file" accept="image/*" class="block w-full text-xs text-text-secondary file:mr-2 file:px-2 file:py-1.5 file:rounded-lg file:border-0 file:tint-cyan file:text-neon-cyan" />
+                <p id="pgImageEndPreview" class="mt-2"></p>
+            </div>
+            <details class="text-xs">
+                <summary class="cursor-pointer text-text-secondary hover:text-neon-cyan">Advanced request JSON</summary>
+                <textarea id="pgImageAdvanced" rows="3" class="mt-2 w-full bg-cyber-surface text-text-primary border border-gray-600 rounded-lg px-2 py-2 font-mono text-xs" placeholder='{"sample_params": {"eta": 1.0}}'></textarea>
+                <p class="text-[11px] text-text-secondary mt-1">Merged into the native generation request.</p>
+            </details>
+        </div>
+
         <div class="bg-cyber-card rounded-xl border border-gray-700/30 p-4 space-y-3">
             <h2 class="text-sm font-semibold text-neon-cyan uppercase tracking-wider">Benchmark</h2>
             <label class="flex items-center justify-between gap-2 text-sm text-text-primary">
