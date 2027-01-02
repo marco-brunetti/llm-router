@@ -16,6 +16,8 @@ public sealed class AssistantConversation
     public string? ModelName { get; set; }
     public string Mode { get; set; } = "read";
     public string? OpenCodeSessionId { get; set; }
+    public string? OpenCodeProvider { get; set; }
+    public string? OpenCodeModel { get; set; }
     public string? PagePath { get; set; }
     public bool ColdStartConfirmed { get; set; }
 }

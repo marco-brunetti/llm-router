@@ -16,6 +16,15 @@ changes that the user must explicitly approve.
   - `OpenCode API` — optional adapter for the local OpenCode v2 server (`opencode serve --service`,
     default `http://127.0.0.1:49374`). **Read only**: it runs a restricted `plan` session with
     shell/file/edit/read/web tools denied and injects the router snapshot as untrusted context.
+    The picker lists enabled OpenCode models from `/api/model` grouped by provider — including
+    **OpenCode Go (subscription)** (`opencode-go`) and OpenCode (free/default) models, excluding
+    the duplicate `local` provider entries. Choosing a model sends `{providerID, id}` on session
+    creation (`POST /api/session`), so `opencode-go` selections use the user's OpenCode Go
+    subscription through OpenCode's own auth (no API key is stored in the router). The OpenCode
+    default from `/api/model/default` is marked `default`; switching OpenCode models starts a new
+    conversation/OpenCode session (the old session is deleted best-effort) and defaults to the
+    OpenCode default when no model is selected. If a model is unavailable, the endpoint returns
+    `opencode_model_unavailable`.
     If OpenCode's configured provider is not `local`, the UI shows a cloud data-egress warning
     (router snapshot leaves this machine). The OpenCode API password is read server-side from
     `~/.config/opencode/service.json` (mode 600) or `Assistant:OpenCodeServiceFile` /
@@ -106,7 +115,9 @@ stored in the audit row. Conversation state is in-memory (4 h idle prune, max 20
 ## Endpoints
 
 - `GET /api/assistant/config` — feature/config, model list (local presets with running/available/
-  tool-capable flags + OpenCode health/model/provider/cloud warning), write authorization state.
+  tool-capable flags + OpenCode health/model/provider/cloud warning, `defaultProvider`/`defaultModel`
+  and `models: [{provider, model, name, status, isDefault, context, output}]`), write authorization
+  state. POST chat/approve `model` object for OpenCode accepts `openCodeProvider` + `openCodeModel`.
 - `POST /api/assistant/chat` — streamed NDJSON events: `meta`, `delta`, `tool_result`,
   `approval_requested`, `error`, `done` (awaiting approval ends with `done.awaitingApproval=true`).
 - `POST /api/assistant/approve` — `{conversationId, actionId, approve, mode}`; streams

@@ -271,6 +271,15 @@ public sealed class LocalGatewayAssistantModel
     }
 }
 
+public sealed record OpenCodeModelOption(
+    string ProviderId,
+    string ModelId,
+    string Name,
+    string Status,
+    bool IsDefault,
+    int? ContextLimit,
+    int? OutputLimit);
+
 public sealed record OpenCodeStatus(
     bool Configured,
     bool Healthy,
@@ -280,7 +289,10 @@ public sealed record OpenCodeStatus(
     string? ProviderId,
     string? ModelLabel,
     bool CloudWarning,
-    string? Error);
+    string? Error,
+    string? DefaultProviderId = null,
+    string? DefaultModelId = null,
+    IReadOnlyList<OpenCodeModelOption>? Models = null);
 
 public sealed class OpenCodeApiAssistantModel
 {
@@ -392,8 +404,8 @@ public sealed class OpenCodeApiAssistantModel
                     using var mdoc = JsonDocument.Parse(modelBody);
                     if (mdoc.RootElement.TryGetProperty("data", out var data) && data.ValueKind == JsonValueKind.Object)
                     {
-                        if (data.TryGetProperty("id", out var id)) modelId = id.GetString();
-                        if (data.TryGetProperty("modelID", out var mid)) modelId ??= mid.GetString();
+                        if (data.TryGetProperty("modelID", out var mid)) modelId = mid.GetString();
+                        if (data.TryGetProperty("id", out var id)) modelId ??= id.GetString();
                         if (data.TryGetProperty("providerID", out var pid)) providerId = pid.GetString();
                         if (data.TryGetProperty("name", out var nm)) modelName = nm.GetString();
                     }
@@ -401,9 +413,45 @@ public sealed class OpenCodeApiAssistantModel
             }
             catch { /* model info optional */ }
 
+            var models = new List<OpenCodeModelOption>();
+            try
+            {
+                using var listReq = MakeRequest(HttpMethod.Get, conn.BaseUrl + "/api/model", conn.Password);
+                using var listResp = await client.SendAsync(listReq, cts.Token);
+                if (listResp.IsSuccessStatusCode)
+                {
+                    var listBody = await listResp.Content.ReadAsStringAsync(cts.Token);
+                    using var ldoc = JsonDocument.Parse(listBody);
+                    if (ldoc.RootElement.TryGetProperty("data", out var data) && data.ValueKind == JsonValueKind.Array)
+                    {
+                        foreach (var item in data.EnumerateArray())
+                        {
+                            if (item.ValueKind != JsonValueKind.Object) continue;
+                            if (item.TryGetProperty("enabled", out var en) && en.ValueKind == JsonValueKind.False) continue;
+                            var pid = item.TryGetProperty("providerID", out var pEl) ? pEl.GetString() : null;
+                            var mid = item.TryGetProperty("modelID", out var mEl) ? mEl.GetString()
+                                : item.TryGetProperty("id", out var iEl) ? iEl.GetString() : null;
+                            if (string.IsNullOrWhiteSpace(pid) || string.IsNullOrWhiteSpace(mid)) continue;
+                            var nm = item.TryGetProperty("name", out var nEl) ? nEl.GetString() : null;
+                            var st = item.TryGetProperty("status", out var sEl) ? sEl.GetString() : null;
+                            int? ctxLimit = null, outLimit = null;
+                            if (item.TryGetProperty("limit", out var lim) && lim.ValueKind == JsonValueKind.Object)
+                            {
+                                if (lim.TryGetProperty("context", out var cEl) && cEl.TryGetInt32(out var c)) ctxLimit = c;
+                                if (lim.TryGetProperty("output", out var oEl) && oEl.TryGetInt32(out var o)) outLimit = o;
+                            }
+                            var isDefault = string.Equals(pid, providerId, StringComparison.OrdinalIgnoreCase)
+                                            && string.Equals(mid, modelId, StringComparison.OrdinalIgnoreCase);
+                            models.Add(new OpenCodeModelOption(pid, mid, nm ?? mid, st ?? "active", isDefault, ctxLimit, outLimit));
+                        }
+                    }
+                }
+            }
+            catch { /* model list optional; base health still works */ }
+
             var cloud = !string.IsNullOrWhiteSpace(providerId) && !string.Equals(providerId, "local", StringComparison.OrdinalIgnoreCase);
             var label = modelId is null ? null : $"{modelName ?? modelId} ({providerId ?? "?"})";
-            return new OpenCodeStatus(true, true, conn.BaseUrl, version, modelId, providerId, label, cloud, null);
+            return new OpenCodeStatus(true, true, conn.BaseUrl, version, modelId, providerId, label, cloud, null, providerId, modelId, models);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -411,7 +459,7 @@ public sealed class OpenCodeApiAssistantModel
         }
         catch (Exception ex)
         {
-            return new OpenCodeStatus(true, false, conn.BaseUrl, null, null, null, null, false, ex.Message);
+            return new OpenCodeStatus(true, false, conn.BaseUrl, null, null, null, null, false, ex.Message, null, null, []);
         }
     }
 
@@ -436,7 +484,7 @@ public sealed class OpenCodeApiAssistantModel
             using var client = NewClient();
             var sessionId = conversation.OpenCodeSessionId;
             if (string.IsNullOrWhiteSpace(sessionId))
-                sessionId = await CreateSessionAsync(client, conn, token);
+                sessionId = await CreateSessionAsync(client, conn, token, conversation.OpenCodeProvider, conversation.OpenCodeModel);
             conversation.OpenCodeSessionId = sessionId;
 
             var baselineId = await GetLatestAssistantMessageIdAsync(client, conn, sessionId, token);
@@ -511,7 +559,7 @@ public sealed class OpenCodeApiAssistantModel
         }
     }
 
-    private async Task<string> CreateSessionAsync(HttpClient client, ResolvedConnection conn, CancellationToken ct)
+    private async Task<string> CreateSessionAsync(HttpClient client, ResolvedConnection conn, CancellationToken ct, string? providerId, string? modelId)
     {
         var opts = _options.CurrentValue;
         var body = new Dictionary<string, object?>
@@ -525,6 +573,14 @@ public sealed class OpenCodeApiAssistantModel
                 ["effect"] = "deny",
             }).ToList(),
         };
+        if (!string.IsNullOrWhiteSpace(providerId) && !string.IsNullOrWhiteSpace(modelId))
+        {
+            body["model"] = new Dictionary<string, object?>
+            {
+                ["providerID"] = providerId,
+                ["id"] = modelId,
+            };
+        }
         using var req = MakeRequest(HttpMethod.Post, conn.BaseUrl + "/api/session", conn.Password, JsonSerializer.Serialize(body));
         using var resp = await client.SendAsync(req, ct);
         var text = await resp.Content.ReadAsStringAsync(ct);

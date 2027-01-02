@@ -209,11 +209,37 @@
         }
     }
 
+    function opencodeModelKey(provider, model) {
+        return 'opencode:' + provider + '/' + model;
+    }
+
+    function opencodeProviderLabel(provider) {
+        if (provider === 'opencode-go') return 'OpenCode Go (subscription)';
+        if (provider === 'opencode') return 'OpenCode';
+        return 'OpenCode · ' + provider;
+    }
+
+    function openCodeModels() {
+        var oc = (state.config && state.config.opencode) || {};
+        return Array.isArray(oc.models) ? oc.models.filter(function (m) { return m && m.provider && m.model; }) : [];
+    }
+
+    function defaultOpenCodeKey() {
+        var oc = (state.config && state.config.opencode) || {};
+        var models = openCodeModels();
+        var def = models.find(function (m) { return m.isDefault; });
+        if (def) return opencodeModelKey(def.provider, def.model);
+        if (oc.defaultProvider && oc.defaultModel) return opencodeModelKey(oc.defaultProvider, oc.defaultModel);
+        if (models.length > 0) return opencodeModelKey(models[0].provider, models[0].model);
+        return 'opencode';
+    }
+
     function populateModels() {
         if (!els.model) return;
         var cfg = state.config;
         if (!cfg || !cfg.enabled) return;
         var previous = state.modelKey || els.model.value;
+        if (previous === 'opencode') previous = defaultOpenCodeKey();
         var html = '';
         var localModels = Array.isArray(cfg.localModels) ? cfg.localModels : [];
         var availableLocal = localModels.filter(function (m) { return m.available && m.enabled; });
@@ -233,13 +259,43 @@
         }
         var oc = cfg.opencode || {};
         var ocDisabled = !oc.configured || !oc.healthy;
-        var ocLabel = 'OpenCode API';
-        if (oc.model) ocLabel += ' · ' + oc.model;
-        else if (oc.healthy && oc.version) ocLabel += ' · v' + oc.version;
-        if (ocDisabled) ocLabel += oc.configured ? ' · unavailable' : ' · not configured';
-        html += '<optgroup label="OpenCode API">';
-        html += '<option value="opencode"' + (ocDisabled ? ' disabled' : '') + '>' + escapeHtml(ocLabel) + '</option>';
-        html += '</optgroup>';
+        var ocModels = openCodeModels();
+        if (ocModels.length > 0) {
+            var providers = [];
+            ocModels.forEach(function (m) {
+                if (providers.indexOf(m.provider) < 0) providers.push(m.provider);
+            });
+            providers.sort(function (a, b) {
+                var pref = { 'opencode-go': 0, 'opencode': 1 };
+                var pa = pref[a] === undefined ? 2 : pref[a];
+                var pb = pref[b] === undefined ? 2 : pref[b];
+                if (pa !== pb) return pa - pb;
+                return a.localeCompare(b);
+            });
+            providers.forEach(function (provider) {
+                var group = ocModels.filter(function (m) { return m.provider === provider; });
+                group.sort(function (a, b) {
+                    if (a.isDefault !== b.isDefault) return a.isDefault ? -1 : 1;
+                    return String(a.name || a.model).localeCompare(String(b.name || b.model));
+                });
+                var groupLabel = opencodeProviderLabel(provider) + (ocDisabled ? (oc.configured ? ' · unavailable' : ' · not configured') : '');
+                html += '<optgroup label="' + escapeHtml(groupLabel) + '">';
+                group.forEach(function (m) {
+                    var label = (m.name || m.model) + (m.isDefault ? ' · default' : '') + (m.status && m.status !== 'active' ? ' · ' + m.status : '');
+                    var key = opencodeModelKey(provider, m.model);
+                    html += '<option value="' + escapeHtml(key) + '"' + (ocDisabled ? ' disabled' : '') + '>' + escapeHtml(label) + '</option>';
+                });
+                html += '</optgroup>';
+            });
+        } else {
+            var ocLabel = 'OpenCode API';
+            if (oc.model) ocLabel += ' · ' + oc.model;
+            else if (oc.healthy && oc.version) ocLabel += ' · v' + oc.version;
+            if (ocDisabled) ocLabel += oc.configured ? ' · unavailable' : ' · not configured';
+            html += '<optgroup label="OpenCode API">';
+            html += '<option value="opencode"' + (ocDisabled ? ' disabled' : '') + '>' + escapeHtml(ocLabel) + '</option>';
+            html += '</optgroup>';
+        }
         els.model.innerHTML = html;
 
         var options = Array.from(els.model.options).filter(function (o) { return !o.disabled; });
@@ -249,7 +305,7 @@
             var running = availableLocal.find(function (m) { return m.running; });
             if (running) chosen = 'local:' + running.id;
             else if (availableLocal.length > 0) chosen = 'local:' + availableLocal[0].id;
-            else if (!ocDisabled) chosen = 'opencode';
+            else if (!ocDisabled) chosen = defaultOpenCodeKey();
         }
         if (chosen) {
             state.modelKey = chosen;
@@ -262,12 +318,37 @@
         if (!els.model) return null;
         var value = els.model.value;
         if (!value || !state.config) return null;
-        if (value === 'opencode') return { source: 'opencode', presetId: null, name: 'OpenCode API' };
+        if (value === 'opencode') {
+            var oc = state.config.opencode || {};
+            var models0 = openCodeModels();
+            var def = models0.find(function (m) { return m.isDefault; });
+            var provider0 = def ? def.provider : (oc.defaultProvider || null);
+            var model0 = def ? def.model : (oc.defaultModel || null);
+            var label0 = def ? (def.name + ' (' + def.provider + ')') : (oc.model || 'OpenCode API');
+            return { source: 'opencode', presetId: null, openCodeProvider: provider0, openCodeModel: model0, provider: provider0, name: label0 };
+        }
+        if (value.indexOf('opencode:') === 0) {
+            var rest = value.slice('opencode:'.length);
+            var slash = rest.indexOf('/');
+            if (slash <= 0) return null;
+            var provider = rest.slice(0, slash);
+            var model = rest.slice(slash + 1);
+            var m = openCodeModels().find(function (x) { return x.provider === provider && x.model === model; });
+            return {
+                source: 'opencode',
+                presetId: null,
+                openCodeProvider: provider,
+                openCodeModel: model,
+                provider: provider,
+                name: m ? (m.name + ' (' + provider + ')') : (provider + '/' + model),
+                model: m || null
+            };
+        }
         if (value.indexOf('local:') === 0) {
             var id = value.slice(6);
-            var m = (state.config.localModels || []).find(function (x) { return String(x.id).toLowerCase() === id.toLowerCase(); });
-            if (!m) return null;
-            return { source: 'local', presetId: m.id, name: m.name, model: m };
+            var lm = (state.config.localModels || []).find(function (x) { return String(x.id).toLowerCase() === id.toLowerCase(); });
+            if (!lm) return null;
+            return { source: 'local', presetId: lm.id, name: lm.name, model: lm };
         }
         return null;
     }
@@ -325,10 +406,15 @@
         }
         var sel = selectedModel();
         var oc = state.config.opencode || {};
-        if (sel && sel.source === 'opencode' && oc.cloudWarning) {
+        var openCodeProvider = sel && sel.source === 'opencode' ? (sel.provider || oc.provider) : null;
+        if (sel && sel.source === 'opencode' && (oc.cloudWarning || (openCodeProvider && openCodeProvider !== 'local'))) {
+            var label = sel.name || oc.model || 'OpenCode API';
+            var providerNote = openCodeProvider === 'opencode-go'
+                ? ' via your OpenCode Go subscription'
+                : (openCodeProvider ? ' via ' + openCodeProvider : '');
             state.notice = {
                 kind: 'warn',
-                text: 'OpenCode API is using ' + (oc.model || oc.provider || 'a configured provider') + '. The router snapshot may leave this machine. Read-only; no router writes.',
+                text: 'OpenCode API: ' + label + providerNote + '. The router snapshot is sent to this model provider (outside the LAN if it is a cloud provider). Read-only; no router writes.',
                 unlock: false
             };
         } else if (state.notice && state.notice.unlock) {
@@ -547,7 +633,7 @@
         if (els.status) {
             if (!cfg) els.status.textContent = 'Loading…';
             else if (!sel) els.status.textContent = 'No model selected';
-            else if (sel.source === 'opencode') els.status.textContent = 'OpenCode API · Read only';
+            else if (sel.source === 'opencode') els.status.textContent = (sel.name || 'OpenCode API') + ' · Read only';
             else els.status.textContent = sel.name + ' · ' + (state.mode === 'write' ? 'Read + write' : 'Read only');
         }
         if (els.modeRead) els.modeRead.classList.toggle('active', state.mode !== 'write');
@@ -613,7 +699,9 @@
         updateWarnings();
         scheduleRender();
 
-        var modelPayload = sel.source === 'local' ? { source: 'local', presetId: sel.presetId } : { source: 'opencode' };
+        var modelPayload = sel.source === 'local'
+            ? { source: 'local', presetId: sel.presetId }
+            : { source: 'opencode', openCodeProvider: sel.openCodeProvider || null, openCodeModel: sel.openCodeModel || null };
         var result = await runStreamRequest('/api/assistant/chat', {
             conversationId: state.conversationId,
             message: text,

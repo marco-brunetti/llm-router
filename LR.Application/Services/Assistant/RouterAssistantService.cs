@@ -142,8 +142,23 @@ public sealed class RouterAssistantService
                 model = opencodeStatus.ModelLabel,
                 modelId = opencodeStatus.ModelId,
                 provider = opencodeStatus.ProviderId,
+                defaultProvider = opencodeStatus.DefaultProviderId,
+                defaultModel = opencodeStatus.DefaultModelId,
                 cloudWarning = opencodeStatus.CloudWarning,
                 error = opencodeStatus.Error,
+                models = (opencodeStatus.Models ?? [])
+                    .Where(m => !string.Equals(m.ProviderId, "local", StringComparison.OrdinalIgnoreCase))
+                    .Select(m => new
+                    {
+                        provider = m.ProviderId,
+                        model = m.ModelId,
+                        name = m.Name,
+                        status = m.Status,
+                        isDefault = m.IsDefault,
+                        context = m.ContextLimit,
+                        output = m.OutputLimit,
+                    })
+                    .ToList(),
             },
         };
     }
@@ -178,6 +193,9 @@ public sealed class RouterAssistantService
 
         string modelName;
         Guid? presetId = null;
+        string? openCodeProvider = null;
+        string? openCodeModel = null;
+        var existingSameModel = existingSameSource;
         if (source == "local")
         {
             var resolved = await ResolveLocalModelAsync(req.Model, req.AllowColdStart || coldStartAlreadyConfirmed, ct);
@@ -189,12 +207,25 @@ public sealed class RouterAssistantService
             var status = await _openCodeModel.GetStatusAsync(ct);
             if (!status.Configured || !status.Healthy)
                 throw new AssistantRequestException(503, "opencode_unavailable", status.Error ?? "OpenCode API is not available.");
-            modelName = status.ModelLabel ?? "OpenCode API";
+            var selected = ResolveOpenCodeModel(req.Model, status, _options.CurrentValue);
+            openCodeProvider = selected.ProviderId;
+            openCodeModel = selected.ModelId;
+            modelName = selected.Label;
+            if (existingSameSource && existing is not null &&
+                (!string.Equals(existing.OpenCodeProvider, openCodeProvider, StringComparison.OrdinalIgnoreCase) ||
+                 !string.Equals(existing.OpenCodeModel, openCodeModel, StringComparison.OrdinalIgnoreCase)))
+            {
+                existingSameModel = false;
+                if (!string.IsNullOrWhiteSpace(existing.OpenCodeSessionId))
+                {
+                    try { await _openCodeModel.DeleteSessionAsync(existing.OpenCodeSessionId, ct); } catch { }
+                }
+            }
         }
 
-        if (existing is not null && existingSameSource && _actions.HasPendingForConversation(existing.Id))
+        if (existing is not null && existingSameModel && _actions.HasPendingForConversation(existing.Id))
             throw new AssistantRequestException(409, "pending_approval", "Approve or cancel the pending action before sending another message.");
-        var conv = existingSameSource ? existing! : _conversations.Create(source);
+        var conv = existingSameModel ? existing! : _conversations.Create(source);
 
         if (!await conv.Gate.WaitAsync(0, ct))
             throw new AssistantRequestException(409, "conversation_busy", "This conversation is already processing a request.");
@@ -206,6 +237,8 @@ public sealed class RouterAssistantService
             conv.ModelSource = source;
             conv.ModelName = modelName;
             conv.PresetId = presetId;
+            conv.OpenCodeProvider = openCodeProvider;
+            conv.OpenCodeModel = openCodeModel;
             conv.Mode = mode;
             conv.PagePath = NormalizePage(req.PagePath);
             conv.ColdStartConfirmed = source == "local" && (req.AllowColdStart || coldStartAlreadyConfirmed);
@@ -225,7 +258,7 @@ public sealed class RouterAssistantService
                     type = "meta",
                     conversationId = conv.Id,
                     mode,
-                    model = new { source, name = modelName, presetId },
+                    model = new { source, name = modelName, presetId, openCodeProvider, openCodeModel },
                 }, ct);
 
                 if (source == "local")
@@ -592,6 +625,73 @@ public sealed class RouterAssistantService
             throw new AssistantRequestException(403, "write_disabled", "Read + write mode is disabled by configuration.");
         if (!_adminAuth.IsAuthorized(http, opts))
             throw new AssistantRequestException(403, "write_auth_required", "Read + write requires admin unlock. Enter the local admin token (Guided Development admin token) to unlock.");
+    }
+
+    private static (string ProviderId, string ModelId, string Label) ResolveOpenCodeModel(
+        AssistantModelSelection? selection, OpenCodeStatus status, AssistantOptions opts)
+    {
+        var reqProvider = selection?.OpenCodeProvider?.Trim();
+        var reqModel = selection?.OpenCodeModel?.Trim();
+        if (string.IsNullOrWhiteSpace(reqProvider) && string.IsNullOrWhiteSpace(reqModel) && !string.IsNullOrWhiteSpace(opts.OpenCodeModel))
+        {
+            var cfg = opts.OpenCodeModel.Trim();
+            var slash = cfg.IndexOf('/');
+            if (slash > 0)
+            {
+                reqProvider = cfg[..slash];
+                reqModel = cfg[(slash + 1)..];
+            }
+            else
+            {
+                reqModel = cfg;
+            }
+        }
+
+        var models = status.Models ?? [];
+        if (string.IsNullOrWhiteSpace(reqProvider) && !string.IsNullOrWhiteSpace(reqModel))
+        {
+            var matches = models.Where(m => string.Equals(m.ModelId, reqModel, StringComparison.OrdinalIgnoreCase)).ToList();
+            if (matches.Count == 1) reqProvider = matches[0].ProviderId;
+            else if (matches.Count > 1)
+                throw new AssistantRequestException(400, "opencode_model_ambiguous", $"OpenCode model '{reqModel}' exists on multiple providers ({string.Join(", ", matches.Select(m => m.ProviderId))}); specify the provider.");
+        }
+        if (string.IsNullOrWhiteSpace(reqModel) && !string.IsNullOrWhiteSpace(reqProvider))
+            throw new AssistantRequestException(400, "opencode_model_required", "Select an OpenCode model.");
+
+        if (string.IsNullOrWhiteSpace(reqProvider) || string.IsNullOrWhiteSpace(reqModel))
+        {
+            if (!string.IsNullOrWhiteSpace(status.DefaultProviderId) && !string.IsNullOrWhiteSpace(status.DefaultModelId))
+            {
+                reqProvider = status.DefaultProviderId;
+                reqModel = status.DefaultModelId;
+            }
+            else if (models.Count > 0)
+            {
+                reqProvider = models[0].ProviderId;
+                reqModel = models[0].ModelId;
+            }
+            else if (!string.IsNullOrWhiteSpace(status.ProviderId) && !string.IsNullOrWhiteSpace(status.ModelId))
+            {
+                reqProvider = status.ProviderId;
+                reqModel = status.ModelId;
+            }
+        }
+        if (string.IsNullOrWhiteSpace(reqProvider) || string.IsNullOrWhiteSpace(reqModel))
+            throw new AssistantRequestException(503, "opencode_no_models", "OpenCode API has no selectable models.");
+
+        var found = models.FirstOrDefault(m =>
+            string.Equals(m.ProviderId, reqProvider, StringComparison.OrdinalIgnoreCase) &&
+            string.Equals(m.ModelId, reqModel, StringComparison.OrdinalIgnoreCase));
+        if (found is null && models.Count > 0)
+        {
+            var providers = string.Join(", ", models.Select(m => m.ProviderId).Distinct(StringComparer.OrdinalIgnoreCase));
+            throw new AssistantRequestException(400, "opencode_model_unavailable",
+                $"OpenCode model '{reqProvider}/{reqModel}' is not available (enabled providers: {providers}).");
+        }
+        var provider = found?.ProviderId ?? reqProvider;
+        var modelId = found?.ModelId ?? reqModel;
+        var label = found is not null ? $"{found.Name} ({found.ProviderId})" : $"{provider}/{modelId}";
+        return (provider, modelId, label);
     }
 
     private static string NormalizeMode(string? mode)

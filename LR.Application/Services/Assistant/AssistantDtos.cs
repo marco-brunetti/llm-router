@@ -37,6 +37,14 @@ public sealed class AssistantModelSelection
 
     [JsonPropertyName("presetName")]
     public string? PresetName { get; set; }
+
+    /// <summary>OpenCode providerID (e.g. "opencode-go") when source is "opencode".</summary>
+    [JsonPropertyName("openCodeProvider")]
+    public string? OpenCodeProvider { get; set; }
+
+    /// <summary>OpenCode model id when source is "opencode".</summary>
+    [JsonPropertyName("openCodeModel")]
+    public string? OpenCodeModel { get; set; }
 }
 
 public sealed class AssistantApproveRequest
