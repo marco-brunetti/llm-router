@@ -655,7 +655,7 @@
     function resetImageFiles() {
         for (const [inputId, previewId] of [['pgImageInit', 'pgImageInitPreview'], ['pgImageEnd', 'pgImageEndPreview']]) {
             const input = $(inputId); if (input) input.value = '';
-            const preview = $(previewId); if (preview) preview.innerHTML = '';
+            const preview = $(previewId); if (preview) { preview.innerHTML = ''; preview.classList.add('hidden'); }
         }
     }
 
@@ -1746,6 +1746,10 @@
         $('pgImageFpsWrap')?.classList.toggle('hidden', !video);
         $('pgImageEndWrap')?.classList.toggle('hidden', !video);
         $('pgImageBatchWrap')?.classList.toggle('hidden', video);
+        const initLabel = $('pgImageInitAttachLabel');
+        if (initLabel) initLabel.textContent = video ? 'First frame' : 'Add image';
+        const attachHint = $('pgImageAttachHint');
+        if (attachHint) attachHint.textContent = video ? 'Optional · first & end frame' : 'Optional · image-to-image / reference';
     }
 
     function updateAudioPanel() {
@@ -2895,6 +2899,8 @@
         $('pgImagePanel')?.addEventListener('submit', e => { e.preventDefault(); runImage(); });
         $('pgImageStop')?.addEventListener('click', () => state.abort?.abort());
         $('pgImageRerun')?.addEventListener('click', () => { if (state.lastImage) runImage(state.lastImage); });
+        $('pgImageInitAttach')?.addEventListener('click', () => $('pgImageInit')?.click());
+        $('pgImageEndAttach')?.addEventListener('click', () => $('pgImageEnd')?.click());
         $('pgImageRandomSeed')?.addEventListener('click', () => { const el = $('pgImageSeed'); if (el) el.value = '-1'; saveDraftFor(state.selected); });
         $('pgImageKind')?.addEventListener('change', () => { syncImageKind(); saveDraftFor(state.selected); updateImagePanel(); });
         for (const panelId of ['pgImagePanel', 'pgImageSettings']) {
@@ -2909,19 +2915,58 @@
     }
 
     function bindCommonHtmlFilePreviews() {
-        const bind = (inputId, previewId) => {
+        const bind = (inputId, previewId, captionText) => {
             const input = $(inputId), preview = $(previewId);
             if (!input || !preview) return;
-            input.addEventListener('change', () => {
+            const render = () => {
                 const f = input.files?.[0];
-                if (!f) { preview.innerHTML = ''; return; }
-                const url = URL.createObjectURL(f);
-                if (f.type.startsWith('image/')) preview.innerHTML = `<img src="${url}" class="h-20 rounded border border-gray-600 object-cover" alt="preview" />`;
-                else preview.innerHTML = `<span class="text-xs text-text-secondary">${esc(f.name)} (${fmtBytes(f.size)})</span>`;
-            });
+                if (!f) {
+                    preview.innerHTML = '';
+                    preview.classList.add('hidden');
+                    return;
+                }
+                preview.classList.remove('hidden');
+                if (f.type.startsWith('image/')) {
+                    const url = URL.createObjectURL(f);
+                    preview.innerHTML =
+                        `<div class="flex flex-col items-start gap-1">` +
+                        `<div class="relative inline-block">` +
+                        `<img src="${url}" class="h-20 w-20 rounded-lg border border-gray-600 object-cover" alt="${esc(captionText)} preview" title="${esc(f.name)}" />` +
+                        `<button type="button" data-clear-file class="inline-flex items-center justify-center w-5 h-5 rounded-full bg-cyber-card border border-gray-600 text-text-secondary hover:text-neon-red hover:border-neon-red shadow-md" style="position:absolute;top:-6px;right:-6px" title="Remove ${esc(captionText)}" aria-label="Remove ${esc(captionText)}">` +
+                        `<svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M3 6h18M8 6V4h8v2m-9 0 1 14h8l1-14M10 11v6M14 11v6"/></svg>` +
+                        `</button>` +
+                        `</div>` +
+                        `<span class="text-[11px] text-text-secondary max-w-[10rem] truncate" title="${esc(f.name)}">${esc(f.name)}</span>` +
+                        `</div>`;
+                    preview.querySelector('[data-clear-file]')?.addEventListener('click', e => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        input.value = '';
+                        render();
+                        saveDraftFor(state.selected);
+                    });
+                } else {
+                    preview.innerHTML =
+                        `<div class="flex flex-col items-start gap-1"><div class="relative inline-block">` +
+                        `<span class="text-xs text-text-secondary">${esc(f.name)} (${fmtBytes(f.size)})</span>` +
+                        `<button type="button" data-clear-file class="inline-flex items-center justify-center w-5 h-5 rounded-full bg-cyber-card border border-gray-600 text-text-secondary hover:text-neon-red hover:border-neon-red shadow-md" style="position:absolute;top:-6px;right:-6px" title="Remove ${esc(captionText)}" aria-label="Remove ${esc(captionText)}">` +
+                        `<svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M3 6h18M8 6V4h8v2m-9 0 1 14h8l1-14M10 11v6M14 11v6"/></svg>` +
+                        `</button></div>` +
+                        `<span class="text-[11px] text-text-secondary">${esc(captionText)}</span></div>`;
+                    preview.querySelector('[data-clear-file]')?.addEventListener('click', e => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        input.value = '';
+                        render();
+                        saveDraftFor(state.selected);
+                    });
+                }
+            };
+            input.addEventListener('change', render);
+            render();
         };
-        bind('pgImageInit', 'pgImageInitPreview');
-        bind('pgImageEnd', 'pgImageEndPreview');
+        bind('pgImageInit', 'pgImageInitPreview', 'Reference image');
+        bind('pgImageEnd', 'pgImageEndPreview', 'End frame');
     }
 
     async function handleChatFiles(files) {

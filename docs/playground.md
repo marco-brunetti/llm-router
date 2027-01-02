@@ -20,10 +20,12 @@ Mode tabs (shown only when a preset of that kind exists):
   etc.) with optional source/reference audio.
 - **Image / Video** — stable-diffusion.cpp presets; image generation (batch, image-to-image) and
   video generation (frames/FPS, start/end frames) with progress previews, Stop and Re-run. The
-  composer under the chat stays compact (Prompt, Negative prompt, Generate/Stop/Re-run); width,
-  height, steps, guidance, sampler/scheduler, seed, kind, batch/video fields, init/end uploads and
-  advanced request JSON live in the right-sidebar **Generation settings** card above Benchmark so
-  the transcript keeps the available height.
+  composer under the chat stays compact: the prompt box contains the prompt textarea and the
+  init/reference image (or video first/end frame) attach buttons and removable thumbnails with a
+  trash button, followed by Negative prompt and Generate/Stop/Re-run. Width, height, steps,
+  guidance, sampler/scheduler, seed, kind, batch/video fields and advanced request JSON live in the
+  right-sidebar **Generation settings** card above Benchmark so the transcript keeps the available
+  height.
 
 Decision-only models are omitted from the Playground picker; use `POST /v1/systemone` for them.
 There are no separate **Decide** or **Generate** pages in this fork — image/video generation is the

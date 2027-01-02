@@ -282,11 +282,26 @@
             </div>
         </form>
 
-        <!-- Image / video composer: prompt only, generation settings live in the sidebar -->
+        <!-- Image / video composer: prompt + attachments; generation settings live in the sidebar -->
         <form id="pgImagePanel" hx-boost="false" novalidate class="hidden p-3 border-t border-gray-700/30 flex flex-col gap-2">
             <div>
                 <label for="pgImagePrompt" class="@labelClass">Prompt</label>
-                <textarea id="pgImagePrompt" rows="2" class="w-full bg-cyber-surface text-text-primary border border-gray-600 rounded-lg px-3 py-2 text-sm resize-y max-h-40" placeholder="Describe the image or video…"></textarea>
+                <div class="bg-cyber-surface border border-gray-600 rounded-xl px-3 py-2 focus-within:border-tint-cyan transition-colors">
+                    <div id="pgImageAttachments" class="flex flex-wrap items-start gap-2 mb-1.5">
+                        <div id="pgImageInitPreview" class="hidden"></div>
+                        <div id="pgImageEndPreview" class="hidden"></div>
+                    </div>
+                    <textarea id="pgImagePrompt" rows="2" class="w-full bg-transparent text-text-primary text-sm resize-none outline-none focus-visible:!outline-none py-1 max-h-40 overflow-y-auto" placeholder="Describe the image or video…"></textarea>
+                    <div class="flex flex-wrap items-center gap-1.5 mt-1.5">
+                        <input id="pgImageInit" type="file" accept="image/*" class="hidden" />
+                        <button type="button" id="pgImageInitAttach" class="@ghostBtn !px-2 !py-1.5" title="Attach init / reference image" aria-label="Attach init or reference image"><span aria-hidden="true">📎</span> <span id="pgImageInitAttachLabel">Add image</span></button>
+                        <span id="pgImageEndWrap" class="hidden">
+                            <input id="pgImageEnd" type="file" accept="image/*" class="hidden" />
+                            <button type="button" id="pgImageEndAttach" class="@ghostBtn !px-2 !py-1.5" title="Attach video end frame" aria-label="Attach video end frame"><span aria-hidden="true">📎</span> End frame</button>
+                        </span>
+                        <span id="pgImageAttachHint" class="text-[11px] text-text-secondary">Optional · image-to-image / reference</span>
+                    </div>
+                </div>
             </div>
             <div>
                 <label for="pgImageNegative" class="@labelClass">Negative prompt</label>
@@ -321,16 +336,6 @@
                 <div id="pgImageBatchWrap"><label for="pgImageBatch" class="block text-[11px] font-medium text-text-secondary mb-1">Images</label><input id="pgImageBatch" type="number" min="1" max="8" value="1" class="w-full bg-cyber-surface text-text-primary border border-gray-600 rounded-lg px-2 py-1 text-sm" /></div>
                 <div id="pgImageFramesWrap" class="hidden"><label for="pgImageFrames" class="block text-[11px] font-medium text-text-secondary mb-1">Video frames</label><input id="pgImageFrames" type="number" min="1" max="512" class="w-full bg-cyber-surface text-text-primary border border-gray-600 rounded-lg px-2 py-1 text-sm" /></div>
                 <div id="pgImageFpsWrap" class="hidden"><label for="pgImageFps" class="block text-[11px] font-medium text-text-secondary mb-1">FPS</label><input id="pgImageFps" type="number" min="1" max="120" class="w-full bg-cyber-surface text-text-primary border border-gray-600 rounded-lg px-2 py-1 text-sm" /></div>
-            </div>
-            <div>
-                <label for="pgImageInit" class="block text-[11px] font-medium text-text-secondary mb-1">Init image / first frame (optional)</label>
-                <input id="pgImageInit" type="file" accept="image/*" class="block w-full text-xs text-text-secondary file:mr-2 file:px-2 file:py-1.5 file:rounded-lg file:border-0 file:tint-cyan file:text-neon-cyan" />
-                <p id="pgImageInitPreview" class="mt-2"></p>
-            </div>
-            <div id="pgImageEndWrap" class="hidden">
-                <label for="pgImageEnd" class="block text-[11px] font-medium text-text-secondary mb-1">End frame (optional, video)</label>
-                <input id="pgImageEnd" type="file" accept="image/*" class="block w-full text-xs text-text-secondary file:mr-2 file:px-2 file:py-1.5 file:rounded-lg file:border-0 file:tint-cyan file:text-neon-cyan" />
-                <p id="pgImageEndPreview" class="mt-2"></p>
             </div>
             <details class="text-xs">
                 <summary class="cursor-pointer text-text-secondary hover:text-neon-cyan">Advanced request JSON</summary>
