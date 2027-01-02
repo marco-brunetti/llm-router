@@ -25,7 +25,9 @@ Mode tabs (shown only when a preset of that kind exists):
   trash button, followed by Negative prompt and Generate/Stop/Re-run. Width, height, steps,
   guidance, sampler/scheduler, seed, kind, batch/video fields and advanced request JSON live in the
   right-sidebar **Generation settings** card above Benchmark so the transcript keeps the available
-  height.
+  height. **New chat** clears the transcript and the current mode's composer, saved draft, attached
+  images/files and Re-run snapshot; editing image inputs invalidates Re-run so an old prompt or
+  reference image cannot be reused accidentally.
 
 Decision-only models are omitted from the Playground picker; use `POST /v1/systemone` for them.
 There are no separate **Decide** or **Generate** pages in this fork — image/video generation is the

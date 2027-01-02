@@ -546,6 +546,44 @@
         state.sessionId = newId();
     }
 
+    function resetComposerForNewChat() {
+        state.chatAttachments = [];
+        if ($('pgChatFiles')) $('pgChatFiles').value = '';
+        refreshChatAttachments();
+        if ($('pgInput')) $('pgInput').value = '';
+        syncChatSend();
+        state.lastAudio = null;
+        state.lastImage = null;
+        updateAudioRerunState();
+        updateImageRerunState();
+        const p = state.selected;
+        if (!p) return;
+        const drafts = allDrafts();
+        if (Object.prototype.hasOwnProperty.call(drafts, p.id)) {
+            delete drafts[p.id];
+            saveDrafts(drafts);
+        }
+        const mode = modeOfPreset(p);
+        if (mode === 'image') {
+            resetImageInputs();
+            resetImageFiles();
+            const status = $('pgImageStatus');
+            if (status) { status.textContent = ''; delete status.dataset.base; }
+            const preview = $('pgImagePreview');
+            if (preview) preview.innerHTML = '';
+            updateImagePanel();
+        } else if (isAudioMode(mode)) {
+            resetAudioInputs();
+            resetAudioFiles();
+            if (state.audioCaps) renderAudioParams();
+            updateAudioPanel();
+            const status = $('pgAudioStatus');
+            if (status) status.textContent = '';
+        }
+        updateAudioRerunState();
+        updateImageRerunState();
+    }
+
     function restoreConversation(record) {
         state.restoring = true;
         try {
@@ -2600,6 +2638,7 @@
             alert('The selected model changed. Generate again.');
             return;
         }
+        state.lastImage = null;
         $('pgImageRun').disabled = true;
         updateImageRerunState();
         $('pgImageStop').classList.remove('hidden');
@@ -2811,8 +2850,10 @@
             transcript.innerHTML = '';
             updateSummary();
             setChatBusy(false);
+            resetComposerForNewChat();
             renderEmptyState();
-            input?.focus();
+            if (state.mode === 'image') $('pgImagePrompt')?.focus();
+            else input?.focus();
         });
         $('pgRerun')?.addEventListener('click', () => {
             if (state.chatBusy) return;
@@ -2901,11 +2942,23 @@
         $('pgImageRerun')?.addEventListener('click', () => { if (state.lastImage) runImage(state.lastImage); });
         $('pgImageInitAttach')?.addEventListener('click', () => $('pgImageInit')?.click());
         $('pgImageEndAttach')?.addEventListener('click', () => $('pgImageEnd')?.click());
-        $('pgImageRandomSeed')?.addEventListener('click', () => { const el = $('pgImageSeed'); if (el) el.value = '-1'; saveDraftFor(state.selected); });
+        $('pgImageRandomSeed')?.addEventListener('click', () => {
+            const el = $('pgImageSeed'); if (el) el.value = '-1';
+            state.lastImage = null;
+            updateImageRerunState();
+            saveDraftFor(state.selected);
+        });
         $('pgImageKind')?.addEventListener('change', () => { syncImageKind(); saveDraftFor(state.selected); updateImagePanel(); });
         for (const panelId of ['pgImagePanel', 'pgImageSettings']) {
-            $(panelId)?.addEventListener('input', () => { if (!state.imageBusy) saveDraftFor(state.selected); });
-            $(panelId)?.addEventListener('change', () => { if (!state.imageBusy) saveDraftFor(state.selected); });
+            const onImageInputChange = () => {
+                if (state.imageBusy) return;
+                // Any edit invalidates the old Re-run snapshot (prompt image/settings may have changed).
+                state.lastImage = null;
+                updateImageRerunState();
+                saveDraftFor(state.selected);
+            };
+            $(panelId)?.addEventListener('input', onImageInputChange);
+            $(panelId)?.addEventListener('change', onImageInputChange);
         }
         window.addEventListener('pagehide', () => {
             if (!document.body.contains(transcript)) return;
@@ -2943,6 +2996,8 @@
                         e.stopPropagation();
                         input.value = '';
                         render();
+                        state.lastImage = null;
+                        updateImageRerunState();
                         saveDraftFor(state.selected);
                     });
                 } else {
@@ -2958,6 +3013,8 @@
                         e.stopPropagation();
                         input.value = '';
                         render();
+                        state.lastImage = null;
+                        updateImageRerunState();
                         saveDraftFor(state.selected);
                     });
                 }
