@@ -101,6 +101,13 @@ public static class PresetViewModelMapper
         viewModel.SpecDraftTypeV = preset.SpecDraftTypeV;
         viewModel.SpecDraftGpuLayers = preset.SpecDraftGpuLayers;
         viewModel.SpecDraftThreads = preset.SpecDraftThreads;
+        viewModel.SpecDraftSampling = preset.SpecDraftSampling;
+        viewModel.SpecDraftNUBatch = preset.SpecDraftNUBatch;
+        viewModel.SpecDraftThreadsBatch = preset.SpecDraftThreadsBatch;
+        viewModel.SpecDefault = preset.SpecDefault;
+        viewModel.SpecNgramModNMatch = preset.SpecNgramModNMatch;
+        viewModel.SpecNgramModNMin = preset.SpecNgramModNMin;
+        viewModel.SpecNgramModNMax = preset.SpecNgramModNMax;
         viewModel.Host = preset.Host;
         viewModel.Port = preset.Port;
         viewModel.Parallel = preset.Parallel;
@@ -279,6 +286,15 @@ public static class PresetViewModelMapper
         entity.SpecDraftTypeV = viewModel.SpecDraftTypeV;
         entity.SpecDraftGpuLayers = viewModel.SpecDraftGpuLayers;
         entity.SpecDraftThreads = viewModel.SpecDraftThreads;
+        entity.SpecDraftSampling = string.IsNullOrWhiteSpace(viewModel.SpecDraftSampling)
+            ? null
+            : viewModel.SpecDraftSampling.Trim().ToLowerInvariant();
+        entity.SpecDraftNUBatch = viewModel.SpecDraftNUBatch;
+        entity.SpecDraftThreadsBatch = viewModel.SpecDraftThreadsBatch;
+        entity.SpecDefault = viewModel.SpecDefault;
+        entity.SpecNgramModNMatch = viewModel.SpecNgramModNMatch;
+        entity.SpecNgramModNMin = viewModel.SpecNgramModNMin;
+        entity.SpecNgramModNMax = viewModel.SpecNgramModNMax;
         entity.Host = viewModel.Host;
         entity.Port = viewModel.Port;
         entity.Parallel = viewModel.Parallel;

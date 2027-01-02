@@ -138,6 +138,14 @@ public class PresetViewModel
     public string? SpecDraftTypeV { get; set; }
     public int? SpecDraftGpuLayers { get; set; }
     public int? SpecDraftThreads { get; set; }
+    [MaxLength(16)]
+    public string? SpecDraftSampling { get; set; }
+    public int? SpecDraftNUBatch { get; set; }
+    public int? SpecDraftThreadsBatch { get; set; }
+    public bool? SpecDefault { get; set; }
+    public int? SpecNgramModNMatch { get; set; }
+    public int? SpecNgramModNMin { get; set; }
+    public int? SpecNgramModNMax { get; set; }
 
     // Advanced: Server
     public string? Host { get; set; }

@@ -2009,9 +2009,29 @@
                         <input type="checkbox" id="mtp-checkbox" class="rounded border-gray-600/30 bg-cyber-bg-dark text-neon-magenta focus:ring-neon-magenta/30" />
                         Enable MTP (multi-token prediction)
                     </label>
-                    <p class="text-xs text-text-secondary mb-2">Uses the model's built-in draft head for self-speculative decoding — no separate draft model file needed. Sets Spec Type to <code>draft-mtp</code> and Draft N Max (below) to 3.</p>
-                    <input asp-for="ViewModel.SpecType" id="spec-type-input" placeholder="none, ngram-simple, draft-eagle3, ..."
+                    <p class="text-xs text-text-secondary mb-2">Uses the model's built-in draft head for self-speculative decoding — no separate draft model file needed. Sets Spec Type to <code>draft-mtp</code> and Draft N Max (below) to 3. MTP shares the target KV cache and is usually single-stream (<code>parallel=1</code>).</p>
+                    <input asp-for="ViewModel.SpecType" id="spec-type-input" list="spec-type-options"
+                           placeholder="auto (blank), draft-mtp, draft-dflash2, ngram-mod, ..."
                            class="@inpCls" />
+                    <datalist id="spec-type-options">
+                        <option value="none"></option>
+                        <option value="draft-simple"></option>
+                        <option value="draft-eagle3"></option>
+                        <option value="draft-mtp"></option>
+                        <option value="draft-dflash"></option>
+                        <option value="draft-dspark"></option>
+                        <option value="draft-dflash2"></option>
+                        <option value="draft-lilicorr"></option>
+                        <option value="ngram-simple"></option>
+                        <option value="ngram-map-k"></option>
+                        <option value="ngram-map-k4v"></option>
+                        <option value="ngram-mod"></option>
+                        <option value="ngram-cache"></option>
+                    </datalist>
+                    <p class="text-xs text-text-secondary mt-1">
+                        llama.cpp build 13839 types; comma-separated list allowed (e.g. <code>draft-dflash2,ngram-mod</code>), blank keeps the engine default.
+                        For <code>draft-dflash2</code>, Draft N Max is clamped to the drafter's trained block size (e.g. 7 or 15).
+                    </p>
                 </div>
                 <div>
                     <label asp-for="ViewModel.SpecDraftModelId" class="block text-sm font-medium text-text-secondary mb-1">Draft Model</label>
@@ -2093,6 +2113,53 @@
                                 <option value="@v">@v</option>
                             }
                         </select>
+                    </div>
+                </div>
+                <div class="grid grid-cols-4 gap-4">
+                    <div>
+                        <label asp-for="ViewModel.SpecDraftSampling" class="block text-sm font-medium text-text-secondary mb-1"></label>
+                        <select asp-for="ViewModel.SpecDraftSampling" class="@selCls">
+                            <option value="">— default (greedy) —</option>
+                            <option value="greedy">greedy</option>
+                            <option value="probabilistic">probabilistic</option>
+                        </select>
+                        <p class="text-xs text-text-secondary mt-1">greedy takes the draft argmax; probabilistic samples and lets the target verify by rejection sampling.</p>
+                    </div>
+                    <div>
+                        <label asp-for="ViewModel.SpecDraftNUBatch" class="block text-sm font-medium text-text-secondary mb-1"></label>
+                        <input asp-for="ViewModel.SpecDraftNUBatch" type="number" placeholder="0 (same as ubatch)" class="@inpCls" />
+                        <p class="text-xs text-text-secondary mt-1">Physical max batch size of the draft context; smaller values spare VRAM.</p>
+                    </div>
+                    <div>
+                        <label asp-for="ViewModel.SpecDraftThreadsBatch" class="block text-sm font-medium text-text-secondary mb-1"></label>
+                        <input asp-for="ViewModel.SpecDraftThreadsBatch" type="number" placeholder="auto (same as draft threads)" class="@inpCls" />
+                    </div>
+                    <div>
+                        <label asp-for="ViewModel.SpecDefault" class="block text-sm font-medium text-text-secondary mb-1"></label>
+                        <select asp-for="ViewModel.SpecDefault" class="@selCls">
+                            <option value="">— default (off) —</option>
+                            <option value="True">enabled</option>
+                            <option value="False">disabled</option>
+                        </select>
+                        <p class="text-xs text-text-secondary mt-1">Passes <code>--spec-default</code> (enables llama.cpp's default ngram-mod config).</p>
+                    </div>
+                </div>
+                <div id="spec-ngram-mod-group" class="rounded-lg border border-gray-600/20 p-4">
+                    <h3 class="text-sm font-semibold text-text-secondary">ngram-mod tuning</h3>
+                    <p class="text-xs text-text-secondary mt-1 mb-3">Used when Spec Type includes <code>ngram-mod</code> (draftless self-speculation from prompt/history patterns; no draft model). Defaults: lookup length 24, min 48 tokens, max 64 tokens.</p>
+                    <div class="grid grid-cols-3 gap-4">
+                        <div>
+                            <label asp-for="ViewModel.SpecNgramModNMatch" class="block text-sm font-medium text-text-secondary mb-1"></label>
+                            <input asp-for="ViewModel.SpecNgramModNMatch" id="spec-ngram-mod-n-match-input" type="number" min="1" placeholder="24" class="@inpCls" />
+                        </div>
+                        <div>
+                            <label asp-for="ViewModel.SpecNgramModNMin" class="block text-sm font-medium text-text-secondary mb-1"></label>
+                            <input asp-for="ViewModel.SpecNgramModNMin" id="spec-ngram-mod-n-min-input" type="number" min="1" placeholder="48" class="@inpCls" />
+                        </div>
+                        <div>
+                            <label asp-for="ViewModel.SpecNgramModNMax" class="block text-sm font-medium text-text-secondary mb-1"></label>
+                            <input asp-for="ViewModel.SpecNgramModNMax" id="spec-ngram-mod-n-max-input" type="number" min="1" placeholder="64" class="@inpCls" />
+                        </div>
                     </div>
                 </div>
             </div>
@@ -3157,6 +3224,10 @@
     const mtpCheckbox = document.getElementById('mtp-checkbox');
     const specTypeInput = document.getElementById('spec-type-input');
     const specDraftNMaxInput = document.getElementById('spec-draft-n-max-input');
+    const specNgramGroup = document.getElementById('spec-ngram-mod-group');
+    const specNgramInputs = ['spec-ngram-mod-n-match-input', 'spec-ngram-mod-n-min-input', 'spec-ngram-mod-n-max-input']
+        .map(id => document.getElementById(id))
+        .filter(Boolean);
     if (!mtpCheckbox || !specTypeInput) return;
 
     const MTP_VALUE = 'draft-mtp';
@@ -3166,8 +3237,16 @@
         specTypeInput.classList.toggle('opacity-60', locked);
     }
 
+    function updateNgramVisibility() {
+        if (!specNgramGroup) return;
+        const type = specTypeInput.value.toLowerCase();
+        const hasValues = specNgramInputs.some(input => input.value.trim() !== '');
+        specNgramGroup.classList.toggle('hidden', !(type.includes('ngram-mod') || hasValues));
+    }
+
     mtpCheckbox.checked = specTypeInput.value.trim() === MTP_VALUE;
     applyLockedState(mtpCheckbox.checked);
+    updateNgramVisibility();
 
     mtpCheckbox.addEventListener('change', () => {
         if (mtpCheckbox.checked) {
@@ -3178,7 +3257,10 @@
             specTypeInput.value = '';
         }
         applyLockedState(mtpCheckbox.checked);
+        updateNgramVisibility();
     });
+    specTypeInput.addEventListener('input', updateNgramVisibility);
+    specNgramInputs.forEach(input => input.addEventListener('input', updateNgramVisibility));
 })();
 </script>
 

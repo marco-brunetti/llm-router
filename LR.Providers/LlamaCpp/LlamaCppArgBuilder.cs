@@ -118,6 +118,14 @@ public class LlamaCppArgBuilder
         AddArgIfSet(args, "--cache-type-v-draft", preset.SpecDraftTypeV);
         AddIntArg(args, "--gpu-layers-draft", preset.SpecDraftGpuLayers);
         AddIntArg(args, "--spec-draft-threads", preset.SpecDraftThreads);
+        AddChoiceArg(args, "--spec-draft-sampling", preset.SpecDraftSampling, "greedy", "probabilistic");
+        AddIntArg(args, "--spec-draft-n-ubatch", preset.SpecDraftNUBatch);
+        AddIntArg(args, "--spec-draft-threads-batch", preset.SpecDraftThreadsBatch);
+        if (preset.SpecDefault == true)
+            args.Add("--spec-default");
+        AddPositiveIntArg(args, "--spec-ngram-mod-n-match", preset.SpecNgramModNMatch);
+        AddPositiveIntArg(args, "--spec-ngram-mod-n-min", preset.SpecNgramModNMin);
+        AddPositiveIntArg(args, "--spec-ngram-mod-n-max", preset.SpecNgramModNMax);
 
         // --- Advanced: Server ---
         AddArgIfSet(args, "--host", preset.Host);
@@ -285,6 +293,37 @@ public class LlamaCppArgBuilder
             args.Add(name);
             args.Add(value.Value.ToString(CultureInfo.InvariantCulture));
         }
+    }
+
+    /// <summary>
+    /// Emits an integer flag only when the value is positive. Used for ngram tuning where 0 and
+    /// negative values are not meaningful (llama.cpp defaults apply when the flag is omitted).
+    /// </summary>
+    private static void AddPositiveIntArg(List<string> args, string name, int? value)
+    {
+        if (value is > 0)
+        {
+            args.Add(name);
+            args.Add(value.Value.ToString(CultureInfo.InvariantCulture));
+        }
+    }
+
+    /// <summary>
+    /// Emits a choice flag when the value matches one of the allowed tokens (case-insensitive,
+    /// normalized to lowercase). Unknown values are ignored rather than passed through, so a stale
+    /// or hand-entered value cannot prevent llama.cpp from starting.
+    /// </summary>
+    private static void AddChoiceArg(List<string> args, string name, string? value, params string[] allowed)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+            return;
+
+        var normalized = value.Trim().ToLowerInvariant();
+        if (!allowed.Contains(normalized, StringComparer.Ordinal))
+            return;
+
+        args.Add(name);
+        args.Add(normalized);
     }
 
     private static void AddLongArg(List<string> args, string name, long? value)

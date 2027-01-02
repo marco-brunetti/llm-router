@@ -176,6 +176,10 @@ secret headers.
 - `lr_prompt_tokens_per_second{server}`, `lr_generation_tokens_per_second{server}` (live value
   when present, otherwise last completed request; series omitted when unknown),
   `lr_speed_phase{server}` (0 idle, 1 prefilling, 2 generating)
+- `lr_draft_acceptance_ratio{server,preset}` (0..1) and
+  `lr_draft_mean_accepted_len{server,preset}` — speculative-decoding values from the last
+  completed request for that server/preset (not live; series omitted when that request reported
+  no draft counters)
 - `lr_process_working_set_bytes`, `lr_uptime_seconds`
 
 The server cards use the same live/last throughput values (`PP (current)`/`PP (last)`, `TG`) fed

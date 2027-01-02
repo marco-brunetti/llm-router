@@ -567,7 +567,7 @@ app.MapGet("/health", async (IServerManager serverManager, ModelAvailabilityServ
 
 // Minimal Prometheus text endpoint for the home-lab healthcheck. Keep it on the dashboard
 // listener; the hardening reverse proxy is expected to protect it with the UI.
-app.MapGet("/metrics", async (IServerManager serverManager, IRequestQueueService queue, LRDbContext db, ILiveSpeedTracker liveSpeed) =>
+app.MapGet("/metrics", async (IServerManager serverManager, IRequestQueueService queue, LRDbContext db, ILiveSpeedTracker liveSpeed, IStatisticsService statistics) =>
 {
     var instances = await serverManager.GetAllInstancesAsync();
     var presetCount = await db.ModelPresets.CountAsync();
@@ -609,6 +609,37 @@ app.MapGet("/metrics", async (IServerManager serverManager, IRequestQueueService
         if (generation is { } tg)
             text.AppendLine($"lr_generation_tokens_per_second{{server=\"{name}\"}} {tg.ToString("0.###", CultureInfo.InvariantCulture)}");
         text.AppendLine($"lr_speed_phase{{server=\"{name}\"}} {(int)speed.Phase}");
+    }
+    // Draft acceptance metrics: the latest completed request per preset (not live). Series are
+    // emitted only when that request reported speculative-decoding counters; labels are bounded
+    // to configured server/preset names and escaped as Prometheus label values.
+    text.AppendLine("# HELP lr_draft_acceptance_ratio Draft acceptance ratio of the last completed request per server/preset (0..1, not live).");
+    text.AppendLine("# TYPE lr_draft_acceptance_ratio gauge");
+    text.AppendLine("# HELP lr_draft_mean_accepted_len Mean accepted draft sequence length of the last completed request per server/preset (not live).");
+    text.AppendLine("# TYPE lr_draft_mean_accepted_len gauge");
+    var presets = await db.ModelPresets.AsNoTracking()
+        .Select(p => new { p.Id, p.Name, p.ServerInstanceId })
+        .ToListAsync();
+    if (presets.Count > 0)
+    {
+        var latestStats = await statistics.GetLatestByPresetAsync(presets.Select(p => p.Id).ToList());
+        var serverNames = instances.ToDictionary(s => s.Id, s => s.Name);
+        foreach (var preset in presets.OrderBy(p => p.Name, StringComparer.Ordinal))
+        {
+            if (!latestStats.TryGetValue(preset.Id, out var stat))
+                continue;
+
+            var serverId = stat.ServerInstanceId != Guid.Empty ? stat.ServerInstanceId : preset.ServerInstanceId;
+            if (!serverNames.TryGetValue(serverId, out var serverName))
+                continue;
+
+            var serverLabel = EscapePrometheusLabel(serverName);
+            var presetLabel = EscapePrometheusLabel(preset.Name);
+            if (stat.DraftAcceptanceRate is { } ratio && double.IsFinite(ratio))
+                text.AppendLine($"lr_draft_acceptance_ratio{{server=\"{serverLabel}\",preset=\"{presetLabel}\"}} {ratio.ToString("G7", CultureInfo.InvariantCulture)}");
+            if (stat.DraftMeanLen is { } meanLen && double.IsFinite(meanLen))
+                text.AppendLine($"lr_draft_mean_accepted_len{{server=\"{serverLabel}\",preset=\"{presetLabel}\"}} {meanLen.ToString("G7", CultureInfo.InvariantCulture)}");
+        }
     }
     text.AppendLine("# HELP lr_process_working_set_bytes Router process working set.");
     text.AppendLine("# TYPE lr_process_working_set_bytes gauge");
@@ -663,6 +694,9 @@ static void AddEventLogging(ILoggingBuilder logging)
     var settings = new Microsoft.Extensions.Logging.EventLog.EventLogSettings { SourceName = "LLM Router" };
     logging.AddEventLog(settings);
 }
+
+static string EscapePrometheusLabel(string value) =>
+    value.Replace("\\", "\\\\").Replace("\"", "\\\"").Replace("\n", "\\n").Replace("\r", "\\r");
 
 // Matches the protocol-compatible routing endpoints mapped in LR.Application.Pages.Api
 // (OpenAI/Claude/Responses under /v1/*, Ollama under /api/*) — everything else (Razor pages,

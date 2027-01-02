@@ -2617,6 +2617,9 @@ namespace LR.Core.Migrations
                     b.Property<bool?>("SlotsEndpoint")
                         .HasColumnType("INTEGER");
 
+                    b.Property<bool?>("SpecDefault")
+                        .HasColumnType("INTEGER");
+
                     b.Property<string>("SpecDraftDevice")
                         .HasMaxLength(512)
                         .HasColumnType("TEXT");
@@ -2641,13 +2644,23 @@ namespace LR.Core.Migrations
                     b.Property<int?>("SpecDraftNMin")
                         .HasColumnType("INTEGER");
 
+                    b.Property<int?>("SpecDraftNUBatch")
+                        .HasColumnType("INTEGER");
+
                     b.Property<float?>("SpecDraftPMin")
                         .HasColumnType("REAL");
 
                     b.Property<float?>("SpecDraftPSplit")
                         .HasColumnType("REAL");
 
+                    b.Property<string>("SpecDraftSampling")
+                        .HasMaxLength(16)
+                        .HasColumnType("TEXT");
+
                     b.Property<int?>("SpecDraftThreads")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int?>("SpecDraftThreadsBatch")
                         .HasColumnType("INTEGER");
 
                     b.Property<string>("SpecDraftTypeK")
@@ -2657,6 +2670,15 @@ namespace LR.Core.Migrations
                     b.Property<string>("SpecDraftTypeV")
                         .HasMaxLength(16)
                         .HasColumnType("TEXT");
+
+                    b.Property<int?>("SpecNgramModNMatch")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int?>("SpecNgramModNMax")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int?>("SpecNgramModNMin")
+                        .HasColumnType("INTEGER");
 
                     b.Property<string>("SpecType")
                         .HasMaxLength(256)

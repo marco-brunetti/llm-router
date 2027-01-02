@@ -526,6 +526,42 @@ public class ModelPreset
     /// </summary>
     public int? SpecDraftThreads { get; set; }
 
+    /// <summary>
+    /// How the draft model is sampled (--spec-draft-sampling): greedy or probabilistic. Default: greedy.
+    /// </summary>
+    [MaxLength(16)]
+    public string? SpecDraftSampling { get; set; }
+
+    /// <summary>
+    /// Physical maximum batch size of the draft context (--spec-draft-n-ubatch). 0 = same as --n-ubatch.
+    /// </summary>
+    public int? SpecDraftNUBatch { get; set; }
+
+    /// <summary>
+    /// CPU threads for draft batch/prompt processing (--spec-draft-threads-batch).
+    /// </summary>
+    public int? SpecDraftThreadsBatch { get; set; }
+
+    /// <summary>
+    /// Enable llama.cpp's default speculative decoding config (--spec-default), which enables ngram-mod.
+    /// </summary>
+    public bool? SpecDefault { get; set; }
+
+    /// <summary>
+    /// ngram-mod lookup length (--spec-ngram-mod-n-match). Default: 24.
+    /// </summary>
+    public int? SpecNgramModNMatch { get; set; }
+
+    /// <summary>
+    /// Minimum number of ngram tokens for ngram-mod (--spec-ngram-mod-n-min). Default: 48.
+    /// </summary>
+    public int? SpecNgramModNMin { get; set; }
+
+    /// <summary>
+    /// Maximum number of ngram tokens for ngram-mod (--spec-ngram-mod-n-max). Default: 64.
+    /// </summary>
+    public int? SpecNgramModNMax { get; set; }
+
     // ==================== ADVANCED: Server ====================
 
     /// <summary>
