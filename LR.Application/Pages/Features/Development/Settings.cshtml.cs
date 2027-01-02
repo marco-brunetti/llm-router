@@ -14,15 +14,24 @@ public sealed class SettingsModel : DevelopmentPageModel
     private readonly DevelopmentService _service;
     private readonly AgentConnectionManager _connections;
     private readonly DevelopmentPageAuth _auth;
+    private readonly DevelopmentHostInstaller _installer;
 
-    public SettingsModel(DevelopmentService service, AgentConnectionManager connections, DevelopmentPageAuth auth)
+    public SettingsModel(DevelopmentService service, AgentConnectionManager connections, DevelopmentPageAuth auth,
+        DevelopmentHostInstaller installer)
     {
         _service = service;
         _connections = connections;
         _auth = auth;
+        _installer = installer;
     }
 
     public bool Authenticated { get; private set; }
+    public bool HostInstallerAvailable => _installer.Available;
+    public string? ClientInstallClient { get; private set; }
+    public bool? ClientInstallOk { get; private set; }
+    public string? ClientInstallError { get; private set; }
+    public List<string> ClientInstallActions { get; } = [];
+    public List<string> ClientInstallNotes { get; } = [];
     public JsonObject Settings { get; private set; } = new();
     public JsonObject Selectors { get; private set; } = new();
     public JsonObject Effective { get; private set; } = new();
@@ -215,6 +224,55 @@ public sealed class SettingsModel : DevelopmentPageModel
         catch (Exception ex)
         {
             ErrorMessage = ex.Message;
+        }
+        await LoadAsync();
+        return Page();
+    }
+
+    public async Task<IActionResult> OnPostInstallClientAsync(string? client)
+    {
+        if (!_auth.IsAuthenticated(HttpContext))
+            return Redirect("/Features/Development/Login?ReturnUrl=" + Uri.EscapeDataString(Request.Path));
+        Authenticated = true;
+        ClientInstallClient = (client ?? "").Trim().ToLowerInvariant();
+        ClientInstallActions.Clear();
+        ClientInstallNotes.Clear();
+        try
+        {
+            var result = await _installer.InstallClientAsync(ClientInstallClient, HttpContext.RequestAborted);
+            ClientInstallOk = result["ok"]?.GetValue<bool>() ?? false;
+            if (result["actions"] is JsonArray actions)
+                foreach (var item in actions)
+                    if (item is JsonValue v && v.TryGetValue<string>(out var text) && !string.IsNullOrWhiteSpace(text))
+                        ClientInstallActions.Add(text);
+            if (result["plugin"] is JsonObject plugin)
+            {
+                if (plugin["reloadInstructions"] is JsonValue ri && ri.TryGetValue<string>(out var reload) && !string.IsNullOrWhiteSpace(reload))
+                    ClientInstallNotes.Add(reload);
+                if (plugin["hookTrustRequired"]?.GetValue<bool>() == true)
+                    ClientInstallNotes.Add("Codex hook trust approval is required in Codex; the installer does not bypass hook trust.");
+            }
+            if (result["refreshInstructions"] is JsonValue rf && rf.TryGetValue<string>(out var refresh) && !string.IsNullOrWhiteSpace(refresh))
+                ClientInstallNotes.Add(refresh);
+            if (ClientInstallOk != true)
+            {
+                var code = result["error"]?.GetValue<string>() ?? "install_failed";
+                var detail = result["detail"]?.GetValue<string>();
+                ClientInstallError = string.IsNullOrWhiteSpace(detail) ? code : $"{code}: {detail}";
+                ErrorMessage = $"Client integration install failed: {ClientInstallError}";
+            }
+            else
+            {
+                FlashMessage = ClientInstallClient == "opencode"
+                    ? "OpenCode integration installed/updated. Reload or reconnect the OpenCode location manually; active sessions are not restarted."
+                    : "Codex integration installed/updated. Reconnect/restart Codex and approve/trust the managed hook when prompted; active sessions are not restarted.";
+            }
+        }
+        catch (Exception ex)
+        {
+            ClientInstallOk = false;
+            ClientInstallError = ex.Message;
+            ErrorMessage = $"Client integration install failed: {ex.Message}";
         }
         await LoadAsync();
         return Page();

@@ -82,6 +82,7 @@ var developmentAdminTokens = new DevelopmentAdminTokenStore(dbPath);
 builder.Services.AddSingleton(developmentAdminTokens);
 builder.Services.AddScoped<DevelopmentService>();
 builder.Services.AddScoped<LR.Application.Services.DevelopmentPageAuth>();
+builder.Services.AddScoped<LR.Application.Services.DevelopmentHostInstaller>();
 
 // Provider registry (Singleton — holds runtime IBackendProvider references across scopes)
 builder.Services.AddSingleton<ProviderRegistry>();

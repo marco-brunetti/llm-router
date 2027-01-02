@@ -261,6 +261,68 @@
         </section>
     </form>
 
+    <section class="bg-cyber-card rounded-xl border border-gray-700/30 p-6 space-y-4" id="client-integrations">
+        <div>
+            <h2 class="text-lg font-semibold text-neon-cyan">Teacher client installations</h2>
+            <p class="text-xs text-text-secondary mt-1">Install or update the managed MCP registration, teacher guidance and auto-bind plugin for local teacher clients. The installer is fixed and allowlisted: it runs only the host Guided Development CLI for the selected client, creates backups of changed client config, and never kills or restarts active client sessions.</p>
+            @if (!Model.HostInstallerAvailable)
+            {
+                <p class="text-xs text-amber-300 mt-2">Host Guided Development CLI was not found from this router installation; install/update it from the repository host first.</p>
+            }
+        </div>
+        @if (Model.ClientInstallOk.HasValue)
+        {
+            <div class="rounded-lg p-3 border @(Model.ClientInstallOk.Value ? "border-neon-green/30 bg-neon-green/10 text-neon-green" : "border-red-500/30 bg-red-500/10 text-red-400") text-xs" role="status">
+                <div class="font-semibold">
+                    @(Model.ClientInstallClient == "opencode" ? "OpenCode" : "Codex") integration:
+                    @(Model.ClientInstallOk.Value ? "installed/updated" : "failed")
+                </div>
+                @if (Model.ClientInstallActions.Count > 0)
+                {
+                    <ul class="list-disc pl-5 mt-2 space-y-0.5">
+                        @foreach (var action in Model.ClientInstallActions)
+                        {
+                            <li>@action</li>
+                        }
+                    </ul>
+                }
+                @if (Model.ClientInstallNotes.Count > 0)
+                {
+                    <ul class="list-disc pl-5 mt-2 space-y-0.5 text-text-secondary">
+                        @foreach (var note in Model.ClientInstallNotes)
+                        {
+                            <li>@note</li>
+                        }
+                    </ul>
+                }
+                @if (!Model.ClientInstallOk.Value && !string.IsNullOrWhiteSpace(Model.ClientInstallError))
+                {
+                    <p class="mt-2 font-mono break-all">@Model.ClientInstallError</p>
+                }
+            </div>
+        }
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div class="rounded-lg border border-gray-700/30 p-4 space-y-2">
+                <h3 class="font-semibold text-neon-cyan">OpenCode</h3>
+                <p class="text-xs text-text-secondary">Installs/updates the managed OpenCode MCP entry, teacher guidance skill and auto-bind plugin. The plugin submits shell binding automatically after <code>local_project(action="on")</code>; reload or reconnect the OpenCode location afterward.</p>
+                <form method="post" action="/Features/Development/Settings?handler=InstallClient" hx-boost="false" class="pt-1">
+                    @Html.AntiForgeryToken()
+                    <input type="hidden" name="client" value="opencode" />
+                    <button type="submit" disabled="@(Model.HostInstallerAvailable ? null : "disabled")" class="px-4 py-2 rounded-lg bg-neon-cyan/10 text-neon-cyan border border-neon-cyan/30 hover:bg-neon-cyan/20 text-sm font-medium">Install / Update OpenCode integration</button>
+                </form>
+            </div>
+            <div class="rounded-lg border border-gray-700/30 p-4 space-y-2">
+                <h3 class="font-semibold text-neon-cyan">Codex</h3>
+                <p class="text-xs text-text-secondary">Installs/updates the managed Codex MCP entry, <code>AGENTS.md</code> guidance, local plugin marketplace and <code>PostToolUse</code> auto-bind hook. Codex requires persisted hook-trust approval; reconnect/restart Codex and approve the hook when prompted.</p>
+                <form method="post" action="/Features/Development/Settings?handler=InstallClient" hx-boost="false" class="pt-1">
+                    @Html.AntiForgeryToken()
+                    <input type="hidden" name="client" value="codex" />
+                    <button type="submit" disabled="@(Model.HostInstallerAvailable ? null : "disabled")" class="px-4 py-2 rounded-lg bg-neon-cyan/10 text-neon-cyan border border-neon-cyan/30 hover:bg-neon-cyan/20 text-sm font-medium">Install / Update Codex integration</button>
+                </form>
+            </div>
+        </div>
+    </section>
+
     <section class="bg-cyber-card rounded-xl border border-gray-700/30 p-6 space-y-3">
         <h2 class="text-lg font-semibold text-neon-cyan">Effective global policy (preview)</h2>
         <p class="text-xs text-text-secondary">Precedence: built-in defaults → quality profile → global → project → session → task. Global disable, unavailable modes, trust and hard ceilings always win.</p>
