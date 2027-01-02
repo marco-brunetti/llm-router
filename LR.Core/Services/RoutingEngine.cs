@@ -117,13 +117,15 @@ public class RoutingEngine : IRoutingEngine
         if (targetPresets.Count > 0)
         {
             var candidates = await BuildCandidatesAsync(targetPresets, cancellationToken);
+            MemoryBudgetExceededException? memoryRejected = null;
 
             // Walk replicas in priority order and take the first one that can serve now:
             //  - warm with a free slot -> use it;
             //  - warm but full -> skip to the next replica (overflow);
             //  - idle/errored/other-model-and-idle -> start it and wait (this is what makes a
             //    higher-priority node cold-start instead of silently using a warm lower one);
-            //  - busy with another model -> leave it alone and try the next replica.
+            //  - busy with another model -> leave it alone and try the next replica;
+            //  - strict memory admission refuses an over-budget start -> try the next replica.
             foreach (var candidate in candidates)
             {
                 var instance = candidate.Instance;
@@ -164,7 +166,18 @@ public class RoutingEngine : IRoutingEngine
                     && (instance.Status != ServerStatus.Running || instance.ActivePresetId != preset.Id))
                     continue;
 
-                var ready = await EnsureInstanceServesPresetAsync(instance, preset, cancellationToken);
+                ServerInstance? ready;
+                try
+                {
+                    ready = await EnsureInstanceServesPresetAsync(instance, preset, cancellationToken);
+                }
+                catch (MemoryBudgetExceededException ex)
+                {
+                    // Strict memory admission (or Enforce mode) refused this replica's start;
+                    // another replica of the same model may still fit (e.g. CPU embedder).
+                    memoryRejected = ex;
+                    continue;
+                }
                 request.PresetId = preset.Id;
 
                 if (ready is not null)
@@ -208,6 +221,10 @@ public class RoutingEngine : IRoutingEngine
 
             if (candidates.Count == 0)
                 throw new ModelUnavailableException(request.ModelName ?? targetPreset!.Name);
+
+            // Every candidate was refused by memory admission and none is starting/serving.
+            if (memoryRejected is not null)
+                throw memoryRejected;
 
             // The loop's last status read can still be stale: a start it just kicked off can crash
             // before this request reaches the queue, and the queue only wakes on ServerAvailable.

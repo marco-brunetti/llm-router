@@ -16,7 +16,7 @@ TensorFold, stable-diffusion.cpp; Basalt, audio.cpp and Transformers are manual 
 
 | Engine | Modality | Typical models | Install folder | Managed build metadata | Remote agents |
 |---|---|---|---|---|---|
-| llama.cpp (incl. Dory/Prisml forks) | Text | `.gguf` (chat, embeddings, rerank, decision, vision) | folder containing `llama-server(.exe)` | yes | yes |
+| llama.cpp | Text | `.gguf` (chat, embeddings, rerank, decision, vision) | folder containing `llama-server(.exe)` | yes | yes |
 | Strata | Text | Qwen3.8-Flash-Next `.gguf` prepared by Strata, or `strata-*.json` | Strata checkout with `serve/server.py` and `.venv` | yes | existing run configs only |
 | Basalt | Text | single-file `.basalt` pack | folder with `bin/basalt(.exe)`, `serve/`, `data/` | no | yes |
 | audio.cpp | Audio | self-contained audio.cpp `.gguf` | folder containing `audiocpp_server(.exe)` | no | yes |
@@ -32,7 +32,7 @@ only to matching endpoints and are excluded from chat-only listings such as Olla
 
 ## llama.cpp (`ServerEngine.LlamaCpp`)
 
-- Runs `llama-server` (Windows `llama-server.exe`). The Dory and Prisml forks are separate
+- Runs `llama-server` (Windows `llama-server.exe`). Fork builds can still be configured as
   `LlamaCpp` servers with their own executable folders; they are not separate enums.
 - Preset settings use the typed `ModelPreset` fields (context, sampling, GPU layers, KV cache
   types, flash attention, speculative decoding, LoRA, multimodal `mmproj`, chat template,

@@ -376,6 +376,32 @@ public class RoutingEngineFallbackTests : IDisposable
     }
 
     [Fact]
+    public async Task ReplicaMemoryRejected_FallsBackToNextReplica()
+    {
+        var gpu = Server("gpu", ServerStatus.Idle);
+        gpu.Priority = 0;
+        var cpu = Server("cpu", ServerStatus.Running);
+        cpu.Priority = 10;
+        var fast = Preset("embed", gpu);
+        fast.Priority = 0;
+        var slow = Preset("embed", cpu);
+        slow.Priority = 10;
+        Load(cpu, slow);
+        _context.SaveChanges();
+        _serverManager.OnAutoStart = id =>
+            throw new MemoryBudgetExceededException("device VRAM budget exceeded");
+
+        var request = new RouteRequest { ModelName = "embed", PresetId = fast.Id };
+        using var decision = await Engine().RouteAsync(request);
+
+        Assert.Equal(cpu.Id, decision?.Server.Id);
+        Assert.Equal(slow.Id, request.PresetId);
+        Assert.Contains(gpu.Id, _serverManager.AutoStarted);
+        Assert.Contains(fast.Id, request.CandidatePresetIds);
+        Assert.Contains(slow.Id, request.CandidatePresetIds);
+    }
+
+    [Fact]
     public async Task OneReplicaStarting_StillQueues()
     {
         var s1 = Server("s1", ServerStatus.Error, healthy: false);

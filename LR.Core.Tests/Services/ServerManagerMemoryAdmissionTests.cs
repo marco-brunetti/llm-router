@@ -92,6 +92,25 @@ public class ServerManagerMemoryAdmissionTests : IDisposable
 
         await Assert.ThrowsAsync<MemoryBudgetExceededException>(() => manager.TryAutoStartAsync(server.Id));
     }
+
+    [Fact]
+    public async Task StartAsync_StrictOffload_RefusesOverBudgetStart_EvenInWarnMode()
+    {
+        _settings.MemoryGuardMode = MemoryGuardMode.Warn;
+        var (server, preset) = await AddServerAsync(budgetMb: 1000, presetDeviceMb: 5000);
+        preset.AdmissionClass = ModelAdmissionClass.StrictOffload;
+        await _context.SaveChangesAsync();
+        var metrics = new RouterMetrics();
+        var manager = CreateManager(metrics);
+
+        var ex = await Assert.ThrowsAsync<MemoryBudgetExceededException>(() => manager.StartAsync(server.Id));
+        Assert.Contains("device VRAM", ex.Message);
+        Assert.Contains("StrictOffload", ex.Message);
+
+        _context.ChangeTracker.Clear();
+        var reloaded = await _context.ServerInstances.AsNoTracking().SingleAsync(s => s.Id == server.Id);
+        Assert.Equal(ServerStatus.Idle, reloaded.Status);
+    }
 }
 
 internal sealed class StubProviderFactory : IBackendProviderFactory

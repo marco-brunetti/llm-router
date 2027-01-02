@@ -158,10 +158,11 @@
                 <select asp-for="ViewModel.AdmissionClass" class="@selCls">
                     <option value="@LR.Core.Models.ModelAdmissionClass.Resident">Resident — fits in VRAM, prewarm eligible</option>
                     <option value="@LR.Core.Models.ModelAdmissionClass.Offload">Offload — host RAM, no prewarm</option>
+                    <option value="@LR.Core.Models.ModelAdmissionClass.StrictOffload">Offload (strict) — refuse over-budget start, fall back to another replica</option>
                     <option value="@LR.Core.Models.ModelAdmissionClass.Batch">Batch — start explicitly only</option>
                 </select>
                 <p class="text-xs text-text-secondary mt-1">
-                    Controls admission and automatic start. Batch presets are never cold-started by normal traffic.
+                    Controls admission and automatic start. Batch presets are never cold-started by normal traffic. Strict offload refuses a start that would exceed its memory-group budget.
                 </p>
             </div>
 

@@ -49,7 +49,7 @@ page are intentionally not part of this fork.
 
 | Engine (`ServerEngine`) | Serves | Models / install folder |
 |---|---|---|
-| **llama.cpp** (`LlamaCpp`) | Chat, embeddings, rerank, vision, System One decisions | `.gguf`; `llama-server` folder. The Dory and Prisml forks are also `LlamaCpp` servers with their own executable/install folders. |
+| **llama.cpp** (`LlamaCpp`) | Chat, embeddings, rerank, vision, System One decisions | `.gguf`; `llama-server` folder. |
 | **Strata** (`Strata`) | Chat (MoE offload) | Qwen3.8-Flash-Next `.gguf` prepared by Strata's `setup.py`, or an existing `strata-*.json` run config; Strata checkout with `serve/server.py` and `.venv` |
 | **Basalt** (`Basalt`) | Chat, vision | Single-file `.basalt` packs; folder containing `bin/basalt(.exe)` (manual install) |
 | **audio.cpp** (`AudioCpp`) | Music, speech/TTS, cloning, transcription, audio-to-audio | Self-contained audio.cpp `.gguf`; folder with `audiocpp_server(.exe)` (manual install) |
@@ -72,7 +72,7 @@ The sidebar contains these current pages:
   and model download/copy/register actions.
 - **Presets** — per-server launch profiles; the preset name is the model ID clients send. Create,
   edit, start (sets the active preset), restart and delete presets. Supports aliases/fallback
-  presets, priority overrides, admission placement (`Resident`/`Offload`/`Batch`), memory groups
+  presets, priority overrides, admission placement (`Resident`/`Offload`/`StrictOffload`/`Batch`), memory groups
   and idle unload.
 - **Model library** (under Presets) — local model files and checkpoint folders, metadata and
   type filters (chat, embedding/rerank, decision, image, audio, companion files), engine badges,

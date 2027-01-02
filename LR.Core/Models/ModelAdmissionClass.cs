@@ -19,4 +19,11 @@ public enum ModelAdmissionClass
     /// can use it.
     /// </summary>
     Batch = 2,
+
+    /// <summary>
+    /// Like <see cref="Offload"/> (eligible for exact-name requests, no prewarm), but a start
+    /// that does not fit its memory group is refused instead of being allowed with a warning.
+    /// Other replicas of the same model name can still serve the request.
+    /// </summary>
+    StrictOffload = 3
 }

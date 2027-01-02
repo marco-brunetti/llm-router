@@ -223,14 +223,19 @@ public class ServerManager : IServerManager
                                 $"after unloading idle ones");
                 var summary = $"Memory budget exceeded in group '{instance.MemoryGroup}': {string.Join("; ", details)}.";
 
-                if (_settings.MemoryGuardMode == MemoryGuardMode.Enforce)
+                var strictAdmission = _settings.MemoryGuardMode == MemoryGuardMode.Enforce
+                    || preset.AdmissionClass == ModelAdmissionClass.StrictOffload;
+                if (strictAdmission)
                 {
                     var rejectReason = !room.DeviceFits ? "device" : "host";
                     _metrics?.RecordMemoryAdmissionRejected(instance.Name, preset.Name, rejectReason);
+                    var reason = _settings.MemoryGuardMode == MemoryGuardMode.Enforce
+                        ? "memory admission guard (MemoryGuardMode=Enforce)"
+                        : "strict memory admission (AdmissionClass=StrictOffload)";
                     await LogLifecycleEvent(instance, ServerLogLevel.Error,
-                        $"{summary} Start refused (MemoryGuardMode=Enforce).");
+                        $"{summary} Start refused ({reason}).");
                     throw new MemoryBudgetExceededException(
-                        $"{summary} Start refused by memory admission guard (MemoryGuardMode=Enforce).");
+                        $"{summary} Start refused by {reason}.");
                 }
 
                 if (_settings.MemoryGuardMode != MemoryGuardMode.Off)
